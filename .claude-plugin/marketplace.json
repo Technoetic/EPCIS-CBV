@@ -1,0 +1,15 @@
+{
+  "name": "pg-traceability-local",
+  "description": "PostgreSQL 17 manufacturing part traceability plugin with Full/Lite kits, 24 deterministic controls, and loopback live DB verification.",
+  "owner": {
+    "name": "Technoetic"
+  },
+  "plugins": [
+    {
+      "name": "pg-traceability",
+      "source": "./",
+      "description": "Design, scaffold, audit (24 controls), and live-verify PostgreSQL 17 manufacturing part traceability architectures.",
+      "version": "0.1.0"
+    }
+  ]
+}

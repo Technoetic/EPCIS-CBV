@@ -1,0 +1,17 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "pg-traceability",
+  "displayName": "PG Traceability (PG 17)",
+  "version": "0.1.0",
+  "description": "Design, scaffold, audit (24 controls), and live-verify PostgreSQL 17 manufacturing part traceability architectures (Full ISA-95/ALCOA+ 14-table and Lite 3-table profiles).",
+  "author": {
+    "name": "Technoetic"
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/Technoetic/pg-traceability",
+  "repository": "https://github.com/Technoetic/pg-traceability",
+  "suggestedPrompts": [
+    "Review all 24 PostgreSQL 17 manufacturing traceability controls in this project.",
+    "Scaffold the PostgreSQL 17 Full or Lite traceability kit into this repository and verify it."
+  ]
+}

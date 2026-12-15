@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="336" viewBox="0 0 800 336" role="img">
+  <title>24개 PostgreSQL 17 추적성 통제 항목 분포</title>
+  <rect width="800" height="336" rx="12" fill="#0B0F1A" stroke="#27304A" stroke-width="1.5"/>
+  <rect x="0" y="0" width="800" height="5" rx="2" fill="#00F5D4"/>
+  <text x="26" y="38" fill="#F8FAFC" font-family="ui-sans-serif, system-ui, Segoe UI, Arial, sans-serif" font-size="19" font-weight="700">24개 PostgreSQL 17 추적성 통제 항목 분포</text>
+  <text x="774" y="38" text-anchor="end" fill="#00F5D4" font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="12" font-weight="700">6 CATEGORIES · T01–T24</text>
+  <text x="264" y="88" text-anchor="end" fill="#F8FAFC" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600">1. PG 17 코어·튜닝·접속 보안 (T01–T04)</text>
+  <rect x="276" y="70" width="394" height="26" rx="6" fill="#131621"/>
+  <rect x="276" y="70" width="315" height="26" rx="6" fill="#00F5D4"/>
+  <text x="682" y="88" fill="#00F5D4" font-family="ui-monospace, Consolas, monospace" font-size="14" font-weight="700">4건</text>
+  <text x="264" y="130" text-anchor="end" fill="#F8FAFC" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600">2. 스키마·교정 제약·파티셔닝 (T05–T08)</text>
+  <rect x="276" y="112" width="394" height="26" rx="6" fill="#131621"/>
+  <rect x="276" y="112" width="315" height="26" rx="6" fill="#38BDF8"/>
+  <text x="682" y="130" fill="#38BDF8" font-family="ui-monospace, Consolas, monospace" font-size="14" font-weight="700">4건</text>
+  <text x="264" y="172" text-anchor="end" fill="#F8FAFC" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600">3. 계보 재귀·리콜·인터락·GS1 (T09–T12)</text>
+  <rect x="276" y="154" width="394" height="26" rx="6" fill="#131621"/>
+  <rect x="276" y="154" width="315" height="26" rx="6" fill="#C8FF00"/>
+  <text x="682" y="172" fill="#C8FF00" font-family="ui-monospace, Consolas, monospace" font-size="14" font-weight="700">4건</text>
+  <text x="264" y="214" text-anchor="end" fill="#F8FAFC" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600">4. 엣지 Store-and-Forward·배치 (T13–T15)</text>
+  <rect x="276" y="196" width="394" height="26" rx="6" fill="#131621"/>
+  <rect x="276" y="196" width="236" height="26" rx="6" fill="#FFBB54"/>
+  <text x="682" y="214" fill="#FFBB54" font-family="ui-monospace, Consolas, monospace" font-size="14" font-weight="700">3건</text>
+  <text x="264" y="256" text-anchor="end" fill="#F8FAFC" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600">5. ALCOA+ 감사 원장·다중 공장 RLS (T16–T19)</text>
+  <rect x="276" y="238" width="394" height="26" rx="6" fill="#131621"/>
+  <rect x="276" y="238" width="315" height="26" rx="6" fill="#FF2E93"/>
+  <text x="682" y="256" fill="#FF2E93" font-family="ui-monospace, Consolas, monospace" font-size="14" font-weight="700">4건</text>
+  <text x="264" y="298" text-anchor="end" fill="#F8FAFC" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600">6. HA·풀링·백업·모니터링 (T20–T24)</text>
+  <rect x="276" y="280" width="394" height="26" rx="6" fill="#131621"/>
+  <rect x="276" y="280" width="394" height="26" rx="6" fill="#C084FC"/>
+  <text x="682" y="298" fill="#C084FC" font-family="ui-monospace, Consolas, monospace" font-size="14" font-weight="700">5건</text>
+</svg>

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="183" height="28" viewBox="0 0 183 28" role="img" aria-labelledby="title">
+  <title id="title">POSTGRESQL · 17 NATIVE</title>
+  <rect width="95" height="28" fill="#23273a"/>
+  <rect x="95" width="88" height="28" fill="#38BDF8"/>
+  <g font-family="Verdana, DejaVu Sans, Malgun Gothic, sans-serif" font-size="11" font-weight="700" text-anchor="middle" letter-spacing=".7">
+    <text x="47.5" y="18" fill="#ffffff" textLength="75" lengthAdjust="spacingAndGlyphs">POSTGRESQL</text>
+    <text x="139" y="18" fill="#000000" textLength="68" lengthAdjust="spacingAndGlyphs">17 NATIVE</text>
+  </g>
+</svg>

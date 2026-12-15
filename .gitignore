@@ -1,0 +1,11 @@
+node_modules/
+.pg-traceability/
+*.tmp
+*.log
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+tmp/
+.DS_Store
+Thumbs.db

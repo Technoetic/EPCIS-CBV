@@ -1,0 +1,54 @@
+# ==============================================================================
+# /etc/prometheus/rules/postgresql_traceability_alerts.yml
+# Verified metric names & label matching for postgres_exporter built-in collectors.
+# ==============================================================================
+groups:
+  - name: postgresql_traceability_critical
+    rules:
+      - alert: PostgreSQLInstanceDown
+        expr: pg_up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "PostgreSQL node unreachable ({{ $labels.instance }})"
+
+      - alert: PostgreSQLXidWraparoundRisk
+        expr: pg_database_wraparound_age_datfrozenxid > 500000000
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "XID wraparound risk ({{ $labels.datname }}: {{ $value }})"
+
+      - alert: PostgreSQLReplicationLagHigh
+        expr: pg_replication_lag_seconds > 10
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Streaming replication lag > 10s ({{ $labels.instance }}: {{ $value }}s)"
+
+      - alert: PostgreSQLInactiveReplicationSlot
+        expr: (pg_replication_slots_active == 0) and on (instance) (pg_replication_is_replica == 0)
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Inactive replication slot risks WAL exhaustion ({{ $labels.slot_name }})"
+
+      - alert: PostgreSQLConnectionSaturation
+        expr: sum by (instance) (pg_stat_activity_count) / on(instance) pg_settings_max_connections > 0.80
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "DB connection saturation > 80% ({{ $labels.instance }})"
+
+      - alert: PostgreSQLHighDeadTupleRatio
+        expr: (pg_stat_user_tables_n_dead_tup / (pg_stat_user_tables_n_live_tup + pg_stat_user_tables_n_dead_tup + 1)) > 0.20 and pg_stat_user_tables_n_dead_tup > 50000
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Dead tuple ratio > 20% — inspect Autovacuum ({{ $labels.relname }})"

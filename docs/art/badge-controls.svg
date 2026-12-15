@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="168" height="28" viewBox="0 0 168 28" role="img" aria-labelledby="title">
+  <title id="title">CONTROLS · 24 CHECKS</title>
+  <rect width="80" height="28" fill="#23273a"/>
+  <rect x="80" width="88" height="28" fill="#FF2E93"/>
+  <g font-family="Verdana, DejaVu Sans, Malgun Gothic, sans-serif" font-size="11" font-weight="700" text-anchor="middle" letter-spacing=".7">
+    <text x="40" y="18" fill="#ffffff" textLength="60" lengthAdjust="spacingAndGlyphs">CONTROLS</text>
+    <text x="124" y="18" fill="#000000" textLength="68" lengthAdjust="spacingAndGlyphs">24 CHECKS</text>
+  </g>
+</svg>

@@ -1,0 +1,85 @@
+name: Verify PG 17 Traceability Plugin
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unit-and-parity:
+    name: Unit Tests, Parity & Static Controls (Node 22 + Python 3.12)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run Node.js unit tests
+        run: npm test
+
+      - name: Run doc-code parity check
+        run: npm run parity
+
+      - name: Run Python edge Store-and-Forward tests
+        run: python3 -m unittest discover -s test -v
+
+      - name: Audit bundled Full kit (24 controls)
+        run: node scripts/pg-trace.cjs check --project kits/full --profile full --fail-on-finding
+
+      - name: Audit bundled Lite kit (24 controls)
+        run: node scripts/pg-trace.cjs check --project kits/lite --profile lite --fail-on-finding
+
+  postgres-17-live:
+    name: Live PostgreSQL 17 Verification (Full 12 + Lite 6)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: pgtrace_ci_fixture_pw
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install PostgreSQL 17 client tools (psql / pg_dump / pg_restore)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends curl ca-certificates gnupg
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc --fail https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends postgresql-client-17
+          psql --version
+          pg_dump --version
+
+      - name: Run live PostgreSQL 17 Full & Lite verification suite
+        env:
+          PGTRACE_FIXTURE_PASSWORD: pgtrace_ci_fixture_pw
+        run: |
+          node scripts/verify-postgres.cjs \
+            --disposable postgresql://postgres@127.0.0.1:5432/postgres \
+            --profile both \
+            --json

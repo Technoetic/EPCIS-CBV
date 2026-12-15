@@ -1,0 +1,26 @@
+{
+  "name": "pg-traceability",
+  "version": "0.1.0",
+  "description": "Design, scaffold, audit (24 controls), and live-verify PostgreSQL 17 manufacturing part traceability architectures (Full 14-table and Lite 3-table profiles).",
+  "author": {
+    "name": "Technoetic"
+  },
+  "license": "MIT",
+  "repository": "https://github.com/Technoetic/pg-traceability",
+  "homepage": "https://github.com/Technoetic/pg-traceability",
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "PG Traceability (PG 17)",
+    "shortDescription": "Scaffold, audit (24 controls), and verify PostgreSQL 17 manufacturing part traceability.",
+    "developerName": "Technoetic",
+    "category": "Coding",
+    "capabilities": [
+      "Read",
+      "Write"
+    ],
+    "defaultPrompt": [
+      "Review all 24 PostgreSQL 17 traceability controls in this project.",
+      "Scaffold the PostgreSQL 17 Full or Lite traceability kit and estimate storage capacity."
+    ]
+  }
+}

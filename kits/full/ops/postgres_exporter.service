@@ -1,0 +1,29 @@
+# ==============================================================================
+# /etc/systemd/system/postgres_exporter.service
+# Uses CLI flags instead of deprecated PG_EXPORTER_* / DATA_SOURCE_URI env vars.
+# --datasource.uri omits the postgresql:// scheme (host:port/db?params only).
+# ==============================================================================
+[Unit]
+Description=Prometheus PostgreSQL Exporter
+After=network-online.target
+
+[Service]
+User=postgres_exporter
+ExecStart=/usr/local/bin/postgres_exporter \
+  --datasource.uri="127.0.0.1:5432/mes_traceability?sslmode=verify-full&sslrootcert=/etc/ssl/certs/plant-root-ca.crt" \
+  --datasource.user-file=/etc/postgres_exporter/user \
+  --datasource.pass-file=/etc/postgres_exporter/pass \
+  --collector.database_wraparound \
+  --collector.stat_checkpointer \
+  --collector.stat_statements \
+  --collector.long_running_transactions \
+  --collector.long_running_transactions.threshold=2m \
+  --collector.replication \
+  --collector.replication_slots \
+  --collector.locks \
+  --collector.stat_activity \
+  --collector.stat_user_tables
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

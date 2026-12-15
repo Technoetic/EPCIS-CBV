@@ -1,0 +1,11 @@
+{
+  "name": "pg-traceability",
+  "version": "0.1.0",
+  "description": "Design, scaffold, audit (24 controls), and live-verify PostgreSQL 17 manufacturing part traceability architectures (Full 14-table and Lite 3-table profiles).",
+  "author": {
+    "name": "Technoetic"
+  },
+  "license": "MIT",
+  "repository": "https://github.com/Technoetic/pg-traceability",
+  "homepage": "https://github.com/Technoetic/pg-traceability"
+}
