@@ -1,6 +1,6 @@
 {
   "name": "pg-traceability-local",
-  "description": "PostgreSQL 17 manufacturing part traceability plugin with Full/Lite kits, 24 deterministic controls, and loopback live DB verification.",
+  "description": "Validate, capture and query five EPCIS 2.0 event types. Reconstruct shipments, trace corrections and audit 24 PostgreSQL 17 manufacturing controls. Includes Full and Lite kits.",
   "owner": {
     "name": "Technoetic"
   },
@@ -8,8 +8,8 @@
     {
       "name": "pg-traceability",
       "source": "./",
-      "description": "Scaffold and audit PostgreSQL 17 manufacturing traceability with 24 controls, split-lot recall, shipment snapshots and verified retries. Includes Full and Lite kits.",
-      "version": "0.2.0"
+      "description": "Validate, capture and query five EPCIS 2.0 event types. Reconstruct shipments, trace corrections and audit 24 PostgreSQL 17 manufacturing controls. Includes Full and Lite kits.",
+      "version": "0.3.0"
     }
   ]
 }

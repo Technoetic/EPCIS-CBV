@@ -1,4 +1,4 @@
--- Full 0.1.0 -> 0.2.0. Run as installation administrator in a maintenance
+-- Full 0.1.0 -> 0.3.0. Run as installation administrator in a maintenance
 -- window after backup, testing on a restored copy, and pausing writers.
 -- This targets the stock v0.1.0 schema. No demo rows are added or deleted.
 \set ON_ERROR_STOP on
@@ -57,6 +57,9 @@ ALTER FUNCTION trace.enforce_equipment_calibration() OWNER TO trace_owner;
 ALTER FUNCTION trace.protect_referenced_calibration() OWNER TO trace_owner;
 \ir ../sql/03_functions.sql
 \ir ../sql/03_flow.sql
+\ir ../sql/03_epcis_store.sql
 \ir ../sql/03_epcis.sql
+\ir ../sql/03_epcis_capture.sql
+\ir ../sql/03_epcis_query.sql
 \ir ../sql/05_rls_and_grants.sql
 COMMIT;

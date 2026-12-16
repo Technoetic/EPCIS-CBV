@@ -324,10 +324,12 @@ test('Hidden Unicode BiDi control characters are detected and symlinks are skipp
 test('T09 accepts finite typed UNION and CYCLE but rejects a growing key or silent cap', () => {
   const good = 'WITH RECURSIVE v(id) AS (SELECT 1 UNION SELECT e.output_object_id FROM v x JOIN trace.genealogy_edge e ON e.input_object_id=x.id) SELECT * FROM v;';
   const path = 'WITH RECURSIVE v(kind,id) AS (SELECT 1,2 UNION ALL SELECT kind,id FROM v) CYCLE kind, id SET cy USING p SELECT * FROM v;';
-  for (const sql of [good, path]) {
+  const correction = 'WITH RECURSIVE w(id) AS (SELECT 1 UNION SELECT c.corrective_id FROM w a JOIN trace.epcis_corrections c ON c.event_id=a.id) SELECT * FROM w;';
+  for (const sql of [good, path, correction]) {
     assert.equal(controlById(runOnFiles({ 'q.sql': sql }, 'lite'), 'T09').status, 'pass');
   }
-  for (const sql of [good.replace('UNION', 'UNION ALL'), good.replace('e.output_object_id', 'x.id + 1'),
+  for (const sql of [correction.replace('UNION', 'UNION ALL'), correction.replace('c.corrective_id', 'a.id'),
+    good.replace('UNION', 'UNION ALL'), good.replace('e.output_object_id', 'x.id + 1'),
     path.replace('id FROM v', 'id FROM v WHERE v.depth < 20')]) {
     assert.equal(controlById(runOnFiles({ 'q.sql': sql }, 'lite'), 'T09').status, 'fail');
   }

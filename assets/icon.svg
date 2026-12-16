@@ -1,0 +1,13 @@
+<svg width="512" height="512" viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">
+  <title>EPCIS · PG Traceability</title>
+  <rect width="512" height="512" rx="108" fill="#102d38"/>
+  <g fill="none" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M256 74 415 165V346L256 438 97 346V165Z" stroke="#f6fffa" stroke-width="30"/>
+    <path d="m102 166 154 89 154-89M256 257v175" stroke="#f6fffa" stroke-width="30"/>
+    <path d="m179 122 155 90v88l-78 45-78-44v-88" stroke="#102d38" stroke-width="49"/>
+    <path d="m179 122 155 90v88l-78 45-78-44v-88" stroke="#40e1b7" stroke-width="29"/>
+  </g>
+  <g fill="#40e1b7" stroke="#102d38" stroke-width="13">
+    <circle cx="179" cy="122" r="33"/><circle cx="178" cy="213" r="33"/>
+  </g>
+</svg>

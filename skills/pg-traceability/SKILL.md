@@ -5,6 +5,8 @@ description: Design, scaffold, review 24 PostgreSQL 17 manufacturing part tracea
 
 # PG Traceability (PostgreSQL 17)
 
+Use the [EPCIS skill](../epcis/SKILL.md) for five-event exchange, offline recall, CBV hashes and the PostgreSQL capture and query lab.
+
 Work on the manufacturing traceability repository or MES database workspace selected by the user. Keep the installed plugin directory separate from the target application directory. Target **PostgreSQL 17** natively unless the user explicitly asks to evaluate another major version.
 
 ## Locate the engine
@@ -45,7 +47,7 @@ node "<plugin-root>/scripts/pg-trace.cjs" scaffold --project "<target-root>" --p
 
 Use the [upgrade guide](../../docs/upgrade-0.2.md) for the stock v0.1.0 Full schema. Scaffolding does not migrate a database. Keep the demo seed separate. In Full, check the supplier lot candidates with q09 before q03 writes any hold. Distinguish historical exposure in q02 from membership at shipment in q08. Confirm that parent_lot_id means a physical split. Lite can specify finished_part_no instead of the default shipment/terminal-serial rule.
 
-Treat IDEMPOTENCY_CONFLICT and SQLite measurement_conflicts as discrepancies requiring reconciliation. Preserve original IDs and timestamps. The offline EPCIS adapter supports complete TransformationEvent documents with explicit plant mappings. External documents need independent schema validation.
+Treat IDEMPOTENCY_CONFLICT and SQLite measurement_conflicts as discrepancies requiring reconciliation. Preserve original IDs and timestamps. The Full kit accepts five EPCIS event types. Only the optional MES adapter needs complete transformations and explicit plant mappings. Read the [v0.3 install and migration guide](../../docs/epcis.md) first. External documents need independent schema validation.
 
 ### 3. Estimate binary/decimal storage capacity
 
@@ -67,7 +69,7 @@ node "<plugin-root>/scripts/verify-postgres.cjs" --pg-bin "<path-to-pg17-bin>" -
 PGTRACE_FIXTURE_PASSWORD="<fixture-pw>" node "<plugin-root>/scripts/verify-postgres.cjs" --disposable "postgresql://postgres@127.0.0.1:5432/postgres" --profile both --json
 ```
 
-The default checks cover 28 scenarios. Add `--integration-python <executable> --upgrade-test` for 33 checks with test/requirements.txt and v0.1.0 Git history. Pass `PGTRACE_FIXTURE_PASSWORD` or `PGPASSWORD` in the environment.
+The default checks cover 37 scenarios. Add `--integration-python <executable> --upgrade-test` for 43 checks with test/requirements.txt and the public v0.1.0 and v0.2.0 Git history. Pass `PGTRACE_FIXTURE_PASSWORD` or `PGPASSWORD` in the environment.
 
 ## Report & Honest Boundaries
 

@@ -7,7 +7,10 @@ BEGIN;
 \ir sql/02_integrity.sql
 \ir sql/03_functions.sql
 \ir sql/03_flow.sql
+\ir sql/03_epcis_store.sql
 \ir sql/03_epcis.sql
+\ir sql/03_epcis_capture.sql
+\ir sql/03_epcis_query.sql
 \ir sql/04_audit_ledger.sql
 \ir sql/05_rls_and_grants.sql
 \ir sql/06_autovacuum.sql

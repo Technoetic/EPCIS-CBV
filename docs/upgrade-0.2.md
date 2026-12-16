@@ -1,4 +1,6 @@
-# PG Traceability 0.2.0 사용 안내
+# PG Traceability 제조 계보와 기존 변환 어댑터
+
+이 문서는 v0.2.0에 도입한 MES 계보와 매핑 동작을 설명합니다. v0.3.0에서 추가한 **다섯 유형 일반 수집**, 표준 조회와 이전 순서는 [EPCIS 안내](epcis.md)를 먼저 읽으세요.
 
 ## 선택할 변경 경로
 
@@ -6,6 +8,7 @@
 |---|---|
 | 새 Full DB | [install.sql](../kits/full/install.sql)로 네이티브 파티션과 업무 테이블 14개, 수신·EPCIS 테이블 3개, 감사 테이블 2개를 만듭니다. |
 | 표준 Full v0.1.0 | [이전 스크립트](../kits/full/migrations/from_0_1_0.sql)를 복구한 사본에서 먼저 실행합니다. 수집기와 조회 파일도 같은 버전으로 맞춥니다. |
+| 기본 Full v0.2.0 | [v0.3.0 이전 안내](epcis.md#upgrade)를 따릅니다. |
 | 수정한 Full 스키마 | 기존 역할·소유자, 정책, 트리거, 열 이름과 자료형을 비교합니다. 사용자 변경을 보존한 이전 계획을 검토합니다. |
 | 기존 Lite | 스키마 변경은 없습니다. [질의 파일](../kits/lite/sql/queries)만 교체하고 조회 기준을 확인합니다. |
 
@@ -95,7 +98,7 @@ ROLLBACK;
 - 재실행에는 `mes.parse_gs1_barcode(scan, reference_date)`로 기준일을 지정합니다. 한 인수 호출은 현재 날짜를 사용합니다. `DD=00`은 기존 말일 변환 규칙을 유지합니다.
 - 작업의 처음부터 끝까지 하나의 교정 기록이 덮어야 합니다. 맞닿은 두 기록의 합집합만 작업 전체를 덮으면 거부합니다. 1밀리초 미만인 작업도 실제 종료 시각을 유지합니다. 시작과 종료가 같으면 닫힌 한 시점으로 봅니다. 공장과 설비를 함께 확인하며 기간 축소나 삭제도 검사합니다. [PostgreSQL 18 기간 외래 키](https://www.postgresql.org/docs/18/sql-createtable.html)로 옮길 때 이 정책 차이를 검토하세요.
 
-## EPCIS 2.0 변환 이벤트 가져오기와 내보내기
+## 매핑 전용 어댑터로 EPCIS 2.0 변환 이벤트 가져오기와 내보내기
 
 Full은 [예시](../kits/full/examples/epcis/transformation.json), [정정](../kits/full/examples/epcis/correction.json), [현장 매핑](../kits/full/examples/epcis/bindings.json)을 제공합니다. 매핑에는 외부 클래스 URI별 로트 UUID와 인스턴스 URI별 시리얼 UUID를 명시합니다. 아래는 데모 DB에서 이벤트를 입력한 뒤 롤백하는 Python 예시입니다.
 

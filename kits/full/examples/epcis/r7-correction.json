@@ -1,0 +1,49 @@
+{
+  "@context": [
+    "https://ref.gs1.org/standards/epcis/2.0.1/epcis-context.jsonld"
+  ],
+  "type": "EPCISDocument",
+  "schemaVersion": "2.0",
+  "creationDate": "2026-12-16T18:01:00+09:00",
+  "epcisBody": {
+    "eventList": [
+      {
+        "type": "ObjectEvent",
+        "eventID": "ni:///sha-256;a33fa24f9f5ede15322e6434ede5f851689c1c7522dfc536f6d84656bbdfe009?ver=CBV2.0",
+        "eventTime": "2026-12-16T14:30:00+09:00",
+        "eventTimeZoneOffset": "+09:00",
+        "epcList": [
+          "https://id.gs1.org/00/123456789012345675"
+        ],
+        "action": "OBSERVE",
+        "bizStep": "shipping",
+        "disposition": "in_transit",
+        "readPoint": {
+          "id": "https://id.gs1.org/414/1234567890128"
+        },
+        "errorDeclaration": {
+          "declarationTime": "2026-12-16T18:00:00+09:00",
+          "reason": "incorrect_data",
+          "correctiveEventIDs": [
+            "urn:uuid:1324bc58-04d9-4a70-8e21-b198ab700009"
+          ]
+        }
+      },
+      {
+        "type": "ObjectEvent",
+        "eventID": "urn:uuid:1324bc58-04d9-4a70-8e21-b198ab700009",
+        "eventTime": "2026-12-16T14:30:00+09:00",
+        "eventTimeZoneOffset": "+09:00",
+        "epcList": [
+          "https://id.gs1.org/00/123456789012345675"
+        ],
+        "action": "OBSERVE",
+        "bizStep": "shipping",
+        "disposition": "in_transit",
+        "readPoint": {
+          "id": "https://id.gs1.org/414/1234567890128/254/2"
+        }
+      }
+    ]
+  }
+}

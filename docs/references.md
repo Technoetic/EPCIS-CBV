@@ -31,6 +31,17 @@
 - **ISO 13485 & FDA 21 CFR Part 11** — Medical Device Traceability, ALCOA+ Data Integrity, Electronic Signatures (§11.50)
 - **EU Battery Regulation (EU) 2023/1542** — Digital Battery Passport & Long-term Retention Context
 
+## v0.3.0 EPCIS 수집과 조회
+
+| 공개 근거 | 적용·검증 |
+|---|---|
+| [GS1 EPCIS 2.0.1](https://ref.gs1.org/standards/epcis/2.0.1/) · [배포 자료](https://ref.gs1.org/standards/epcis/2.0.1/artefacts) | 7.4절의 다섯 사건과 오류 선언, 8.2절의 질의 의미를 참고했습니다. [검증 도구](../scripts/verify-standards.py)에 스키마·컨텍스트의 SHA-256을 고정했습니다. |
+| [공식 JSON Schema](https://ref.gs1.org/standards/epcis/2.0.1/epcis-json-schema.json) · [질의 스키마](https://ref.gs1.org/standards/epcis/2.0.1/query-schema.json) · [컨텍스트](https://ref.gs1.org/standards/epcis/2.0.1/epcis-context.jsonld) | 수집 예제 6개, 질의와 응답, 필수 시차 누락, CBV 이름 집합을 자동 대조합니다. 검증 숫자와 정정 신뢰성은 따로 확인합니다. |
+| [EPCIS REST OpenAPI](https://ref.gs1.org/standards/epcis/2.0.1/openapi.json) | 단건 201과 묶음 202 접수의 구분, `Location` 확인, 오류 정책과 페이지 재시도를 [로컬 서버](../kits/full/epcis/http.cjs)에서 시험합니다. |
+| [CBV 2.0.0 8.9절](https://ref.gs1.org/standards/cbv/2.0.0/#page=93) · [독립 해시 계산기 1ec22c77](https://github.com/RalphTro/epcis-event-hash-generator/tree/1ec22c7769c67b145c1ba67058f85d846a5714a7) | [직접 구현한 해시 계산](../kits/full/epcis/hash.cjs)을 합성 사건 14건과 대조했습니다. 이전 변환 예제의 문자열 컨텍스트는 대조 도구에 전달한 사본에서만 한 원소 배열로 감쌌습니다. 계산기의 코드는 플러그인에 포함하지 않았습니다. |
+
+[지원 범위와 한계](epcis.md#scope)를 참고하세요.
+
 ## v0.2.0 제조 계보와 이벤트 처리
 
 아래 표는 설계에 참고한 연구와 공개 코드, 검증에 사용한 자료를 구분합니다. 각 논문의 실험 전체를 재현했다는 의미는 없습니다. [변경 안내서](upgrade-0.2.md)와 [회귀 시험](../scripts/verify-scenarios.cjs)에서 적용 범위를 확인할 수 있습니다.
@@ -53,6 +64,6 @@
 
 ### 추가 규격과 검증
 
-- [GS1 EPCIS 표준](https://ref.gs1.org/standards/epcis/2.0.1/)의 변환 이벤트와 오류 선언을 참고했습니다. [공식 JSON 스키마](https://github.com/gs1/EPCIS/blob/6f71468231838e424bb5dfa836e006e8dc69615c/EPCIS-JSON-Schema.json)와 GS1 구문 자료의 커밋과 SHA-256은 [참조 대조 스크립트](../scripts/verify-standards.py)에 고정했습니다.
+- [GS1 EPCIS 표준](https://ref.gs1.org/standards/epcis/2.0.1/)의 변환 이벤트와 오류 선언을 참고했습니다. v0.2.0에서는 [기존 JSON 스키마](https://github.com/gs1/EPCIS/blob/6f71468231838e424bb5dfa836e006e8dc69615c/EPCIS-JSON-Schema.json)와 GS1 구문 자료를 사용했습니다. 현재 검사는 위 v0.3.0 배포 파일을 따릅니다.
 - [PostgreSQL 17 파티션 제약](https://www.postgresql.org/docs/17/ddl-partitioning.html)과 [트리거 실행 시점](https://www.postgresql.org/docs/17/sql-createtrigger.html)을 바탕으로 시각에 걸친 키를 별도 수신 테이블에서 보존합니다.
 - [PostgreSQL 18 기간 외래 키](https://www.postgresql.org/docs/18/sql-createtable.html)의 여러 기록에 의한 기간 포함과 Full의 단일 기록 규칙을 구분합니다.

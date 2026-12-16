@@ -1,0 +1,10 @@
+{
+  "eventType": [
+    "TransformationEvent"
+  ],
+  "MATCH_anyEPCClass": [
+    "https://id.gs1.org/01/09520123456795/10/R7"
+  ],
+  "GE_eventTime": "2026-12-16T04:00:00Z",
+  "LT_eventTime": "2026-12-16T09:00:00Z"
+}

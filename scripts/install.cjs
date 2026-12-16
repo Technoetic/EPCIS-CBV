@@ -9,14 +9,14 @@ const { scaffoldKit } = require('../lib/scaffold.cjs');
 const { isWithin } = require('../lib/workspace.cjs');
 
 const USAGE =
-  'node scripts/install.cjs --host agy|claude|codex --project <directory> [--profile full|lite] [--out <subdir>] [--scaffold] [--force] [--start-agent]';
+  'node scripts/install.cjs --host agy|claude|codex --project <directory> [--profile full|lite] [--out <subdir>] [--scaffold] [--force] [--start-agent] [--skill epcis|pg-traceability]';
 
 async function installAndPrepare(
-  { host, project, profile = 'full', outSubdir = 'traceability', scaffold = false, force = false, startAgent = false },
+  { host, project, profile = 'full', outSubdir = 'traceability', scaffold = false, force = false, startAgent = false, skill = 'pg-traceability' },
   register = installHost,
   launch = launchReview,
 ) {
-  if (!['agy', 'claude', 'codex'].includes(host) || !project) throw new Error(USAGE);
+  if (!['agy', 'claude', 'codex'].includes(host) || !project || !['pg-traceability', 'epcis'].includes(skill)) throw new Error(USAGE);
   const root = path.resolve(__dirname, '..');
   const app = path.resolve(project);
   const selected = fs.realpathSync.native(app);
@@ -35,7 +35,7 @@ async function installAndPrepare(
   const report = runCheck(selected, { profile: scaffold ? profile : 'auto' });
 
   if (startAgent) {
-    await launch(host, { project: selected });
+    await launch(host, { project: selected, skill });
   }
   return { scaffolded, report };
 }
@@ -47,7 +47,7 @@ async function main(argv) {
   }
   const opts = parseOptions(
     argv,
-    ['--host', '--project', '--profile', '--out'],
+    ['--host', '--project', '--profile', '--out', '--skill'],
     ['--scaffold', '--force', '--start-agent'],
   );
   const { scaffolded, report } = await installAndPrepare({
@@ -58,13 +58,14 @@ async function main(argv) {
     scaffold: !!opts['--scaffold'],
     force: !!opts['--force'],
     startAgent: !!opts['--start-agent'],
+    skill: opts['--skill'],
   });
   if (scaffolded) {
     console.log(`Scaffolded "${scaffolded.profile}" kit (${scaffolded.fileCount} files) into ${scaffolded.outDir}`);
   }
   console.log(formatCheckReport(report));
   if (!opts['--start-agent']) {
-    console.log('Open the project in your agent and invoke pg-traceability for schema/ops review.');
+    console.log('Invoke epcis for event workflows or pg-traceability for schema and operations review.');
   }
 }
 

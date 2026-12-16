@@ -18,9 +18,9 @@
 ## 2. 검증 범위와 정직한 경계
 
 ### 라이브 실행 검증 항목 (`scripts/verify-postgres.cjs` + GitHub Actions `postgres:17`)
-- Full 기본 20건이 설치, 교정, 인터락, 계보, 출하 시점과 재작업, GS1, 설비·공장 분리, 감사 원장, 월별 보관과 복원, EPCIS 수량·정정을 검증합니다.
+- Full 기본 29건이 설치, 교정, 인터락, 계보, 출하 시점과 재작업, GS1, 설비·공장 분리, 감사 원장, 월별 보관과 복원, EPCIS 5종·수량·정정·로컬 HTTP 수집과 조회을 검증합니다.
 - Lite 8건이 유효 이벤트와 정정, 쓰기 권한, 복원, 다른 완제품 코드, 2·20·21·64단계 계보, 순환 및 경로 합류를 확인합니다.
-- 확장 모드에서는 실제 수집기와 동시 전송, Hypothesis가 생성한 이력, 구버전 이전과 실패 시 롤백을 검증합니다. [실행 명령](../README.md#commands)은 Full 25건과 Lite 8건을 모두 실행합니다.
+- 확장 모드에서는 실제 수집기와 동시 전송, Hypothesis가 생성한 이력, 구버전 이전과 실패 시 롤백을 검증합니다. [실행 명령](../README.md#commands)은 Full 35건과 Lite 8건을 모두 실행합니다.
 
 ### 정적·문서 대조 검증 항목 (별도 인프라 환경에서 현장 검증 필요)
 - **HA·풀링·백업·확장·모니터링:** Patroni 4.x, HAProxy, Keepalived, PgBouncer 1.26.1+, pgBackRest 2.57+, `pg_partman` 5.5.1+, `pgAudit`, TimescaleDB 2.23+, `postgres_exporter`, Prometheus/Alertmanager는 다중 노드 운영 인프라 구성이 필요하므로 24개 정적 통제(`T06`, `T07`, `T20`–`T24`)와 공식 문서 기준 대조까지 수행했습니다.

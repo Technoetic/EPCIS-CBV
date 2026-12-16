@@ -97,6 +97,15 @@ test('installHost and installAndPrepare support agy, claude, codex and block sel
     await launchReview('codex', { project: appDir, run: async (h, a, o) => launchCalls.push({ h, a, o }) });
     assert.equal(launchCalls[0].h, 'codex');
     assert.equal(launchCalls[0].a[0], '--cd');
+    assert.match(launchCalls[0].a.at(-1), /pg-traceability:pg-traceability/);
+    for (const host of ['codex', 'claude', 'agy']) {
+      const opts = { project: appDir, skill: 'epcis', run: mockRun };
+      await launchReview(host, opts);
+      const prompt = calls.at(-1).args.at(-1);
+      assert.match(prompt, /epcis/);
+      assert.match(prompt, /offline R7/);
+    }
+    await assert.rejects(() => launchReview('codex', { project: appDir, skill: 'unknown', run: mockRun }), /Unknown/);
 
     const prep = await installAndPrepare(
       { host: 'agy', project: appDir, profile: 'lite', scaffold: true, startAgent: false },
@@ -122,6 +131,8 @@ test('parseLoopbackDsn enforces loopback-only host and no URL-embedded passwords
   assert.equal(ok.database, 'postgres');
 
   assert.throws(() => parseLoopbackDsn('postgresql://postgres@10.20.30.40:5432/mes'), /non-loopback/);
+  assert.throws(() => parseLoopbackDsn('postgresql://postgres@127.0.0.1:5432/db?port=4444'), /plain/);
+  assert.throws(() => parseLoopbackDsn('postgresql://postgres@127.0.0.1:5432/host%3Dexample.org'), /plain/);
   assert.throws(() => parseLoopbackDsn('postgresql://postgres:secret@127.0.0.1:5432/mes'), /Do not pass passwords/);
   assert.throws(() => parseLoopbackDsn('http://127.0.0.1:5432/mes'), /postgres:\/\//);
 });

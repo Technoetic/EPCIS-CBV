@@ -64,11 +64,20 @@ function checkParity() {
   if (!skill.includes('24')) errors.push('SKILL.md must reference all 24 controls');
   if (!skill.includes('pg-trace.cjs')) errors.push('SKILL.md must reference scripts/pg-trace.cjs');
 
+  const epcis = readText('skills/epcis/SKILL.md');
+  if (!epcis.startsWith('---\nname: epcis\n') || !epcis.includes('pg-trace.cjs') ||
+      !readme.includes('epcis demo') || !readme.includes('docs/epcis.md')) errors.push('Missing EPCIS entry point');
+  const labels = [agy.displayName, codex.interface.displayName, codexMkt.interface.displayName, claude.description,
+    claudeMkt.plugins[0].description, pkg.description];
+  if (labels.some(s => !s?.includes('EPCIS'))) errors.push('Missing EPCIS branding in a host manifest');
+  const logo = 'assets/icon.png';
+  if ([agy.logo, claude.icon, codex.interface.logo, codex.interface.composerIcon].some(p => p?.replace(/^\.\//, '') !== logo)
+      || !fs.existsSync(path.join(ROOT, logo))) errors.push('Missing shared host icon');
   const releaseBadge = readText('docs/art/badge-release.svg');
   if (!releaseBadge.includes('v' + pkg.version) || !readme.includes('releases/tag/v' + pkg.version)) {
     errors.push('Release badge and README release URL must match the manifests');
   }
-  const checks = readText('scripts/verify-postgres.cjs') + '\n' + readText('scripts/verify-scenarios.cjs');
+  const checks = readText('scripts/verify-postgres.cjs') + '\n' + readText('scripts/verify-scenarios.cjs') + '\n' + readText('scripts/verify-epcis.cjs');
   const ids = [...checks.matchAll(/checks\.push\('((?:full|lite)\.\d+)_/g)].map(m => m[1]);
   const full = ids.filter(id => id.startsWith('full.')).length;
   const lite = ids.length - full;
@@ -77,10 +86,12 @@ function checkParity() {
   const kpi = readText('docs/art/kpi-overview.svg');
   if (!ci.includes(`Full ${full} + Lite ${lite}`) || !ci.includes('--integration-python') || !ci.includes('--upgrade-test')
       || !kpi.includes(`>${ids.length}</text>`) || !kpi.includes(`Full ${full} + Lite ${lite}`)
-      || !readme.includes(`확장 ${ids.length}건`)) {
+      || !readme.includes(`확장 ${ids.length}건`) || !readme.includes(`PG 17 CI ${ids.length}개`)
+      || !skill.includes(`for ${ids.length} checks`) || !readme.includes(`Full ${full}건 + Lite ${lite}건`)) {
     errors.push('CI, README or KPI differs from the extended PostgreSQL scenario counts');
   }
-  for (const file of ['docs/upgrade-0.2.md', 'kits/full/install.sql', 'kits/full/migrations/from_0_1_0.sql']) {
+  for (const file of ['docs/epcis.md', 'docs/upgrade-0.2.md', 'kits/full/install.sql', 'kits/full/epcis/cli.cjs',
+    'kits/full/migrations/from_0_1_0.sql', 'kits/full/migrations/from_0_2_0.sql']) {
     if (!fs.existsSync(path.join(ROOT, file))) errors.push('Missing documented path: ' + file);
   }
 

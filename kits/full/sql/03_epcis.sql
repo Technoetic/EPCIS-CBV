@@ -2,7 +2,7 @@
 -- JSON-LD resolution. Run a GS1 schema validator before exchanging documents.
 SET ROLE trace_owner;
 
-CREATE FUNCTION trace.epcis_instant(value text)
+CREATE OR REPLACE FUNCTION trace.epcis_instant(value text)
 RETURNS timestamptz LANGUAGE plpgsql STABLE AS $$
 BEGIN
     IF value IS NULL OR value !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\.[0-9]{1,6})?(Z|[+-]((0[0-9]|1[0-3]):[0-5][0-9]|14:00))$' THEN
@@ -13,7 +13,7 @@ BEGIN
 END;
 $$;
 
-CREATE FUNCTION trace.epcis_uri(value text)
+CREATE OR REPLACE FUNCTION trace.epcis_uri(value text)
 RETURNS boolean LANGUAGE sql IMMUTABLE AS $$
     SELECT coalesce(octet_length(value) <= 1000 AND
         value COLLATE "C" ~ '^[A-Za-z][A-Za-z0-9+.-]*:[^[:space:]<>"]+$', false)
@@ -22,7 +22,7 @@ $$;
 -- p_bindings maps each class URI to a local lot UUID, each instance URI to a
 -- local unit UUID. Both lists can occur on either side of a transformation.
 -- The caller can neither create master data nor update event rows directly.
-CREATE FUNCTION trace.capture_transformations(p_plant int, p_doc jsonb, p_bindings jsonb)
+CREATE OR REPLACE FUNCTION trace.capture_transformations(p_plant int, p_doc jsonb, p_bindings jsonb)
 RETURNS TABLE (inserted int, replayed int, declared int)
 LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
@@ -43,8 +43,10 @@ DECLARE
     code text;
     corrected text;
     is_new boolean;
+    attach boolean;
     seen int;
     e_list jsonb := p_doc #> '{epcisBody,eventList}';
+    pinned constant text := 'https://ref.gs1.org/standards/epcis/2.0.1/epcis-context.jsonld';
     context_uri constant text := 'https://ref.gs1.org/standards/epcis/epcis-context.jsonld';
 BEGIN
     IF p_plant IS NULL OR p_plant IS DISTINCT FROM nullif(current_setting('app.plant_id', true), '')::int THEN
@@ -52,7 +54,8 @@ BEGIN
     END IF;
     IF p_doc->>'type' IS DISTINCT FROM 'EPCISDocument'
        OR p_doc->'schemaVersion' IS DISTINCT FROM '"2.0"'::jsonb
-       OR NOT coalesce(p_doc->'@context' IN (to_jsonb(context_uri), jsonb_build_array(context_uri)), false)
+       OR NOT coalesce(p_doc->'@context' IN (to_jsonb(context_uri), jsonb_build_array(context_uri),
+           to_jsonb(pinned), jsonb_build_array(pinned)), false)
        OR jsonb_typeof(e_list) IS DISTINCT FROM 'array'
        OR jsonb_typeof(p_bindings) IS DISTINCT FROM 'object' THEN
         RAISE EXCEPTION 'Expected EPCIS 2.0 document, standard context, eventList and URI map'
@@ -91,10 +94,15 @@ BEGIN
             INSERT INTO trace.epcis_events(plant_id,event_id,event_at,body)
             VALUES (p_plant,eid,instant,ev - 'errorDeclaration') RETURNING * INTO stored;
             inserted := inserted + 1;
-        ELSIF stored.body IS DISTINCT FROM (ev - 'errorDeclaration') THEN
+        ELSIF stored.prefixes <> '{}' OR stored.body - 'recordTime' IS DISTINCT FROM
+              (ev - ARRAY['errorDeclaration','recordTime']) THEN
             RAISE EXCEPTION 'EPCIS eventID reused with different body' USING ERRCODE = '23505';
         END IF;
 
+        -- A general capture may have recorded this event without creating
+        -- MES master data. Bind only when the operator explicitly supplies it.
+        attach := is_new OR NOT EXISTS (SELECT FROM trace.epcis_materials m
+            WHERE m.plant_id = p_plant AND m.node_id = stored.node_id);
         FOREACH direction IN ARRAY ARRAY['input','output'] LOOP
             seen := 0;
             FOR item IN
@@ -142,7 +150,7 @@ BEGIN
                 ) THEN
                     RAISE EXCEPTION 'Cannot remap a known EPC to another material' USING ERRCODE = '23505';
                 END IF;
-                IF is_new THEN
+                IF attach THEN
                     IF EXISTS (SELECT 1 FROM trace.epcis_materials m
                                WHERE m.plant_id = p_plant AND m.node_id = stored.node_id
                                  AND (m.lot_id = lot OR m.unit_id = unit)) THEN
@@ -196,6 +204,7 @@ BEGIN
     IF EXISTS (
         SELECT 1 FROM trace.epcis_events e
         WHERE e.plant_id = p_plant AND e.declaration IS NULL AND e.body ? 'transformationID'
+          AND EXISTS (SELECT FROM trace.epcis_materials m WHERE m.plant_id = p_plant AND m.node_id = e.node_id)
           AND e.body->>'transformationID' IN (
               SELECT value->>'transformationID' FROM jsonb_array_elements(e_list))
         GROUP BY e.body->>'transformationID' HAVING count(*) > 1
@@ -211,7 +220,7 @@ GRANT EXECUTE ON FUNCTION trace.capture_transformations(int,jsonb,jsonb) TO mes_
 
 -- Rebuild a new envelope. Preserve individual events, units and declarations,
 -- including invalidated events, so recipients can reconstruct the effective set.
-CREATE FUNCTION trace.export_transformations(p_plant int)
+CREATE OR REPLACE FUNCTION trace.export_transformations(p_plant int)
 RETURNS jsonb LANGUAGE sql STABLE SECURITY INVOKER
 SET search_path = pg_catalog, pg_temp
 AS $$
@@ -224,7 +233,8 @@ AS $$
                  ELSE body || jsonb_build_object('errorDeclaration', declaration) END
             ORDER BY event_at, event_id), '[]'::jsonb))
     )
-    FROM trace.epcis_events WHERE plant_id = p_plant
+    FROM trace.epcis_events e WHERE e.plant_id = p_plant
+      AND EXISTS (SELECT FROM trace.epcis_materials m WHERE m.plant_id = p_plant AND m.node_id = e.node_id)
 $$;
 
 RESET ROLE;

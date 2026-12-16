@@ -10,9 +10,10 @@ const { estimateCapacity } = require('../lib/capacity.cjs');
 const PLUGIN_ROOT = path.resolve(__dirname, '..');
 
 const USAGE = [
-  'pg-traceability — PostgreSQL 17 Manufacturing Traceability CLI',
+  'pg-traceability — EPCIS 2.0 and PostgreSQL 17 Manufacturing Traceability CLI',
   '',
   'Commands:',
+  '  node scripts/pg-trace.cjs epcis    demo|validate|hash|query|trace|capture|serve [--help]',
   '  node scripts/pg-trace.cjs check    --project <dir> [--profile auto|full|lite] [--json] [--fail-on-finding]',
   '  node scripts/pg-trace.cjs scaffold --project <dir> --profile full|lite [--out <subdir>] [--force] [--json]',
   '  node scripts/pg-trace.cjs capacity [--lines 10] [--rate 1] [--days 300] [--years 15] [--disk-tb 7.68] [--telemetry-devices 0] [--json]',
@@ -75,6 +76,10 @@ function formatCapacity(cap) {
 }
 
 function main(argv) {
+  if (argv[0] === 'epcis') {
+    const epcis = require('../kits/full/epcis/cli.cjs');
+    return epcis.run(argv.slice(1)).catch(epcis.report);
+  }
   if (!argv.length || argv.includes('--help') || argv.includes('-h')) {
     console.log(USAGE);
     return;

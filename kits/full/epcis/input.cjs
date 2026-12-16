@@ -1,0 +1,96 @@
+'use strict';
+
+const fs = require('node:fs');
+const path = require('node:path');
+const { check, ProfileError } = require('./profile.cjs');
+const { envelope, validateEvent } = require('./validate.cjs');
+
+const MAX_BYTES = 4 * 1024 * 1024;
+
+// Native JSON.parse and PostgreSQL jsonb both keep the last duplicate key.
+// Reject ambiguity before parsing, including escaped spellings of a key.
+function parseJSON(bytes, limit = MAX_BYTES) {
+  check(bytes.length <= limit, 'JSON', 'input byte limit exceeded', 'TooLarge');
+  let text;
+  try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
+  catch { throw new ProfileError('JSON', 'invalid UTF-8'); }
+  const stack = [];
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '[' || ch === '{') {
+      check(stack.length < 48, 'JSON', 'too deeply nested');
+      stack.push(new Set());
+    } else if (ch === ']' || ch === '}') {
+      stack.pop();
+    } else if (ch === '"') {
+      const begin = i;
+      while (++i < text.length && text[i] !== '"') if (text[i] === '\\') i++;
+      let j = i + 1;
+      while (j < text.length && /\s/.test(text[j])) j++;
+      if (text[j] === ':' && stack.length) {
+        let k;
+        try { k = JSON.parse(text.slice(begin, i + 1)); }
+        catch { throw new ProfileError('JSON', 'invalid key'); }
+        check(!stack.at(-1).has(k), 'JSON', 'duplicate key');
+        stack.at(-1).add(k);
+      }
+    }
+  }
+  try {
+    return JSON.parse(text, (key, value, ctx) => {
+      if (typeof value === 'number') {
+        check(Number.isFinite(value) && Math.abs(value) <= Number.MAX_SAFE_INTEGER, 'JSON', 'unsafe number');
+        // Reject decimal rounding before parsing can change an assertion.
+        if (ctx?.source) check(decimalKey(ctx.source) === decimalKey(String(value)), 'JSON', 'numeric precision loss');
+      }
+      for (const s of typeof value === 'string' ? [key, value] : [key]) {
+        check(!s.includes('\0') && s.isWellFormed(), 'JSON', 'invalid Unicode or NUL');
+      }
+      return value;
+    });
+  } catch (e) {
+    if (e instanceof ProfileError) throw e;
+    throw new ProfileError('JSON', 'malformed input');
+  }
+}
+
+function decimalKey(value) {
+  const [base, power = 0] = value.toLowerCase().split('e');
+  const [whole, fraction = ''] = base.split('.');
+  const digits = (whole.replace('-', '') + fraction).replace(/^0+/, '');
+  if (!digits) return '0';
+  let end = digits.length;
+  while (digits[end - 1] === '0') end--;
+  return (base.startsWith('-') ? '-' : '') + digits.slice(0, end) + 'e' + (Number(power) - fraction.length + digits.length - end);
+}
+
+function readJSON(file) {
+  check(typeof file === 'string' && path.extname(file).toLowerCase() === '.json', 'file', 'supply a local .json file');
+  const stat = fs.lstatSync(file);
+  check(stat.isFile() && stat.size <= MAX_BYTES, 'file', 'expected a regular JSON file of at most 4 MiB');
+  return parseJSON(fs.readFileSync(file));
+}
+
+async function capture(store, doc, policy = 'rollback') {
+  const { events, ext } = envelope(doc);
+  check(['rollback', 'proceed'].includes(policy), 'policy', 'expected rollback or proceed');
+  check(policy !== 'proceed' || !events.some(e => e && Object.hasOwn(e, 'errorDeclaration')),
+    'policy', 'correction sets require rollback');
+  const accepted = [], indices = [], errors = [];
+  events.forEach((event, index) => {
+    try {
+      validateEvent(event, ext, 'eventList[' + index + ']');
+      indices.push(index);
+      accepted.push(event);
+    } catch (e) {
+      if (policy === 'rollback' || !(e instanceof ProfileError)) throw e;
+      errors.push({ index, path: e.path, code: e.code });
+    }
+  });
+  if (accepted.length === 0) return { inserted: 0, replayed: 0, declared: 0, rejected: errors.length, errors };
+  const stats = await store.capture({ ...doc, epcisBody: { eventList: accepted } }, policy);
+  for (const error of stats.errors) errors.push({ ...error, index: indices[error.index] });
+  return { ...stats, rejected: errors.length, errors: errors.sort((a, b) => a.index - b.index) };
+}
+
+module.exports = { MAX_BYTES, parseJSON, readJSON, capture };

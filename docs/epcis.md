@@ -1,0 +1,250 @@
+# EPCIS 2.0 수집과 출하 이력 재현
+
+기존 플러그인 `pg-traceability`의 v0.3.0부터 `epcis` 스킬과 명령을 제공합니다. 일반 수집은 외부 식별자를 그대로 보존합니다. MES의 자재와 연결할 변환 사건만 골라 내부 UUID를 매핑할 수 있습니다.
+
+- [오프라인 실습](#demo)
+- [Full 설치와 업그레이드](#upgrade)
+- [PostgreSQL 수집과 조회](#postgres)
+- [로컬 HTTP 실습](#http)
+- [사건별 규칙](#profile)
+- [검증한 범위와 운영 전 확인 사항](#scope)
+
+<a id="demo"></a>
+
+## 1. R7로 만든 두 제품의 행선지
+
+저장소 루트에서 Node.js 22.16 이상으로 실행합니다. 설치한 플러그인이라면 `scripts/pg-trace.cjs` 앞에 플러그인 루트의 절대 경로를 붙입니다. 프로젝트에 복사한 Full 키트에서는 `node epcis/cli.cjs demo`처럼 실행합니다.
+
+```sh
+node scripts/pg-trace.cjs epcis demo
+node scripts/pg-trace.cjs epcis demo --out r7.html
+```
+
+첫 명령은 JSON을 출력합니다. 둘째 명령은 새 파일에만 쓰며, 내장 합성 예제로 만든 독립 HTML을 저장합니다. 브라우저로 열어 **기준 이력**, **해체 기록 지연**, **출하 도크 정정**을 비교합니다. 외부 서버와 통신하지 않습니다.
+
+| 한국 시각 | 기록 | 추적 결과 |
+|---|---|---|
+| 13:00 | 원료 R7 2 kg 투입, A·B 산출 | 두 시리얼 모두 영향 후보입니다. 개별 투입량은 알 수 없습니다. |
+| 13:05 ~ 13:10 | 팔레트 P 등록, A·B 포장 | P의 확인된 구성은 A와 B입니다. |
+| 13:20 ~ 13:25 | B만 꺼낸 뒤 검사 | P에 A만 남고 B에 `non_conformant`가 설정됩니다. |
+| 14:30 | P 스캔 후 출하 | 직접 읽은 식별자는 P입니다. A의 출하는 포장 관계에서 추론합니다. |
+| 17:00 ~ 17:10 | P 수령 후 A 해체 | 최종 잔량 0개와 출하 당시 1개를 구분합니다. |
+
+**직접 실행할 명령**은 다음과 같습니다. 파일을 여러 개 줄 때는 `--file`을 반복합니다.
+
+```sh
+node scripts/pg-trace.cjs epcis validate --file kits/full/examples/epcis/r7.json
+node scripts/pg-trace.cjs epcis query --file kits/full/examples/epcis/r7.json --where kits/full/examples/epcis/r7-query.json
+node scripts/pg-trace.cjs epcis trace --file kits/full/examples/epcis/r7.json --file kits/full/examples/epcis/r7-correction.json --root https://id.gs1.org/01/09520123456795/10/R7
+node scripts/pg-trace.cjs epcis hash --file kits/full/examples/epcis/r7.json --index 5
+node scripts/pg-trace.cjs epcis validate --file kits/full/examples/epcis/links.json --target 1.2
+```
+
+마지막 명령은 `AssociationEvent` 두 건에서 1.2 전송 시 의미가 손실될 수 있음을 알리고 종료 코드 2를 반환합니다. 변환 파일은 생성하지 않습니다. 수집 문서별로 `sensorElementList`, `persistentDisposition`, `certificationInfo`도 검사합니다. 경고가 없어도 1.2와의 완전한 호환성을 뜻하지 않습니다.
+
+### 결과를 읽는 법
+
+- `trace` 명령에 `--at 2026-12-16T13:10:00+09:00`을 추가하면 그 시각까지의 포장 상태를 봅니다. 이 시각은 발생 기준입니다. 뒤늦게 받은 정정도 적용하므로 과거에 담당자가 알고 있던 정보와는 차이가 있을 수 있습니다.
+- `shipments[].direct`는 영향 대상 중 직접 스캔한 시리얼입니다. `inferred`에는 추정한 시리얼과 컨테이너, 포장 사건 ID가 있습니다. `received`도 같은 기준입니다. 직접 스캔한 P와 그 내용물 A를 제품 두 개로 합산하지 않습니다.
+- `--root`에 A의 URI를 주면 `contributingInputs`에서 기여 가능한 상류를 찾습니다. `produced`에는 하류에서 도달한 고유 산출 시리얼을 집계합니다. 중간품도 포함할 수 있습니다. 여러 경로로 도달해도 하나로 셉니다. 같은 단위로 명시한 수량만 있는 경우에만 `balance`로 투입·산출 합계를 비교합니다.
+- `reviewRequired`, `alerts`와 `observed`를 먼저 확인합니다. 삭제할 자식이 없거나 팔레트 내용물을 재구성할 수 없으면 추가 증빙이 필요합니다. 조회 0건으로 안전을 단정하지 마세요. 독립 생산·출하 원장과 완전성을 대조합니다.
+- 파일 검사와 추적에는 전체 관련 이력을 제공합니다. 원료만 필터링한 조회는 포장·해체를 누락합니다. `validate`는 별도 정정 문서에 원본이 없을 때 `absentOriginals`에 알립니다. 대체 사건이 빠지면 `trace`와 `query --effective`는 중단합니다.
+- CLI가 거부한 입력과 실행 오류의 종료 코드는 1입니다. 일부 거부, 해시 불일치나 1.2 손실 경고는 2입니다. `hash`의 `matches`는 제공한 SHA-256 해시 ID와의 비교 결과입니다. UUID 등 다른 식별자에는 `null`입니다.
+
+<a id="upgrade"></a>
+
+## 2. PostgreSQL 17 Full 설치와 업그레이드
+
+[기본 설치 안내](upgrade-0.2.md)의 준비 사항을 먼저 확인합니다. 중복 설치를 피하려면 현재 스키마에 맞는 **명령 하나만** 선택합니다. 설치 관리자 권한으로 별도 실습 클러스터에서 검증합니다. 아래에서 `PGTRACE_LAB_DB`는 비밀번호를 포함하지 않는 루프백 접속 문자열입니다. 예제는 POSIX 셸 문법입니다.
+
+| 시작 상태 | 실행 명령 |
+|---|---|
+| 빈 Full DB | `psql -X -v ON_ERROR_STOP=1 -d "$PGTRACE_LAB_DB" -f kits/full/install.sql` |
+| 기본 Full v0.1.0 | `psql -X -v ON_ERROR_STOP=1 -d "$PGTRACE_LAB_DB" -f kits/full/migrations/from_0_1_0.sql` |
+| 기본 Full v0.2.0 | `psql -X -v ON_ERROR_STOP=1 -d "$PGTRACE_LAB_DB" -f kits/full/migrations/from_0_2_0.sql` |
+| Lite | DB 변경이 없습니다. 파일 검사·조회·추적과 실습은 플러그인에서 실행합니다. |
+
+스크립트는 각 시작 버전에서 v0.3.0으로 직접 이전합니다. 대상 서버가 수정된 스키마라면 역할·소유자·제약·정책을 먼저 비교합니다. 백업을 복구한 사본에서 기존 행, 매핑과 감사 이력을 확인하고 쓰기를 중단한 뒤 실행합니다. 실패 시 트랜잭션은 롤백됩니다. 커밋 후 원상 복구는 검증한 백업과 이전 애플리케이션으로 합니다. 스캐폴딩으로 기존 DB를 이전할 수는 없습니다.
+
+- 기존 `event_id`와 `node_id`, 원 사건 JSON, 정정과 매핑을 보존합니다. 과거 수신 시각을 알 수 없는 행의 `recorded_at`은 이전 작업에서 처음 노출된 시각이고 `migrated=true`입니다. 사전에 저장한 발생 시각은 바뀌지 않습니다.
+- [합성 시드](../kits/full/sql/07_demo_seed.sql)는 새로 만든 빈 실습 DB에만 따로 적용합니다. 기존 DB와 운영 데이터에 혼합하지 않습니다. 아래 예시의 공장은 10입니다.
+- Full과 Lite의 기존 설치 명령과 `check`, `scaffold`, `capacity`는 그대로 사용할 수 있습니다. 기존 매핑용 `trace.capture_transformations`도 두 컨텍스트 URL을 받습니다.
+
+<a id="postgres"></a>
+
+## 3. 수집, 조회와 MES 연결
+
+`psql` 17을 PATH에 넣거나 `--pg-bin`으로 실행 파일이 있는 폴더를 지정합니다. 실습 전용 `mes_app_rw` 계정의 인증은 관리자가 설정합니다. CLI는 `PGPASSWORD`로 비밀번호를 받습니다. 셸 기록, URL이나 명령 인자에 넣지 마세요. 아래 명령은 이미 Full 스키마와 공장 10이 있는 로컬 실습 DB를 가정합니다.
+
+```sh
+DB=postgresql://mes_app_rw@127.0.0.1:5432/epcis_lab
+node scripts/pg-trace.cjs epcis capture --db "$DB" --plant 10 --file kits/full/examples/epcis/r7.json
+node scripts/pg-trace.cjs epcis query --db "$DB" --plant 10 --where kits/full/examples/epcis/r7-query.json
+node scripts/pg-trace.cjs epcis capture --db "$DB" --plant 10 --file kits/full/examples/epcis/r7-correction.json
+node scripts/pg-trace.cjs epcis trace --db "$DB" --plant 10 --root https://id.gs1.org/01/09520123456795/10/R7
+```
+
+기준 문서 수집 결과는 `inserted=8`입니다. 같은 문서를 재전송하면 `replayed=8`이고 신규 행은 없습니다. 정정 문서는 새 사건 1건과 오류 선언 1건을 남깁니다. 원본을 포함한 일반 조회는 10건이고 `--effective` 조회는 8건입니다. `trace`는 유효 이력으로 계산합니다.
+
+### SQL 인터페이스
+
+드라이버로 `SELECT * FROM trace.capture_epcis(%s, %s::jsonb, %s)`를 실행할 때 공장 ID, 문서, 오류 정책을 매개변수로 전달합니다. 같은 트랜잭션에 신뢰된 서버가 `SET LOCAL app.plant_id`를 설정해야 합니다. 사용자가 직접 바꿀 수 있는 세션 설정은 인증 수단으로 쓸 수 없습니다. 기본 수집 함수는 `mes_app_rw`에만 허용됩니다. 조회는 `qa_recall_ro`도 가능합니다.
+
+```sql
+BEGIN;
+SET LOCAL ROLE qa_recall_ro;
+SET LOCAL app.plant_id = '10';
+
+SELECT trace.query_epcis(10, '{
+  "MATCH_anyEPCClass": ["https://id.gs1.org/01/09520123456795/10/R7"],
+  "GE_eventTime": "2026-12-16T04:00:00Z",
+  "LT_eventTime": "2026-12-16T09:00:00Z"
+}'::jsonb);
+
+SELECT event_id, event_at, recorded_at, is_declaration, effective
+FROM trace.epcis_history
+WHERE event->>'bizStep' = 'shipping'
+ORDER BY recorded_at, event_id;
+
+SELECT trace.export_epcis(10, true);
+COMMIT;
+```
+
+| 인터페이스 | 쓰임 |
+|---|---|
+| `trace.capture_epcis(plant, doc, policy)` | 기본 `rollback`은 오류 시 문서 전체를 취소합니다. `proceed`는 독립 사건별로 처리하고 오류의 0부터 시작하는 위치를 돌려줍니다. 정정이 있는 문서는 `rollback`만 허용합니다. |
+| `trace.query_epcis(plant, filter, effective)` | 기본 `false`로 원본과 오류 선언을 각각 반환합니다. 결과는 `EPCISQueryDocument`의 `epcisBody.queryResults.resultsBody.eventList`에 있습니다. |
+| `trace.export_epcis(plant, effective)` | 새 `EPCISDocument`에 `epcisBody.eventList`를 담습니다. 기본은 전체 이력입니다. 다른 저장소로 옮길 때는 1,000건 이하로 분할하고 선언·대체 관계를 유지합니다. |
+| `trace.epcis_history` · `trace.epcis_effective` | 공장별 전체 이력과 현재 유효한 주장입니다. 수신 시각은 DB가 부여합니다. |
+| `trace.epcis_corrections` | 잘못된 사건 ID와 대체 사건 ID 사이의 연결입니다. |
+| `trace.capture_transformations` | [명시한 자재 UUID](upgrade-0.2.md)로 입력·출력이 완전한 변환만 MES 계보에 연결합니다. 같은 사건을 먼저 일반 수집해도 기존 행을 사용합니다. 매핑된 변환만 `trace.export_transformations`에 나타납니다. |
+
+동일 공장과 ID의 비교에서는 `recordTime`을 제외합니다. 최초 본문을 덮어쓰지 않습니다. 오류 선언은 시각과 선언 자체를 제외한 나머지 필드가 원 사건과 동일해야 합니다. 원 사건은 이미 존재하거나 함께 들어와야 합니다. `correctiveEventIDs`가 있다면 대체 사건도 같은 조건을 만족해야 합니다. 자기 참조, 순환과 기존 선언 변경을 거부합니다. 정정 선언은 원 사건과 같은 ID를 사용합니다. 실제로 나중에 발생한 출하 취소와 구분합니다.
+
+일반 수집은 물리 재고, 품질 보류, 설비 보정 기록이나 내부 출하 테이블을 변경하지 않습니다. 보관 단위는 JSONB 사건이며 입력 문서의 바이트, 전체 머리말이나 서명을 보관하지 않습니다. 서명·감사 증거가 필요하면 수집 전 원문을 별도로 보존하세요.
+
+<a id="http"></a>
+
+## 4. 로컬 HTTP 실습
+
+이미 준비한 실습 DB에만 연결합니다. 로컬 인터페이스는 **공장 하나**를 다루며 주소는 `127.0.0.1`로 고정합니다. 포트를 생략하면 운영체제가 선택한 주소를 시작 시 출력합니다. 예제는 POSIX 셸과 Node.js를 사용합니다. `PGPASSWORD`는 실습용 자격 증명 관리 수단에서 주입합니다.
+
+```sh
+export PGTRACE_EPCIS_TOKEN="$(node -p "require('node:crypto').randomBytes(32).toString('hex')")"
+export PGTRACE_EPCIS_READ_TOKEN="$(node -p "require('node:crypto').randomBytes(32).toString('hex')")"
+node scripts/pg-trace.cjs epcis serve --db "$DB" --plant 10 --port 8091
+```
+
+같은 실습용 토큰을 환경에서 전달받은 클라이언트에서 다음 예제를 실행합니다. `PGTRACE_EPCIS_READ_TOKEN`은 선택 사항이며 `GET /events`, `GET /events/{eventID}`와 해당 `OPTIONS`만 허용합니다. 두 토큰이 읽는 사건의 공장과 필드 범위는 같습니다. 별도 거래처용 접근 통제를 제공하지 않습니다.
+
+```js
+// Save as demo-client.mjs in the checkout. Use an empty EPCIS event store.
+import { readFile } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
+const base = 'http://127.0.0.1:8091';
+async function call(path, method = 'GET', body) {
+  const url = new URL(path, base);
+  if (url.origin !== base) throw Error('Unexpected origin');
+  const res = await fetch(url, {
+    method, body, redirect: 'error', signal: AbortSignal.timeout(20000),
+    headers: { Authorization: 'Bearer ' + process.env.PGTRACE_EPCIS_TOKEN,
+      'Content-Type': 'application/json', Accept: 'application/json' }
+  });
+  if (!res.ok) throw Error('HTTP ' + res.status);
+  return res;
+}
+const input = await readFile('kits/full/examples/epcis/r7.json');
+const receipt = await call('/capture', 'POST', input);
+if (receipt.status !== 202 || !receipt.headers.get('location')) throw Error('Missing receipt');
+let job;
+for (let i = 0; i < 100; i++) {
+  job = await (await call(receipt.headers.get('location'))).json();
+  if (!job.running) break;
+  await delay(100);
+}
+if (job.running || !job.success) throw Error('Check final capture status');
+let next = '/events?perPage=3';
+let count = 0;
+while (next) {
+  const page = await call(next);
+  count += (await page.json()).epcisBody.queryResults.resultsBody.eventList.length;
+  next = /<([^>]+)>; rel="next"/.exec(page.headers.get('link'))?.[1];
+}
+console.log(job.counts, count);
+```
+
+| 경로 | 동작 |
+|---|---|
+| `OPTIONS /capture`, `OPTIONS /events` | 지원 버전, 수집 크기와 정책을 확인합니다. |
+| `POST /events` | 최상위 `@context`와 ID가 있는 단일 사건을 받아 성공 시 201과 `Location`을 반환합니다. |
+| `POST /capture` → `GET /capture/{captureID}` | 문서 접수는 202입니다. `running=false`가 될 때까지 확인하고 `success`, `counts`, `errors`를 읽습니다. 헤더 `GS1-Capture-Error-Behaviour`로 `rollback` 또는 `proceed`를 지정합니다. |
+| `GET /events`, `GET /events/{eventID}` | 전체 이력에서 조회합니다. URI를 경로에 넣을 때는 `encodeURIComponent`로 한 번 인코딩합니다. |
+| `POST /queries` | `{"name":"R7-transform","query":{...}}` 형태입니다. `query`에 [실습 조건](../kits/full/examples/epcis/r7-query.json)을 넣습니다. |
+| `GET /queries`, `GET /queries/{name}`, `GET /queries/{name}/events`, `DELETE /queries/{name}` | 등록 목록·조건 확인, 실행과 삭제입니다. 삭제해도 사건은 보존됩니다. |
+
+- `application/json`만 받습니다. 초과 본문은 413, 너무 긴 조회 URL은 414, 지원하지 않는 요청 형식은 415입니다. 조회 중 한 페이지의 기본 크기는 30건, 최대는 1,000건입니다. 다음 주소는 응답 `Link`의 `rel="next"`를 그대로 따릅니다.
+- 페이지는 첫 조회 시점의 결과를 60초간 고정합니다. 만료 시 처음부터 같은 구간을 다시 조회하고 ID와 선언 여부로 중복을 제거합니다. 모든 페이지를 끝낸 다음에만 수신 시각 체크포인트를 갱신합니다. 지연 커밋을 고려해 구간을 겹쳐 읽고 원장과 대조합니다.
+- 서버를 종료하면 진행 상태, 등록한 조회와 페이지가 사라집니다. 완료된 접수 정보의 보관 시간은 15분입니다. 저장한 사건은 PostgreSQL에 남습니다. 프로세스 중단 후에는 원장과 대조합니다. 실습 서버를 외부로 노출하지 마세요.
+
+<a id="profile"></a>
+
+## 5. 수집 규칙과 조회 범위
+
+[GS1 EPCIS 2.0.1 배포 파일](https://ref.gs1.org/standards/epcis/2.0.1/artefacts)을 기준으로 한 제조 실습용 하위 집합입니다. 문서의 `schemaVersion`은 문자열 `"2.0"`입니다. 기본 이벤트 모델의 선택 필드인 `eventID`를 이 프로파일에서는 재전송과 정정을 위해 요구합니다. 절대 URI를 허용하므로 이 검사만으로 CBV의 모든 발급 규칙을 검증할 수는 없습니다.
+
+| 사건 | 지원하는 조건과 계산 |
+|---|---|
+| `ObjectEvent` | `action`과 객체 목록 또는 수량을 받습니다. 물리적 위치 관측은 `OBSERVE`, 센서와 `readPoint`가 있으면 객체를 생략할 수 있습니다. `shipping`과 `receiving`의 직접 관찰과 포장에 근거한 추론을 구분합니다. |
+| `AggregationEvent` | `ADD`와 `DELETE`는 부모가 필요합니다. `OBSERVE`는 이전 구성을 덮어쓰지 않습니다. `DELETE`에서 두 자식 목록을 모두 비우거나 생략하면 전량 해체입니다. |
+| `AssociationEvent` | 모든 동작에서 부모가 필요합니다. 설비·위치 부착 관계를 포장 관계와 분리합니다. |
+| `TransactionEvent` | 비어 있지 않은 거래 목록이 필요합니다. 지정한 부모도 거래 대상에 포함합니다. 대상 목록을 모두 비우고 부모도 생략한 `DELETE`는 전체 연결을 해제합니다. |
+| `TransformationEvent` | `action`을 쓰지 않습니다. 입력과 출력이 있어야 합니다. 같은 `transformationID`로 나눠 기록할 때는 한쪽만 있는 사건도 처리합니다. 산출·출하 뒤에 투입이 기록되면 가능한 기여 관계를 표시하고 검토를 요청합니다. |
+
+- `eventTime`은 명시적 시차와 최대 마이크로초 단위로 받습니다. `eventTimeZoneOffset`은 현장의 숫자 시차입니다. 센서 시각은 사건 시각을 넘을 수 없습니다. 구간의 시작은 끝보다 앞서야 합니다.
+- 수량만 있으면 양의 정수 개수, 단위가 있으면 양의 수입니다. 수량과 단위가 모두 빠지면 미상입니다. `childQuantityList`를 개별 시리얼로 환산하지 않습니다. 클래스 수량에 대한 잔량 원장이 필요하면 별도의 단위·감모 규칙을 확정합니다.
+- `persistentDisposition`의 `set`과 `unset`은 품질 상태를 갱신합니다. 이동 사실만으로 부적합을 해제하지 않습니다. 포장 관계는 추가 시각 포함·삭제 시각 제외로 계산합니다. 같은 시각에는 포장, 해체, 스캔 순서로 평가합니다. 이는 실습의 운영 규칙입니다.
+- `void_shipping`은 앞선 출하 중 스캔한 시리얼 집합이 정확히 같고 후보가 하나인 경우에만 자동 취소합니다. 기존 근거는 `voided`에 남습니다. 중복 출하나 부분 취소는 검토 대상으로 둡니다.
+- `@context`에는 GS1의 [고정 주소](https://ref.gs1.org/standards/epcis/2.0.1/epcis-context.jsonld) 또는 [표준 주소](https://ref.gs1.org/standards/epcis/epcis-context.jsonld)를 사용합니다. 두 번째 원소로 `ext` 또는 `x_name` 접두사를 HTTPS 네임스페이스에 연결할 수 있습니다. [센서 예제](../kits/full/examples/epcis/cold-chain.json)를 참고하세요. 중첩 컨텍스트를 읽거나 외부 자원을 내려받지 않습니다.
+- 파일·HTTP 입력은 한 건에 4 MiB, 수집 문서는 최대 1,000사건입니다. 파일은 16개까지 함께 읽습니다. CLI는 중복 JSON 키, 일부 숫자의 정밀도 손실, 잘못된 UTF-8을 거부합니다. SQL에 JSONB를 직접 넘기면 이미 변환된 값을 받으므로 원본에서 먼저 검사합니다.
+- `id.gs1.org`의 AI 00·01·414·417은 자리수와 검증 숫자를 별도로 확인합니다. 발급 주체나 소유권은 검증하지 않습니다. 리콜 계산은 지원하는 SGTIN·LGTIN·SSCC·SGLN·PGLN URN을 Digital Link로 연결하고 `aliases`에 표시합니다. 미지원 표기는 현장 확인 대상입니다.
+
+### 조회 조건
+
+`--where`에는 [조건 객체](../kits/full/examples/epcis/r7-query.json) 또는 `name`과 `query`를 가진 조회 정의를 줍니다. 필드 사이에는 AND, 한 필드의 목록 안에는 OR를 적용합니다. HTTP GET은 쉼표로 구분한 목록을 URL 인코딩합니다. 시차의 더하기 기호도 인코딩합니다.
+
+| 조건 | 예시 결과와 범위 |
+|---|---|
+| `eventType`, `EQ_action`, `EQ_eventID`, `EQ_bizStep`, `EQ_disposition` | 기준 이력에서 `EQ_bizStep=["shipping"]`은 6번 사건 하나입니다. |
+| `GE_eventTime`, `LT_eventTime`, `GE_recordTime`, `LT_recordTime` | 시작 포함·끝 제외입니다. 파일에는 `recordTime`이 없을 수 있습니다. |
+| `MATCH_epc`, `MATCH_parentID`, `MATCH_inputEPC`, `MATCH_outputEPC`, `MATCH_anyEPC` | P를 `MATCH_epc`로 찾으면 2·6·7번입니다. `MATCH_anyEPC`에는 3·4·8번의 부모도 포함됩니다. URI는 원문과 정확히 비교합니다. |
+| `MATCH_epcClass`, `MATCH_inputEPCClass`, `MATCH_outputEPCClass`, `MATCH_anyEPCClass` | R7은 변환 입력에 있으므로 `MATCH_epcClass`에는 없고 `MATCH_anyEPCClass`에 한 번 나타납니다. |
+| `EQ_readPoint`, `EQ_bizLocation`, `EQ_transformationID`, `EXISTS_sensorElementList` | 판독 지점과 업무 위치를 구분합니다. `EXISTS`는 정수 플래그의 존재로 동작합니다. |
+| `EXISTS_errorDeclaration`, `EQ_errorReason`, `EQ_correctiveEventID` | 선언이 있는 사건에 적용합니다. 원본과 대체 사건 전체를 보려면 필터를 넓힙니다. |
+
+CLI와 HTTP는 추가로 `EQ_persistentDisposition_set`과 `EQ_persistentDisposition_unset`, `GE_errorDeclaration_Time`과 `LT_errorDeclaration_Time`, 거래·출발·도착 유형별 필터(예를 들어 `EQ_bizTransaction_prodorder`), `orderBy`, `orderDirection`, `eventCountLimit`, `maxEventCount`를 지원합니다. SQL 함수는 위 표의 조건을 처리합니다. PostgreSQL 기본 조회가 10,000건을 넘으면 더 좁은 구간을 요청해야 합니다. 추가 필터와 페이지 분할은 그 이후에 적용됩니다. 알 수 없는 조건과 EPC 패턴 질의는 거부합니다.
+
+### 해시를 확인하는 방법
+
+[CBV 2.0 8.9절](https://ref.gs1.org/standards/cbv/2.0.0/#page=93)의 속성 순서, 목록 정렬, UTC 밀리초, CBV 표기와 지원하는 식별자 정규화를 적용합니다. 실습 출하 사건의 해시 입력은 293바이트입니다.
+
+```text
+ni:///sha-256;a33fa24f9f5ede15322e6434ede5f851689c1c7522dfc536f6d84656bbdfe009?ver=CBV2.0
+```
+
+`hash`는 보조 검사입니다. 캡처가 모든 입력의 해시를 자동 검증하지 않습니다. 오류 선언에는 원 사건 ID를 사용합니다. 지원 범위는 [해시 코드](../kits/full/epcis/hash.cjs)와 [14개 비교값](../test/epcis-hashes.json)을 기준으로 합니다. 임의의 TDS 변환, 전자서명, 전체 센서 어휘, 사용자 정의 컨텍스트와 모든 XML 표현을 처리하지 않습니다.
+
+<a id="scope"></a>
+
+## 6. 실측 범위
+
+| 시험 | 확인한 결과 |
+|---|---|
+| R7 정순·역순, 일부·전체 해체, 지연 도착 | 생산 2개, 출하 1개, 최종 팔레트 잔량 0개를 재현했습니다. 해체 기록이 늦으면 2개를 후보로 잡습니다. |
+| 수량·재투입·시간 경계 | 2 kg과 1.8 + 0.2 kg을 비교했습니다. 순환과 합류 경로에서 한 시리얼을 한 번만 세고 출하와 같은 시각의 탈거를 반영했습니다. |
+| 재전송·정정·부정 입력 | 충돌과 순환 정정을 막고 원본·오류 선언·대체 사건을 분리했습니다. 잘못된 SSCC와 센서 시각도 별도로 검사했습니다. |
+| 로컬 API | 동시 수집, 202 접수 후 최종 상태, 두 오류 정책, 조회 등록과 삭제, 같은 페이지 재요청, 만료, 다른 공장과 읽기 권한을 검사했습니다. |
+| 설치·이전 | 빈 DB와 공개 v0.1.0·v0.2.0에서 PG 17 이전과 실패 시 롤백을 시험했습니다. |
+
+[검증 명령](../README.md#commands)과 [표준 근거](references.md)를 참고하세요. `verify-standards.py --download`는 공개 스키마·사전 5개만 받아 지문을 확인합니다. 로컬 파일은 보내지 않습니다. 오프라인 실행은 동일한 파일을 스크립트의 `REFERENCES` 이름대로 저장한 뒤 `--local <폴더>`로 실행합니다.
+
+**운영 전에는** 거래처별 필드 공개 범위, 위임 인증, 전송 암호화, 작업 큐 복구, 동시성·성능·백업 복구를 실제 환경에서 시험해야 합니다. 이 버전은 외부 거래처 전송, WebSocket·웹훅 구독, SOAP, XML 1.2 변환, 마스터데이터 교환과 GS1 적합성 인증을 제공하지 않습니다. 전체 JSON Schema·SHACL 검사와 현장별 필수 데이터 검사는 외부 교환 절차에 포함하세요.

@@ -57,7 +57,11 @@ function parseLoopbackDsn(raw) {
     throw new Error('Do not pass passwords inside the URL; set PGTRACE_FIXTURE_PASSWORD or PGPASSWORD instead.');
   }
   const db = decodeURIComponent(u.pathname.replace(/^\//, ''));
-  if (!u.port || !u.username || !db) {
+  if (u.search || u.hash || !/^[a-zA-Z_][a-zA-Z_0-9-]{0,62}$/.test(db) ||
+      !/^[a-zA-Z_][a-zA-Z_0-9-]{0,62}$/.test(decodeURIComponent(u.username))) {
+    throw new Error('Use plain user and database names without DSN parameters.');
+  }
+  if (!u.port || !u.username || !db || Number(u.port) === 0) {
     throw new Error('Loopback DSN must include explicit port, user, and database.');
   }
   return {
@@ -149,14 +153,19 @@ async function startDisposableCluster(pgBin) {
   const dataDir = path.join(baseDir, 'data');
   const logFile = path.join(baseDir, 'pg.log');
 
-  const init = runProc(pgTool(pgBin, 'initdb'), [
-    '-D', dataDir,
-    '-U', 'postgres',
-    '--encoding=UTF8',
-    '--locale=C',
-    '--auth=trust',
-    '--data-checksums',
-  ]);
+  const password = crypto.randomBytes(32).toString('hex');
+  const pwfile = path.join(baseDir, 'initial-password');
+  fs.writeFileSync(pwfile, password + '\n', { flag: 'wx', mode: 0o600 });
+  let init;
+  try {
+    init = runProc(pgTool(pgBin, 'initdb'), [
+      '-D', dataDir, '-U', 'postgres',
+      '--encoding=UTF8', '--locale=C', '--data-checksums',
+      '--auth=scram-sha-256', '--pwfile', pwfile,
+    ]);
+  } finally {
+    fs.unlinkSync(pwfile);
+  }
   if (init.status !== 0) {
     fs.rmSync(baseDir, { recursive: true, force: true });
     throw new Error(`initdb failed:\n${init.stderr}\n${init.stdout}`);
@@ -191,9 +200,12 @@ async function startDisposableCluster(pgBin) {
   }
 
   return {
+    password,
     conn: { host: '127.0.0.1', port, user: 'postgres', database: 'postgres' },
     stop() {
-      runProc(pgTool(pgBin, 'pg_ctl'), ['-D', dataDir, '-m', 'immediate', '-w', 'stop']);
+      const stopped = runProc(pgTool(pgBin, 'pg_ctl'), ['-D', dataDir, '-m', 'fast', '-w', 'stop']);
+      if (stopped.status !== 0 || fs.existsSync(path.join(dataDir, 'postmaster.pid'))) throw new Error('Disposable cluster did not stop');
+      assert.equal(path.dirname(path.resolve(baseDir)), path.resolve(os.tmpdir()));
       fs.rmSync(baseDir, { recursive: true, force: true });
     },
   };
@@ -254,10 +266,48 @@ function verifyUpgrade(exec, db, kitSql, checks) {
   checks.push('full.25_upgrade_backfill_preservation_and_reentry_guard');
 }
 
+// v0.2.0 databases may already have URI mappings, corrections and live
+// transformation edges. Check a failed upgrade as well as an actual one.
+function verifyEpcisUpgrade(exec, db, kitSql, checks) {
+  const base = '942f41ef799ef5c28a5a1d514477d9197398b28c';
+  function previous(file) {
+    const r = runProc('git', ['-C', PLUGIN_ROOT, 'show', base + ':kits/full/' + file]);
+    assert.equal(r.status, 0, 'The v0.2.0 Git commit is required for --upgrade-test');
+    return r.stdout;
+  }
+  const fixture = name => "'" + previous('examples/epcis/' + name + '.json').replaceAll("'", "''") + "'::jsonb";
+  const original = previous('install.sql').replace(/^\\ir (sql\/\w+\.sql)\s*$/gm, (_, file) => previous(file) + '\n');
+  exec({ sql: `CREATE DATABASE "${db}" TEMPLATE = template0 ENCODING = 'UTF8';` });
+  const sql = text => linesOf(exec({ db, sql: text }).stdout);
+  const app = "BEGIN; SET LOCAL ROLE mes_app_rw; SET LOCAL app.plant_id='10';";
+  const bind = name => `SELECT * FROM trace.capture_transformations(10,${fixture(name)},${fixture('bindings')});`;
+  sql(original + '\n' + previous('sql/07_demo_seed.sql'));
+  assert.deepEqual(sql(app + bind('transformation') + bind('correction') + 'COMMIT;'), ['1|0|0', '1|0|1']);
+  const snapshot = 'SELECT * FROM trace.epcis_materials ORDER BY node_id,side,epc;' +
+    'SELECT plant_id,event_id,node_id,event_at,body,declaration FROM trace.epcis_events ORDER BY event_id;';
+  const before = sql(snapshot);
+  const file = path.join(kitSql, '..', 'migrations', 'from_0_2_0.sql');
+  const migrate = (expectFail = false) => exec({ db, file, expectFail });
+  sql('CREATE TABLE trace.epcis_history (sentinel int);');
+  assert.match(migrate(true).stderr, /epcis_history/);
+  assert.deepEqual(sql("SELECT count(*) FROM pg_attribute WHERE attrelid='trace.epcis_events'::regclass AND attname='recorded_at';"), ['0']);
+  assert.deepEqual(sql(snapshot), before);
+  sql('DROP TABLE trace.epcis_history;');
+  migrate();
+  assert.deepEqual(sql(snapshot), before);
+  assert.deepEqual(sql(app + bind('correction') +
+    'SELECT count(*),bool_and(migrated),bool_and(recorded_at IS NOT NULL) FROM trace.epcis_history;' +
+    'SELECT count(*) FROM trace.epcis_effective; ROLLBACK;'), ['0|2|0', '3|t|t', '1']);
+  assert.match(migrate(true).stderr, /already applied/);
+  assert.deepEqual(sql(snapshot), before);
+  checks.push('full.35_epcis_02_upgrade_rollback_existing_corrections_and_reentry');
+}
+
 function verifyFullProfile(conn, pgBin, integrationPython = '', upgradeTest = false) {
   const tag = crypto.randomBytes(4).toString('hex');
   const dbName = `pgtrace_full_${tag}`;
   const upgradeDb = `pgtrace_upgrade_${tag}`;
+  const epcisUpgradeDb = `pgtrace_upgrade02_${tag}`;
   const restoreDb = `pgtrace_restore_${tag}`;
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pgtrace-dump-'));
   const kitSql = path.join(PLUGIN_ROOT, 'kits', 'full', 'sql');
@@ -575,12 +625,27 @@ function verifyFullProfile(conn, pgBin, integrationPython = '', upgradeTest = fa
     assert.equal(restoredRows, expectedRows);
     checks.push('full.12_cold_partition_zstd_dump_and_filtered_restore');
 
-    if (upgradeTest) verifyUpgrade(args => psqlExec(conn, pgBin, args), upgradeDb, kitSql, checks);
+    require('./verify-epcis.cjs').verifyExchange({
+      exec: args => psqlExec(conn, pgBin, { ...args, db: dbName }), checks, linesOf,
+    });
+    const host = conn.host === '::1' ? '[::1]' : conn.host;
+    const db = `postgresql://${conn.user}@${host}:${conn.port}/${dbName}`;
+    const httpResult = runProc(process.execPath, [path.join(__dirname, 'verify-epcis.cjs')], {
+      env: { PGPASSWORD: process.env.PGTRACE_FIXTURE_PASSWORD || process.env.PGPASSWORD || '' },
+      input: JSON.stringify({ db, pgBin }),
+    });
+    assert.equal(httpResult.status, 0, httpResult.stderr);
+    checks.push(...JSON.parse(httpResult.stdout));
+
+    if (upgradeTest) {
+      verifyUpgrade(args => psqlExec(conn, pgBin, args), upgradeDb, kitSql, checks);
+      verifyEpcisUpgrade(args => psqlExec(conn, pgBin, args), epcisUpgradeDb, kitSql, checks);
+    }
 
     return { profile: 'full', passed: checks.length, checks: checks.sort() };
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
-    for (const d of [dbName, restoreDb, ...(upgradeTest ? [upgradeDb] : [])]) {
+    for (const d of [dbName, restoreDb, ...(upgradeTest ? [upgradeDb, epcisUpgradeDb] : [])]) {
       runProc(pgTool(pgBin, 'psql'), [
         '-X', '-h', conn.host, '-p', String(conn.port), '-U', conn.user, '-d', conn.database,
         '-c', `DROP DATABASE IF EXISTS "${d}" WITH (FORCE);`,
@@ -714,6 +779,7 @@ async function main(argv) {
     } else {
       disposableCluster = await startDisposableCluster(opts.pgBin);
       conn = disposableCluster.conn;
+      process.env.PGTRACE_FIXTURE_PASSWORD = disposableCluster.password;
     }
 
     const version = linesOf(psqlExec(conn, opts.pgBin, { sql: 'SHOW server_version;' }).stdout)[0];

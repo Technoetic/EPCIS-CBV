@@ -66,7 +66,13 @@ async function installHost(host, { root, run = runNative }) {
   await run(host, ['plugin', host === 'claude' ? 'install' : 'add', selector]);
 }
 
-async function launchReview(host, { project, run = runNative }) {
+const epcisSkills = {
+  agy: 'Use the installed epcis skill in pg-traceability.',
+  claude: '/pg-traceability:epcis',
+  codex: '$pg-traceability:epcis',
+};
+
+async function launchReview(host, { project, skill = 'pg-traceability', run = runNative }) {
   if (!Object.hasOwn(skillNames, host)) throw new Error(`Unsupported plugin host: ${host}`);
   if (typeof project !== 'string' || !path.isAbsolute(project)) {
     throw new Error('Application directory must be an absolute path.');
@@ -76,7 +82,10 @@ async function launchReview(host, { project, run = runNative }) {
   const args = [];
   if (host === 'agy') args.push('--prompt-interactive');
   if (host === 'codex') args.push('--cd', cwd);
-  args.push(skillNames[host] + ' ' + reviewRequest);
+  if (!['pg-traceability', 'epcis'].includes(skill)) throw new Error('Unknown plugin skill');
+  args.push(skill === 'epcis'
+    ? epcisSkills[host] + ' Run the bundled offline R7 demo. Explain the shipment and correction evidence. Do not connect to a database.'
+    : skillNames[host] + ' ' + reviewRequest);
   await run(host, args, { cwd });
 }
 
