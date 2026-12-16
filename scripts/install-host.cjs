@@ -7,7 +7,7 @@ const path = require('node:path');
 
 const selector = 'epcis@epcis-local';
 const skillNames = {
-  agy: 'Use the traceability skill in the installed EPCIS plugin.',
+  agy: 'Use the traceability skill in the installed EPCIS & CBV plugin.',
   claude: '/epcis:traceability',
   codex: '$epcis:traceability',
 };
@@ -67,9 +67,15 @@ async function installHost(host, { root, run = runNative }) {
 }
 
 const epcisSkills = {
-  agy: 'Use the epcis skill in the installed EPCIS plugin.',
+  agy: 'Use the epcis skill in the installed EPCIS & CBV plugin.',
   claude: '/epcis:epcis',
   codex: '$epcis:epcis',
+};
+
+const cbvSkills = {
+  agy: 'Use the cbv skill in the installed EPCIS & CBV plugin.',
+  claude: '/epcis:cbv',
+  codex: '$epcis:cbv',
 };
 
 async function launchReview(host, { project, skill = 'traceability', run = runNative }) {
@@ -82,10 +88,12 @@ async function launchReview(host, { project, skill = 'traceability', run = runNa
   const args = [];
   if (host === 'agy') args.push('--prompt-interactive');
   if (host === 'codex') args.push('--cd', cwd);
-  if (!['traceability', 'pg-traceability', 'epcis'].includes(skill)) throw new Error('Unknown plugin skill');
-  args.push(skill === 'epcis'
-    ? epcisSkills[host] + ' Run the bundled offline R7 demo. Explain the shipment and correction evidence. Do not connect to a database.'
-    : skillNames[host] + ' ' + reviewRequest);
+  if (!['traceability', 'pg-traceability', 'epcis', 'cbv'].includes(skill)) throw new Error('Unknown plugin skill');
+  if (skill === 'cbv') {
+    args.push(cbvSkills[host] + ' Run the bundled offline CBV demo. Explain which findings differ between sending and receiving.');
+  } else if (skill === 'epcis') {
+    args.push(epcisSkills[host] + ' Run the bundled offline R7 demo. Explain the shipment and correction evidence. Do not connect to a database.');
+  } else args.push(skillNames[host] + ' ' + reviewRequest);
   await run(host, args, { cwd });
 }
 

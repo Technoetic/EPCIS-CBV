@@ -5,6 +5,8 @@ const path = require('node:path');
 const { check, ProfileError } = require('./profile.cjs');
 const { envelope, validateEvent } = require('./validate.cjs');
 
+const { modeName, enforce } = require('./cbv/review.cjs');
+
 const MAX_BYTES = 4 * 1024 * 1024;
 
 // Native JSON.parse and PostgreSQL jsonb both keep the last duplicate key.
@@ -65,13 +67,14 @@ function decimalKey(value) {
 }
 
 function readJSON(file) {
-  check(typeof file === 'string' && path.extname(file).toLowerCase() === '.json', 'file', 'supply a local .json file');
+  check(typeof file === 'string' && ['.json', '.jsonld'].includes(path.extname(file).toLowerCase()), 'file', 'supply a local .json or .jsonld file');
   const stat = fs.lstatSync(file);
   check(stat.isFile() && stat.size <= MAX_BYTES, 'file', 'expected a regular JSON file of at most 4 MiB');
   return parseJSON(fs.readFileSync(file));
 }
 
-async function capture(store, doc, policy = 'rollback') {
+async function capture(store, doc, policy = 'rollback', cbv) {
+  if (cbv !== undefined) modeName(cbv);
   const { events, ext } = envelope(doc);
   check(['rollback', 'proceed'].includes(policy), 'policy', 'expected rollback or proceed');
   check(policy !== 'proceed' || !events.some(e => e && Object.hasOwn(e, 'errorDeclaration')),
@@ -79,7 +82,9 @@ async function capture(store, doc, policy = 'rollback') {
   const accepted = [], indices = [], errors = [];
   events.forEach((event, index) => {
     try {
-      validateEvent(event, ext, 'eventList[' + index + ']');
+      const path = 'eventList[' + index + ']';
+      if (cbv) enforce(event, ext, path, cbv);
+      else validateEvent(event, ext, path);
       indices.push(index);
       accepted.push(event);
     } catch (e) {

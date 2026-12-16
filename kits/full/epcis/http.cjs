@@ -9,6 +9,8 @@ const { parseJSON, MAX_BYTES, capture } = require('./input.cjs');
 const { envelope } = require('./validate.cjs');
 const { compile, parameters, queryDocument } = require('./query.cjs');
 
+const { modeName } = require('./cbv/review.cjs');
+
 const VERSIONS = { 'GS1-EPCIS-Version': '2.0.1', 'GS1-CBV-Version': '2.0.0' };
 const LIMITS = { 'GS1-EPCIS-Capture-Limit': 1000, 'GS1-EPCIS-Capture-File-Size-Limit': MAX_BYTES,
   'GS1-Capture-Error-Behaviour': 'all' };
@@ -50,7 +52,8 @@ function failure(e) {
   return problem(status, http.STATUS_CODES[status], e.message);
 }
 
-function serverFor(store, { token, readToken, now = Date.now, pageTTL = 60000 } = {}) {
+function serverFor(store, { token, readToken, cbv, now = Date.now, pageTTL = 60000 } = {}) {
+  if (cbv !== undefined) modeName(cbv);
   for (const value of [token, ...(readToken !== undefined ? [readToken] : [])]) {
     check(typeof value === 'string' && /^[\x21-\x7e]{32,256}$/.test(value), 'authorization', 'supply a random 32..256 character token');
   }
@@ -74,9 +77,9 @@ function serverFor(store, { token, readToken, now = Date.now, pageTTL = 60000 } 
 
   async function complete(job, input) {
     try {
-      const stats = await capture(store, input, job.captureErrorBehaviour);
+      const stats = await capture(store, input, job.captureErrorBehaviour, cbv);
       job.errors = stats.errors.map(e => problem(e.sqlstate === '23505' ? 409 : 400, 'Event rejected',
-        'eventList[' + e.index + '] ' + (e.sqlstate || e.path || 'invalid')));
+        'eventList[' + e.index + '] ' + (e.sqlstate || (e.code + ' ' + e.path))));
       job.success = job.errors.length === 0;
       job.counts = { inserted: stats.inserted, replayed: stats.replayed, declared: stats.declared, rejected: stats.rejected };
     } catch (e) {
@@ -175,7 +178,7 @@ function serverFor(store, { token, readToken, now = Date.now, pageTTL = 60000 } 
       if (path === '/events') {
         const { '@context': context, ...event } = input;
         await capture(store, { '@context': context, type: 'EPCISDocument', schemaVersion: '2.0',
-          creationDate: iso(), epcisBody: { eventList: [event] } });
+          creationDate: iso(), epcisBody: { eventList: [event] } }, 'rollback', cbv);
         return send(res, 201, undefined, { Location: base + '/events/' + encodeURIComponent(event.eventID) });
       }
       const policy = headers['gs1-capture-error-behaviour'] ?? 'rollback';

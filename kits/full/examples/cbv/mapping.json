@@ -1,0 +1,16 @@
+{
+  "version": "example-2026-12",
+  "rows": [
+    {
+      "role": "owning_party",
+      "party": "urn:epc:id:pgln:0614141.00001",
+      "validFrom": "2026-12-01T00:00:00+09:00",
+      "validUntil": "2027-01-01T00:00:00+09:00",
+      "approved": true,
+      "entity": "https://example.org/company/0042",
+      "issuer": "https://example.org/issuer/R",
+      "scheme": "https://example.org/scheme/REG",
+      "notation": "0042"
+    }
+  ]
+}

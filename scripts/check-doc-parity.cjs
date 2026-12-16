@@ -70,12 +70,21 @@ function checkParity() {
       !readme.includes('node scripts/epcis.cjs demo') || !readme.includes('docs/epcis.md')) errors.push('Missing EPCIS entry point');
   const labels = [agy.displayName, codex.interface.displayName, codexMkt.interface.displayName, claude.description,
     claudeMkt.plugins[0].description, pkg.description];
-  if (labels.some(s => !s?.includes('EPCIS'))) errors.push('Missing EPCIS branding in a host manifest');
-  const title = 'EPCIS';
+  const title = 'EPCIS & CBV';
+  if (labels.some(s => !s?.startsWith(title))) errors.push('Missing EPCIS & CBV branding in a host manifest');
+  if ([agy, claude, claudeMkt, claudeMkt.plugins[0], codex].some(item => item.description !== pkg.description)) {
+    errors.push('The shared description has diverged');
+  }
+  const cbv = readText('skills/cbv/SKILL.md');
+  const catalog = require('../kits/full/epcis/cbv/catalog.cjs').summary();
+  if (!cbv.startsWith('---\nname: cbv\n') || !readme.includes('node scripts/epcis.cjs cbv demo')
+      || !readme.includes('docs/cbv.md') || !readme.includes('어휘 ' + catalog.total + '개')
+      || !readme.includes('epcis-cbv-v' + pkg.version + '.html') ||
+      [epcis, cbv, skill].some(s => !s.includes('# ' + title + '\n'))) errors.push('CBV entry point or skill drift');
   const repo = 'https://github.com/Technoetic/epcis';
   if ([agy.displayName, codex.interface.displayName, codexMkt.interface.displayName].some(label => label !== title) ||
-      !readme.startsWith('# EPCIS\n') || !readText('docs/art/hero.svg').includes('>EPCIS</text>')) {
-    errors.push('Expected the exact EPCIS display name');
+      !readme.startsWith('# ' + title + '\n') || !readText('docs/art/hero.svg').includes('>EPCIS &amp; CBV</text>')) {
+    errors.push('Expected the exact EPCIS & CBV display name');
   }
   if ([agy, claude, codex].some(host => host.repository !== repo || host.homepage !== repo)) {
     errors.push('Plugin repository or homepage drift');
@@ -87,6 +96,9 @@ function checkParity() {
   if (pkg.bin?.epcis !== 'scripts/epcis.cjs' || pkg.scripts?.epcis !== 'node scripts/epcis.cjs'
       || !skill.startsWith('---\nname: traceability\n') || !readme.includes('docs/rename.md')) {
     errors.push('CLI, skill or migration guide drift');
+  }
+  for (const rel of ['assets/icon.svg', 'docs/art/kpi-overview.svg']) {
+    if (!readText(rel).includes('<title>EPCIS &amp; CBV</title>')) errors.push('Check product title in ' + rel);
   }
   const logo = 'assets/icon.png';
   if ([agy.logo, claude.icon, codex.interface.logo, codex.interface.composerIcon].some(p => p?.replace(/^\.\//, '') !== logo)
@@ -102,13 +114,16 @@ function checkParity() {
   if (new Set(ids).size !== ids.length || !full || !lite) errors.push('Missing or duplicate scenario IDs');
   const ci = readText('.github/workflows/verify.yml');
   const kpi = readText('docs/art/kpi-overview.svg');
+  const pgGuide = readText('docs/pg17-adaptation.md');
+  if (!pgGuide.includes('Full ' + full + '건과 Lite ' + lite + '건')) errors.push('Live checks changed in the PG guide');
   if (!ci.includes(`Full ${full} + Lite ${lite}`) || !ci.includes('--integration-python') || !ci.includes('--upgrade-test')
       || !kpi.includes(`>${ids.length}</text>`) || !kpi.includes(`Full ${full} + Lite ${lite}`)
       || !readme.includes(`확장 ${ids.length}건`) || !readme.includes(`PG 17 CI ${ids.length}개`)
       || !skill.includes(`for ${ids.length} checks`) || !readme.includes(`Full ${full}건 + Lite ${lite}건`)) {
     errors.push('CI, README or KPI differs from the extended PostgreSQL scenario counts');
   }
-  for (const file of ['scripts/epcis.cjs', 'scripts/pg-trace.cjs', 'docs/rename.md', 'docs/epcis.md', 'docs/upgrade-0.2.md', 'kits/full/install.sql', 'kits/full/epcis/cli.cjs',
+  for (const file of ['scripts/epcis.cjs', 'scripts/pg-trace.cjs', 'docs/rename.md', 'docs/cbv.md', 'docs/epcis.md',
+    'kits/full/epcis/cbv/terms.json', 'kits/full/examples/cbv/mapping.json', 'kits/full/examples/cbv/entity.jsonld', 'docs/upgrade-0.2.md', 'kits/full/install.sql', 'kits/full/epcis/cli.cjs',
     'kits/full/migrations/from_0_1_0.sql', 'kits/full/migrations/from_0_2_0.sql']) {
     if (!fs.existsSync(path.join(ROOT, file))) errors.push('Missing documented path: ' + file);
   }

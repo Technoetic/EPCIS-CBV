@@ -98,7 +98,7 @@ function mount(data) {
 
 function render(doc, corrections) {
   const json = JSON.stringify(scenarios(doc, corrections)).replaceAll('<', '\\u003c');
-  const js = '(' + mount.toString() + ')(' + json + ');';
+  const js = '(' + mount.toString().replaceAll('\r\n', '\n') + ')(' + json + ');';
   const hash = createHash('sha256').update(js).digest('base64');
   return `<!doctype html>
 <html lang="ko">
@@ -106,7 +106,7 @@ function render(doc, corrections) {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-${hash}'; base-uri 'none'; form-action 'none'">
-<title>R7 출하 이력 실습 · EPCIS</title>
+<title>R7 출하 이력 실습 · EPCIS &amp; CBV</title>
 <style>
 :root{--ink:#142d37;--line:#d7e1df;--teal:#00695c;--grey:#526b73;--mint:#e1f5ee;--paper:#f1f4f1;--rust:#9b3a17;--mono:Consolas,ui-monospace,monospace}
 *{box-sizing:border-box}body{margin:0;color:var(--ink);background:var(--paper);font:15px/1.55 "Segoe UI","Apple SD Gothic Neo","Malgun Gothic",sans-serif;word-break:keep-all}
@@ -140,7 +140,7 @@ header span{font-size:11px}header b{font-size:14px}h2{font-size:18px}#steps{disp
 </style>
 </head>
 <body>
-<header><div><b><i>EPCIS</i></b><span>실습용 합성 데이터</span></div></header>
+<header><div><b><i>EPCIS &amp; CBV</i></b><span>실습용 합성 데이터</span></div></header>
 <main>
 <section class="intro row"><div><h1>팔레트 P에 실린 제품은?</h1><p>원료 R7 2 kg으로 만든 두 제품의 이력을 따라갑니다.</p></div>
 <div class="mode" role="group" aria-label="비교할 이력"><button data-mode="0">기준 이력</button><button data-mode="1">해체 기록 지연</button><button data-mode="2">출하 도크 정정</button></div></section>

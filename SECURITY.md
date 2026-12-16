@@ -12,7 +12,9 @@ EPCIS is a local CLI, static analyzer (24 deterministic controls), PostgreSQL 17
 4. **No hardcoded secrets in kits:** Scaffolded SQL, Python edge workers, and ops configs use explicit placeholders (`CHANGE_ME_*`) or environment variables (`PGTRACE_DB_DSN` / `PGTRACE_FIXTURE_PASSWORD`). Static control `T15` fails if hardcoded credentials appear in edge scripts.
 5. **Privilege boundaries in SQL kits:** `SECURITY DEFINER` audit/calibration functions pin `SET search_path = pg_catalog, pg_temp` and revoke `EXECUTE` from `PUBLIC` (`T18`). PgBouncer `user_lookup` blocks superusers (`NOT rolsuper`) and expired accounts (`rolvaliduntil`, `T20`).
 
-## EPCIS lab
+## EPCIS & CBV lab
+
+Check externally supplied vocabulary with `cbv validate` before capture. Enable the chosen policy on the server with `--cbv`. Direct SQL calls do not execute that application policy. A normalized document and the party comparison can contain identifying data. Keep the originals, treat approval tables as access-controlled input, and share only reviewed outputs.
 
 - Use synthetic inputs. The event and query commands can return full identifiers, sensor readings and business transactions. The demo HTML uses only bundled examples. The offline engine fetches no external context or event URL. The optional standards verifier downloads only fixed reference files and checks their SHA-256 digests.
 - `epcis serve` listens on IPv4 loopback with a fixed plant and requires a random writer token in `PGTRACE_EPCIS_TOKEN`. An optional `PGTRACE_EPCIS_READ_TOKEN` can read every event in that plant. Keep both secrets and `PGPASSWORD` out of command lines and logs. Run the process locally with an isolated lab PostgreSQL role. Do not forward its port, share its tokens with partners or rely on it for TLS, tenant identity, field filtering, durable jobs or delivery guarantees.

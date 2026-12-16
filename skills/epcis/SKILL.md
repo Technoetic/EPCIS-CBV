@@ -3,7 +3,9 @@ name: epcis
 description: Inspect, validate, query and trace GS1 EPCIS 2.0 JSON or JSON-LD events for MES, recall and logistics. Use for ObjectEvent, AggregationEvent, TransactionEvent, TransformationEvent, AssociationEvent, CBV event hashes, GS1 Digital Link, SSCC shipments, sensor evidence, errorDeclaration, local PostgreSQL capture and SimpleEventQuery examples.
 ---
 
-# EPCIS
+# EPCIS & CBV
+
+Use the [cbv skill](../cbv/SKILL.md) for GS1 vocabulary lookup, explicit normalization, sending and receiving checks, or an approved party mapping.
 
 Resolve the plugin root two directories above this SKILL.md. In Claude Code, `CLAUDE_PLUGIN_ROOT` may already specify it. Run the installed `scripts/epcis.cjs` with an absolute path and separate arguments, from any working directory. Node.js 22.16+ suffices for offline work. The [EPCIS guide](../../docs/epcis.md) covers the exact profile, SQL, migration and HTTP boundaries.
 

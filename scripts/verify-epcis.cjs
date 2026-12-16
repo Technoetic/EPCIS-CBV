@@ -128,7 +128,7 @@ async function verifyHttp(config, checks) {
   const token = randomBytes(32).toString('hex'), reader = randomBytes(32).toString('hex');
   let now = Date.now();
   const server = await listen(store, { token, readToken: reader, now: () => now });
-  const base = 'http://127.0.0.1:' + server.address().port;
+  let base = 'http://127.0.0.1:' + server.address().port;
   const request = async (path, { key = token, body, headers, method = body ? 'POST' : 'GET' } = {}) => {
     const url = new URL(path, base);
     assert.equal(url.origin, base);
@@ -231,6 +231,33 @@ async function verifyHttp(config, checks) {
     checks.push('full.34_epcis_http_rollback_proceed_and_recall');
   } finally {
     await new Promise(resolve => server.close(resolve));
+  }
+  // Reuse the client against a second plant. Only this service enforces the
+  // stricter vocabulary profile, including single-event POSTs and async jobs.
+  const strict = await listen(other, { token, cbv: 'compliant' });
+  base = 'http://127.0.0.1:' + strict.address().port;
+  try {
+    const fixture = key => JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'kits/full/examples/cbv', key + '.json'), 'utf8'));
+    const valid = list(fixture('xyz'))[0], wrong = list(fixture('temp'))[0];
+    wrong.sensorElementList[0].sensorReport[0].uom = 'KGM';
+    const bad = await request('/events', { body: standalone(wrong), headers: { 'X-CBV-Profile': 'off' } });
+    assert.equal(bad.status, 400);
+    assert.match(bad.data.detail, /UnitMismatch/);
+    const mixed = doc(valid, wrong);
+    assert.equal((await submit(mixed)).success, false);
+    const query = { EQ_eventID: [valid.eventID, wrong.eventID] };
+    assert.equal(results(await other.query(query)).length, 0);
+    const partial = await submit(mixed, 'proceed');
+    assert.deepEqual(partial.counts, { inserted: 1, replayed: 0, declared: 0, rejected: 1 });
+    assert.match(partial.errors[0].detail, /UnitMismatch/);
+    const saved = results(await other.query(query));
+    assert.equal(saved.length, 1);
+    assert.deepEqual(saved[0].sensorElementList, valid.sensorElementList);
+    assert.equal(results(await store.query(query)).length, 0);
+    assert.equal((await submit(doc(valid))).counts.replayed, 1);
+    checks.push('full.37_cbv_http_measurement_policy_and_isolation');
+  } finally {
+    await new Promise(resolve => strict.close(resolve));
   }
 }
 

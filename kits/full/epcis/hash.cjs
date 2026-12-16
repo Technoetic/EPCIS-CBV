@@ -2,6 +2,7 @@
 
 const { createHash } = require('node:crypto');
 const { CBV, check, term } = require('./profile.cjs');
+const { classify } = require('./cbv/fields.cjs');
 const { validateEvent } = require('./validate.cjs');
 
 // CBV 2.0 `8.9, restricted to the forms documented in docs/epcis.md.
@@ -48,6 +49,7 @@ function identity(value) {
 
 function vocabulary(kind, value) {
   const short = term(kind, value);
+  check(!/^(ext|x_[a-zA-Z0-9_]+):/.test(short), 'hash', 'expand the extension prefix with cbv normalize --to web');
   return short.includes(':') ? short : CBV + kind + '-' + short;
 }
 
@@ -72,14 +74,16 @@ function extensions(obj, ext) {
 function sensor(name, obj, ext) {
   const keys = (name === 'sensorMetadata'
     ? 'time startTime endTime deviceID deviceMetadata rawData dataProcessingMethod bizRules'
-    : 'type deviceID deviceMetadata rawData dataProcessingMethod time microorganism chemicalSubstance value stringValue booleanValue hexBinaryValue uriValue minValue maxValue meanValue sDev percRank percValue uom').split(' ');
+    : 'type deviceID deviceMetadata rawData dataProcessingMethod time microorganism chemicalSubstance value component stringValue booleanValue hexBinaryValue uriValue minValue maxValue meanValue sDev percRank percValue uom').split(' ');
   check(Object.keys(obj).every(k => keys.includes(k) || k.includes(':')), 'hash', 'unsupported sensor term');
   return name + keys.filter(k => k in obj).map(k => {
     let value = obj[k];
     if (/^(time|startTime|endTime)$/.test(k)) value = date(value);
-    else if (k === 'type' && !value.includes(':')) {
-      check(['Temperature', 'RelativeHumidity'].includes(value), 'hash', 'unsupported compact sensor type');
-      value = 'https://ref.gs1.org/voc/' + value;
+    else if (k === 'type' || k === 'component') {
+      const { entry, form } = classify(k === 'type' ? 'MeasurementType' : 'Comp', value, ext);
+      check(form === 'compact' || form === 'web' || (form === 'extension' && /^https?:\/\//.test(value)),
+        'hash', 'unsupported sensor vocabulary or CURIE');
+      if (entry) value = entry.web;
     } else if (typeof value === 'number') value = numeric(value);
     else if (k === 'deviceID') value = identity(value);
     return pair(k, value);

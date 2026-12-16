@@ -1,7 +1,7 @@
 {
   "name": "epcis-local",
   "interface": {
-    "displayName": "EPCIS"
+    "displayName": "EPCIS & CBV"
   },
   "plugins": [
     {

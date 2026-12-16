@@ -1,0 +1,45 @@
+{
+  "@context": [
+    "https://ref.gs1.org/standards/epcis/2.0.1/epcis-context.jsonld"
+  ],
+  "type": "EPCISDocument",
+  "schemaVersion": "2.0",
+  "creationDate": "2026-12-16T18:00:00+09:00",
+  "epcisBody": {
+    "eventList": [
+      {
+        "type": "ObjectEvent",
+        "eventID": "urn:uuid:d122458f-f258-451a-bd9b-000000000005",
+        "eventTime": "2026-12-16T09:20:00+09:00",
+        "eventTimeZoneOffset": "+09:00",
+        "action": "OBSERVE",
+        "bizStep": "sensor_reporting",
+        "epcList": [
+          "https://id.gs1.org/00/123456789012345675"
+        ],
+        "readPoint": {
+          "id": "https://id.gs1.org/414/1234567890128"
+        },
+        "sensorElementList": [
+          {
+            "sensorMetadata": {
+              "time": "2026-12-16T09:19:00+09:00"
+            },
+            "sensorReport": [
+              {
+                "type": "Temperature",
+                "value": 8.6,
+                "uom": "CEL"
+              },
+              {
+                "type": "Temperature",
+                "exception": "ALARM_CONDITION",
+                "booleanValue": true
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

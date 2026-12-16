@@ -11,14 +11,15 @@ const { database } = require('./postgres.cjs');
 const { envelope } = require('./validate.cjs');
 
 const HELP = [
-  'EPCIS • GS1 EPCIS 2.0 • JSON to stdout',
+  'EPCIS & CBV • GS1 EPCIS 2.0 • JSON to stdout',
+  '  epcis cbv list|lookup|validate|normalize|party|demo [--help]',
   '  epcis demo [--out new.html]',
-  '  epcis validate --file document.json [--file another.json] [--target 1.2]',
+  '  epcis validate --file document.json [--file another.json] [--target 1.2 | --cbv compliant|compatible]',
   '  epcis hash --file document.json [--index 0]',
   '  epcis trace --root URI [--at instant] (--file document.json ... | DB)',
   '  epcis query [--where query.json] [--effective] (--file document.json ... | DB)',
-  '  epcis capture --file document.json [--policy rollback|proceed] DB',
-  '  epcis serve [--port 0] DB',
+  '  epcis capture --file document.json [--policy rollback|proceed] [--cbv compliant|compatible] DB',
+  '  epcis serve [--port 0] [--cbv compliant|compatible] DB',
   'DB = --db postgresql://user@127.0.0.1:port/database --plant ID [--pg-bin directory]',
   'Use qa_recall_ro for query or trace. Capture and serve require mes_app_rw.',
   'Use only local lab databases. Supply PGPASSWORD via the environment.',
@@ -26,9 +27,9 @@ const HELP = [
 ].join('\n');
 
 const flags = {
-  demo: ['out'], validate: ['file', 'target'], hash: ['file', 'index'],
+  demo: ['out'], validate: ['file', 'target', 'cbv'], hash: ['file', 'index'],
   trace: ['file', 'root', 'at'], query: ['file', 'where', 'effective'],
-  capture: ['file', 'policy'], serve: ['port'],
+  capture: ['file', 'policy', 'cbv'], serve: ['port', 'cbv'],
 };
 const dbOptions = ['db', 'plant', 'pg-bin'];
 
@@ -90,6 +91,7 @@ function output(value) {
 }
 
 async function run(argv) {
+  if (argv[0] === 'cbv') return require('./cbv/cli.cjs').run(argv.slice(1));
   if (!argv.length || argv.includes('--help') || argv.includes('-h')) return console.log(HELP);
   const [command, ...args] = argv;
   const { opts, files } = options(command, args);
@@ -102,16 +104,21 @@ async function run(argv) {
     require('node:fs').writeFileSync(opts.out, html, { flag: 'wx', encoding: 'utf8' });
     return output({ fixture: 'R7', path: path.resolve(opts.out) });
   }
+  if (opts.cbv) {
+    require('./cbv/review.cjs').modeName(opts.cbv);
+    check(!opts.target, 'target', 'run the 1.2 loss review separately from CBV checks');
+  }
   const docs = files.map(readJSON);
+  if (command === 'validate' && opts.cbv) return require('./cbv/cli.cjs').validate(docs, opts.cbv);
   const db = opts.db && database({ db: opts.db, plant: opts.plant, pgBin: opts['pg-bin'] });
   if (command === 'serve') {
-    const server = await require('./http.cjs').listen(db, { port: opts.port,
+    const server = await require('./http.cjs').listen(db, { port: opts.port, cbv: opts.cbv,
       token: process.env.PGTRACE_EPCIS_TOKEN, readToken: process.env.PGTRACE_EPCIS_READ_TOKEN });
     return output({ url: 'http://127.0.0.1:' + server.address().port, plant: Number(opts.plant) });
   }
   if (db) await db.ready({ write: command === 'capture' });
   if (command === 'capture') {
-    const stats = await capture(db, docs[0], opts.policy);
+    const stats = await capture(db, docs[0], opts.policy, opts.cbv);
     if (stats.rejected) process.exitCode = 2;
     return output(stats);
   }
@@ -155,4 +162,4 @@ function report(error) {
 }
 
 if (require.main === module) run(process.argv.slice(2)).catch(report);
-module.exports = { run, report, example, legacyRisks, commands: Object.freeze(Object.keys(flags)) };
+module.exports = { run, report, example, legacyRisks, commands: Object.freeze(['cbv', ...Object.keys(flags)]) };

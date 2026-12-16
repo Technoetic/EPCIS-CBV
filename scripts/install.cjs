@@ -9,14 +9,14 @@ const { scaffoldKit } = require('../lib/scaffold.cjs');
 const { isWithin } = require('../lib/workspace.cjs');
 
 const USAGE =
-  'node scripts/install.cjs --host agy|claude|codex --project <directory> [--profile full|lite] [--out <subdir>] [--scaffold] [--force] [--start-agent] [--skill epcis|traceability]';
+  'node scripts/install.cjs --host agy|claude|codex --project <directory> [--profile full|lite] [--out <subdir>] [--scaffold] [--force] [--start-agent] [--skill epcis|cbv|traceability]';
 
 async function installAndPrepare(
   { host, project, profile = 'full', outSubdir = 'traceability', scaffold = false, force = false, startAgent = false, skill = 'traceability' },
   register = installHost,
   launch = launchReview,
 ) {
-  if (!['agy', 'claude', 'codex'].includes(host) || !project || !['traceability', 'pg-traceability', 'epcis'].includes(skill)) throw new Error(USAGE);
+  if (!['agy', 'claude', 'codex'].includes(host) || !project || !['traceability', 'pg-traceability', 'epcis', 'cbv'].includes(skill)) throw new Error(USAGE);
   const root = path.resolve(__dirname, '..');
   const app = path.resolve(project);
   const selected = fs.realpathSync.native(app);

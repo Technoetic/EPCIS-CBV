@@ -10,11 +10,12 @@ const { estimateCapacity } = require('../lib/capacity.cjs');
 const PLUGIN_ROOT = path.resolve(__dirname, '..');
 
 const USAGE = [
-  'EPCIS — GS1 EPCIS 2.0 events and PostgreSQL 17 traceability',
+  'EPCIS & CBV — GS1 EPCIS 2.0 events, CBV 2.0 vocabulary and PostgreSQL 17 traceability',
   '',
   'Use epcis <command> or node scripts/epcis.cjs <command> from the checkout.',
   '  epcis --version',
   'Commands:',
+  '  epcis cbv list|lookup|validate|normalize|party|demo [--help]',
   '  epcis demo|validate|hash|query|trace|capture|serve [--help]',
   '  epcis check    --project <dir> [--profile auto|full|lite] [--json] [--fail-on-finding]',
   '  epcis scaffold --project <dir> --profile full|lite [--out <subdir>] [--force] [--json]',
@@ -46,7 +47,7 @@ function runCheck(projectDir, { profile = 'auto' } = {}) {
 
 function formatCheckReport(report) {
   const lines = [
-    `EPCIS check (PostgreSQL ${report.targetPgMajor}) — profile: ${report.detectedProfile}`,
+    `EPCIS & CBV check (PostgreSQL ${report.targetPgMajor}) — profile: ${report.detectedProfile}`,
     `Root: ${report.root}`,
     `Files scanned: ${report.summary.filesScanned} (skipped: ${report.summary.filesSkipped}) | Controls: ${report.summary.passed} pass, ${report.summary.failed} fail, ${report.summary.notApplicable} n/a | Findings: ${report.summary.totalFindings} (blocking: ${report.summary.blockingFindings})`,
   ];
@@ -79,7 +80,7 @@ function formatCapacity(cap) {
 
 function main(argv) {
   if (argv.length === 1 && ['-v', '--version'].includes(argv[0])) {
-    console.log('EPCIS v' + require('../package.json').version);
+    console.log('EPCIS & CBV v' + require('../package.json').version);
     return;
   }
   const events = require('../kits/full/epcis/cli.cjs');

@@ -1,0 +1,55 @@
+{
+  "@context": [
+    "https://ref.gs1.org/standards/epcis/2.0.1/epcis-context.jsonld"
+  ],
+  "type": "EPCISDocument",
+  "schemaVersion": "2.0",
+  "creationDate": "2026-12-16T18:00:00+09:00",
+  "epcisBody": {
+    "eventList": [
+      {
+        "type": "ObjectEvent",
+        "eventID": "urn:uuid:d122458f-f258-451a-bd9b-000000000003",
+        "eventTime": "2026-12-16T10:10:00+09:00",
+        "eventTimeZoneOffset": "+09:00",
+        "action": "OBSERVE",
+        "bizStep": "receiving",
+        "epcList": [
+          "https://id.gs1.org/00/123456789012345675"
+        ],
+        "readPoint": {
+          "id": "https://id.gs1.org/414/1234567890128"
+        },
+        "disposition": "in_progress",
+        "persistentDisposition": {
+          "set": [
+            "completeness_inferred"
+          ]
+        }
+      },
+      {
+        "type": "ObjectEvent",
+        "eventID": "urn:uuid:d122458f-f258-451a-bd9b-000000000004",
+        "eventTime": "2026-12-16T10:20:00+09:00",
+        "eventTimeZoneOffset": "+09:00",
+        "action": "OBSERVE",
+        "bizStep": "inspecting",
+        "epcList": [
+          "https://id.gs1.org/00/123456789012345675"
+        ],
+        "readPoint": {
+          "id": "https://id.gs1.org/414/1234567890128"
+        },
+        "disposition": "conformant",
+        "persistentDisposition": {
+          "unset": [
+            "completeness_inferred"
+          ],
+          "set": [
+            "completeness_verified"
+          ]
+        }
+      }
+    ]
+  }
+}

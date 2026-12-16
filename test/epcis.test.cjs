@@ -99,7 +99,7 @@ test('quantities distinguish count, measure and unspecified amount', () => {
 });
 
 test('compact and web CBV values, vocabulary errors and persistent set/unset', () => {
-  assert.deepEqual(Object.values(TERMS).map(a => a.length), [41, 33, 13, 3, 2]);
+  assert.deepEqual(Object.values(TERMS).map(a => a.length), [41, 33, 13, 3, 2, 72, 2, 14]);
   assert.equal(term('BizStep', 'https://ref.gs1.org/cbv/BizStep-shipping'), 'shipping');
   for (const bizStep of ['manufacturing', 'https://ref.gs1.org/cbv/BizStep-manufacturing']) {
     assert.throws(checkEvent({ ...make, bizStep }));

@@ -62,7 +62,7 @@ function sensors(values, path, ext, when) {
       fields(r, 'type exception deviceID deviceMetadata rawData dataProcessingMethod bizRules time microorganism chemicalSubstance coordinateReferenceSystem value component stringValue booleanValue hexBinaryValue uriValue minValue maxValue meanValue sDev percRank percValue uom', key, ext);
       check(typeof r.type === 'string' && r.type.length > 0, key, 'sensor type required');
       if ('time' in r) check(instant(r.time, key + '.time') <= when, key, 'measurement follows the event');
-      for (const k of [...links, 'uriValue']) if (k in r) uri(r[k], key + '.' + k);
+      for (const k of [...links, 'uriValue', 'microorganism', 'chemicalSubstance', 'coordinateReferenceSystem']) if (k in r) uri(r[k], key + '.' + k);
       if ('uom' in r) check(typeof r.uom === 'string' && UOM.test(r.uom), key, 'invalid unit');
       for (const k of ['value', 'minValue', 'maxValue', 'meanValue', 'sDev', 'percRank', 'percValue']) {
         if (k in r) check(Number.isFinite(r[k]), key + '.' + k, 'expected a number');

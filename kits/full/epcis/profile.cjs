@@ -4,30 +4,16 @@
 // every set against the digest-pinned public context. Never dereference input.
 const PINNED = 'https://ref.gs1.org/standards/epcis/2.0.1/epcis-context.jsonld';
 const CANONICAL = 'https://ref.gs1.org/standards/epcis/epcis-context.jsonld';
-const CBV = 'https://ref.gs1.org/cbv/';
+const { CBV, TERMS, lookup } = require('./cbv/catalog.cjs');
 const OFFSET = /^[+-](?:(?:0\d|1[0-3]):[0-5]\d|14:00)$/;
 const TYPES = ['ObjectEvent', 'AggregationEvent', 'TransactionEvent', 'TransformationEvent', 'AssociationEvent'];
-const TERMS = {
-  BizStep: ('accepting arriving assembling collecting commissioning consigning creating_class_instance ' +
-    'cycle_counting decommissioning departing destroying disassembling dispensing encoding entering_exiting ' +
-    'holding inspecting installing killing loading other packing picking receiving removing repackaging ' +
-    'repairing replacing reserving retail_selling sampling sensor_reporting shipping staging_outbound ' +
-    'stock_taking stocking storing transporting unloading unpacking void_shipping').split(' '),
-  Disp: ('active available completeness_verified completeness_inferred conformant container_closed ' +
-    'container_open damaged destroyed dispensed disposed encoded expired in_progress in_transit inactive ' +
-    'mismatch_instance mismatch_class mismatch_quantity needs_replacement no_pedigree_match non_conformant ' +
-    'non_sellable_other partially_dispensed recalled reserved retail_sold returned sellable_accessible ' +
-    'sellable_not_accessible stolen unavailable unknown').split(' '),
-  BTT: 'bol cert desadv inv pedigree po poc prodorder recadv rma testprd testres upevt'.split(' '),
-  SDT: ['owning_party', 'possessing_party', 'location'],
-  ER: ['did_not_occur', 'incorrect_data'],
-};
 
 class ProfileError extends Error {
   constructor(path, reason, code = 'InvalidInput') {
     super(path + ' — ' + reason);
     this.code = code;
     this.path = path;
+    this.reason = reason;
   }
 }
 
@@ -80,6 +66,18 @@ function uri(value, path = 'uri') {
     !/%(?![0-9a-f]{2})/i.test(value) && URL.canParse(value), path, 'expected an absolute URI');
   const url = new URL(value);
   const match = /^\/(00|01|414|417)(?:\/([^/]*))?(?:\/|$)/.exec(url.pathname);
+  if (/^id\.gs1\.org\.*$/i.test(url.hostname)) {
+    check(/^https?:\/\/id\.gs1\.org\//i.test(value) && !url.username && !url.password &&
+      !url.port && value.split(/[?#]/, 1)[0].slice(value.indexOf('/', value.indexOf('://') + 3)) === url.pathname &&
+      !/^\/[^/]*%/.test(url.pathname), path, 'expected a canonical GS1 Digital Link host and path');
+    if (match || url.pathname.startsWith('/8004/')) {
+      const parts = url.pathname.slice(1).split('/');
+      check(parts.length % 2 === 0 && parts.every((part, i) => i % 2 ? part.length > 0 : /^\d+$/.test(part)),
+        path, 'expected a GS1 AI and a non-empty value in each pair');
+      const ais = parts.filter((_, i) => i % 2 === 0);
+      check(new Set(ais).size === ais.length, path, 'duplicate GS1 Digital Link path AI');
+    }
+  }
   if (url.hostname === 'id.gs1.org' && match) {
     const [, ai, digits] = match;
     const width = { '00': 18, '01': 14, 414: 13, 417: 13 }[ai];
@@ -90,10 +88,11 @@ function uri(value, path = 'uri') {
 }
 
 function term(kind, value, path = kind) {
-  const prefix = CBV + kind + '-';
-  if (TERMS[kind].includes(value)) return value;
+  const hit = lookup(value);
+  if (hit?.entry.group === kind && hit.form !== 'urn') return hit.entry.term;
   uri(value, path);
-  if (value.startsWith(prefix) && TERMS[kind].includes(value.slice(prefix.length))) return value.slice(prefix.length);
+  // Keep the original EPCIS-only namespace policy for archives and queries.
+  // Stricter binding and role checks are selected explicitly with --cbv.
   check(!/^(https?:\/\/(?:ref|ns)\.gs1\.org\/cbv\/|urn:epcglobal:cbv:)/i.test(value),
     path, 'unknown or unsupported CBV term for ' + kind);
   return value;

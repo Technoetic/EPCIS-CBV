@@ -1,6 +1,6 @@
 # Primary Technical & Regulatory References
 
-EPCIS 플러그인의 스키마, SQL 함수, 24개 통제 항목(`T01`–`T24`), 운영 설정 템플릿은 아래 1차 공식 문서·표준을 근거로 작성되었습니다.
+EPCIS & CBV 플러그인의 스키마, SQL 함수, 24개 통제 항목(`T01`–`T24`), 운영 설정 템플릿은 아래 1차 공식 문서·표준을 근거로 작성되었습니다.
 
 ## PostgreSQL 17 Official Documentation
 - PostgreSQL 17 Documentation — Partitioning, `pg_partition_tree()`, Autovacuum on partitioned tables: <https://www.postgresql.org/docs/17/ddl-partitioning.html>
@@ -31,12 +31,22 @@ EPCIS 플러그인의 스키마, SQL 함수, 24개 통제 항목(`T01`–`T24`),
 - **ISO 13485 & FDA 21 CFR Part 11** — Medical Device Traceability, ALCOA+ Data Integrity, Electronic Signatures (§11.50)
 - **EU Battery Regulation (EU) 2023/1542** — Digital Battery Passport & Long-term Retention Context
 
+## v0.5.0 표준 어휘와 거래처 대조
+
+| 공개 근거 | 적용과 검증 |
+|---|---|
+| [GS1 CBV 2.0.0](https://ref.gs1.org/standards/cbv/2.0.0/) · [이전 판본](https://ref.gs1.org/standards/cbv/archive) | 5~8장의 발신·수신 차이, 예약 이름공간, 8개 어휘군과 역할을 [로컬 검사](cbv.md)에 반영했습니다. 1.2.2와 비교한 표식은 법적 적합성이나 호환성을 보증하지 않습니다. |
+| [JSON-LD 컨텍스트](https://ref.gs1.org/standards/epcis/2.0.1/epcis-context.jsonld) · [CBV 온톨로지](https://ref.gs1.org/standards/epcis/2.0.1/cbv-ontology.ttl) | [검증 도구](../scripts/verify-standards.py)가 고정한 SHA-256에 맞는 자료로 180개 용어, 필드별 웹 URI와 대응 URN 106쌍을 확인합니다. 한국어 설명은 프로젝트의 참고용 풀이입니다. |
+| [EPCIS 2.0.1 63쪽](https://ref.gs1.org/standards/epcis/2.0.1/#page=63) · [CBV 44쪽](https://ref.gs1.org/standards/cbv/2.0.0/#page=44) | 집계 관측의 지속 상태 적용 대상을 임의로 정하지 않습니다. [예제](../kits/full/examples/cbv/check.json)는 부모를 관측하고 전수 검사 후 추정 상태를 해제합니다. |
+| [EPCIS 센서 필드](https://ref.gs1.org/standards/epcis/2.0.1/#page=68) · [CBV 해시 순서](https://ref.gs1.org/standards/cbv/2.0.0/#page=96) | 센서 성분·단위·통계량을 검사합니다. `component`가 있는 3축 예제와 당사자·출하 예제는 아래 독립 계산기와 비교했습니다. |
+| [SEMIC Core Business Vocabulary 2.3.0](https://semiceu.github.io/Core-Business-Vocabulary/releases/2.3.0/) · [고정 컨텍스트](https://semiceu.github.io/Core-Business-Vocabulary/releases/2.3.0/context/core-business-ap.jsonld) | `LegalEntity`와 등록번호의 제한된 예제 구조를 읽습니다. GS1 당사자와의 연결 기준은 이 프로젝트의 명시적인 합성 계약입니다. |
+
 ## v0.3.0 EPCIS 수집과 조회
 
 | 공개 근거 | 적용·검증 |
 |---|---|
 | [GS1 EPCIS 2.0.1](https://ref.gs1.org/standards/epcis/2.0.1/) · [배포 자료](https://ref.gs1.org/standards/epcis/2.0.1/artefacts) | 7.4절의 다섯 사건과 오류 선언, 8.2절의 질의 의미를 참고했습니다. [검증 도구](../scripts/verify-standards.py)에 스키마·컨텍스트의 SHA-256을 고정했습니다. |
-| [공식 JSON Schema](https://ref.gs1.org/standards/epcis/2.0.1/epcis-json-schema.json) · [질의 스키마](https://ref.gs1.org/standards/epcis/2.0.1/query-schema.json) · [컨텍스트](https://ref.gs1.org/standards/epcis/2.0.1/epcis-context.jsonld) | 수집 예제 6개, 질의와 응답, 필수 시차 누락, CBV 이름 집합을 자동 대조합니다. 검증 숫자와 정정 신뢰성은 따로 확인합니다. |
+| [공식 JSON Schema](https://ref.gs1.org/standards/epcis/2.0.1/epcis-json-schema.json) · [질의 스키마](https://ref.gs1.org/standards/epcis/2.0.1/query-schema.json) · [컨텍스트](https://ref.gs1.org/standards/epcis/2.0.1/epcis-context.jsonld) | 수집 예제 12개, 웹 URI 표기 6개, 질의와 응답, 필수 시차 누락, CBV 이름 집합을 자동 대조합니다. 검증 숫자와 정정 신뢰성은 따로 확인합니다. |
 | [EPCIS REST OpenAPI](https://ref.gs1.org/standards/epcis/2.0.1/openapi.json) | 단건 201과 묶음 202 접수의 구분, `Location` 확인, 오류 정책과 페이지 재시도를 [로컬 서버](../kits/full/epcis/http.cjs)에서 시험합니다. |
 | [CBV 2.0.0 8.9절](https://ref.gs1.org/standards/cbv/2.0.0/#page=93) · [독립 해시 계산기 1ec22c77](https://github.com/RalphTro/epcis-event-hash-generator/tree/1ec22c7769c67b145c1ba67058f85d846a5714a7) | [직접 구현한 해시 계산](../kits/full/epcis/hash.cjs)을 합성 사건 14건과 대조했습니다. 이전 변환 예제의 문자열 컨텍스트는 대조 도구에 전달한 사본에서만 한 원소 배열로 감쌌습니다. 계산기의 코드는 플러그인에 포함하지 않았습니다. |
 

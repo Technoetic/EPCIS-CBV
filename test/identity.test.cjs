@@ -18,11 +18,11 @@ function run(file, args) {
   return { status: r.status, out: r.stdout, error: r.stderr };
 }
 
-test('EPCIS has one public ID, two discoverable skills and a usable CLI binary', () => {
+test('EPCIS & CBV has one public ID, three discoverable skills and a usable CLI binary', () => {
   assert.equal(pkg.name, 'epcis');
-  assert.equal(run(cli, ['--version']).out.trim(), 'EPCIS v' + pkg.version);
+  assert.equal(run(cli, ['--version']).out.trim(), 'EPCIS & CBV v' + pkg.version);
   assert.match(run(cli, ['--help']).out, /epcis demo/);
-  for (const id of ['epcis', 'traceability']) {
+  for (const id of ['epcis', 'cbv', 'traceability']) {
     const skill = readFileSync(path.join(root, 'skills', id, 'SKILL.md'), 'utf8');
     assert.ok(skill.startsWith('---\nname: ' + id + '\n'));
   }
@@ -31,6 +31,7 @@ test('EPCIS has one public ID, two discoverable skills and a usable CLI binary',
 
 test('old event and manufacturing invocations preserve JSON, errors and exit status', () => {
   for (const [args, prefix, status] of [
+    [['cbv', 'lookup', 'shipping'], ['epcis'], 0],
     [['demo'], ['epcis'], 0],
     [['validate', '--file', path.join(root, 'kits/full/examples/epcis/r7.json')], ['epcis'], 0],
     [['validate', '--file', path.join(root, 'kits/full/examples/epcis/links.json'), '--target', '1.2'], ['epcis'], 2],
@@ -52,6 +53,9 @@ test('the legacy installer skill routes to the EPCIS manufacturing review in eve
     return result;
   };
   for (const host of ['agy', 'codex', 'claude']) {
+    const cbv = await launch(host, 'cbv');
+    assert.match(cbv, host === 'agy' ? /cbv skill.*EPCIS & CBV/ : /epcis:cbv/);
+    assert.match(cbv, /offline CBV demo/);
     const current = await launch(host, 'traceability');
     assert.equal(await launch(host, 'pg-traceability'), current);
     assert.match(current, /24 PostgreSQL/);

@@ -1,0 +1,30 @@
+{
+  "@context": "https://semiceu.github.io/Core-Business-Vocabulary/releases/2.3.0/context/core-business-ap.jsonld",
+  "@id": "https://example.org/company/0042",
+  "@type": "LegalEntity",
+  "legalName": {
+    "@value": "예시유통 주식회사",
+    "@language": "ko"
+  },
+  "legalIdentifier": {
+    "@id": "https://example.org/identifier/REG/0042",
+    "@type": "Identifier",
+    "notation": "0042",
+    "schema": {
+      "@id": "https://example.org/scheme/REG",
+      "@type": "IdentifierSchema"
+    },
+    "issuedBy": {
+      "@id": "https://example.org/issuer/R",
+      "@type": "Agent"
+    }
+  },
+  "hasLegalStatus": {
+    "@type": "http://data.europa.eu/m8g/LegalStatus",
+    "legalEntityStatus": {
+      "@id": "https://example.org/status/active",
+      "@type": "http://www.w3.org/2004/02/skos/core#Concept"
+    },
+    "legalStatusDate": "2026-12-01"
+  }
+}

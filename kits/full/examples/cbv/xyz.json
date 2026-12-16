@@ -1,0 +1,53 @@
+{
+  "@context": [
+    "https://ref.gs1.org/standards/epcis/2.0.1/epcis-context.jsonld"
+  ],
+  "type": "EPCISDocument",
+  "schemaVersion": "2.0",
+  "creationDate": "2026-12-16T18:00:00+09:00",
+  "epcisBody": {
+    "eventList": [
+      {
+        "type": "ObjectEvent",
+        "eventID": "urn:uuid:d122458f-f258-451a-bd9b-000000000006",
+        "eventTime": "2026-12-16T09:25:00+09:00",
+        "eventTimeZoneOffset": "+09:00",
+        "action": "OBSERVE",
+        "bizStep": "sensor_reporting",
+        "epcList": [
+          "https://id.gs1.org/00/123456789012345675"
+        ],
+        "readPoint": {
+          "id": "https://id.gs1.org/414/1234567890128"
+        },
+        "sensorElementList": [
+          {
+            "sensorMetadata": {
+              "time": "2026-12-16T09:24:00+09:00"
+            },
+            "sensorReport": [
+              {
+                "type": "Acceleration",
+                "value": 0.3,
+                "uom": "MSK",
+                "component": "x"
+              },
+              {
+                "type": "Acceleration",
+                "value": 0.4,
+                "uom": "MSK",
+                "component": "y"
+              },
+              {
+                "type": "Acceleration",
+                "value": 0.0,
+                "uom": "MSK",
+                "component": "z"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

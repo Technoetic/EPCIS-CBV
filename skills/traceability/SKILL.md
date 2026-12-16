@@ -3,7 +3,11 @@ name: traceability
 description: Design, scaffold, review 24 PostgreSQL 17 manufacturing part traceability controls, estimate 15-year NVMe/cold storage capacity, and live-verify Full (14 core tables, ISA-95/ALCOA+/multi-plant RLS) or Lite (3-table + event_correction) traceability kits. Use when building, migrating, hardening, or auditing manufacturing MES/traceability PostgreSQL 17 schemas, genealogy/recall queries, edge store-and-forward collectors, or HA/pooling/backup/monitoring configs.
 ---
 
-# EPCIS manufacturing controls for PostgreSQL 17
+# EPCIS & CBV
+
+## Manufacturing controls for PostgreSQL 17
+
+Use the [cbv skill](../cbv/SKILL.md) to check vocabulary, roles and sensor units in the event payload.
 
 Use the [EPCIS skill](../epcis/SKILL.md) for five-event exchange, offline recall, CBV hashes and the PostgreSQL capture and query lab.
 
@@ -69,7 +73,7 @@ node "<plugin-root>/scripts/verify-postgres.cjs" --pg-bin "<path-to-pg17-bin>" -
 PGTRACE_FIXTURE_PASSWORD="<fixture-pw>" node "<plugin-root>/scripts/verify-postgres.cjs" --disposable "postgresql://postgres@127.0.0.1:5432/postgres" --profile both --json
 ```
 
-The default checks cover 38 scenarios, including a temporary read-only login that is dropped after its checks. Add `--integration-python <executable> --upgrade-test` for 44 checks with test/requirements.txt and the public v0.1.0 and v0.2.0 Git history. Pass `PGTRACE_FIXTURE_PASSWORD` or `PGPASSWORD` in the environment.
+The default checks cover 39 scenarios, including a temporary read-only login that is dropped after its checks. Add `--integration-python <executable> --upgrade-test` for 45 checks with test/requirements.txt and the public v0.1.0 and v0.2.0 Git history. Pass `PGTRACE_FIXTURE_PASSWORD` or `PGPASSWORD` in the environment.
 
 ## Report & Honest Boundaries
 

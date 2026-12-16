@@ -1,7 +1,7 @@
-# EPCIS
+# EPCIS & CBV
 
 <div align="center">
-  <a href="https://github.com/Technoetic/epcis/releases/tag/v0.4.0"><img src="docs/art/badge-release.svg" alt="릴리스 v0.4.0"></a>
+  <a href="https://github.com/Technoetic/epcis/releases/tag/v0.5.0"><img src="docs/art/badge-release.svg" alt="릴리스 v0.5.0"></a>
   <a href="docs/pg17-adaptation.md"><img src="docs/art/badge-pg17.svg" alt="PostgreSQL 17 네이티브"></a>
   <a href="docs/controls.md"><img src="docs/art/badge-controls.svg" alt="24개 정적 통제 항목"></a>
   <a href="#profiles"><img src="docs/art/badge-profiles.svg" alt="Full 14개 및 Lite 3개 핵심 테이블 프로파일"></a>
@@ -9,33 +9,55 @@
 </div>
 
 <p align="center">
-  <img src="docs/art/hero.svg" alt="EPCIS와 PostgreSQL 17 제조 이력 추적 플러그인">
+  <img src="docs/art/hero.svg" alt="EPCIS &amp; CBV 제조 이력 추적 플러그인">
 </p>
 
-**제조 현장에서 GS1 EPCIS 2.0 사건을 수집·조회하고 출하 당시의 구성을 재현하는 PostgreSQL 17 플러그인**입니다. Antigravity CLI, Claude Code, Codex에서 설치 ID `epcis`를 사용합니다. `epcis` 스킬은 사건을 추적하고 `traceability` 스킬은 제조 스키마를 점검합니다.
+**EPCIS & CBV**는 제조·물류 사건에 쓰인 GS1 어휘를 검사하고, PostgreSQL 17에 쌓인 이력에서 출하 당시의 제품 구성을 재현합니다. **EPCIS**는 어떤 사건이 일어났는지 기록하고, **CBV**는 그 사건에 적힌 업무 단계와 상태 등이 무엇을 뜻하는지 정합니다.
+
+| 하려는 일 | 스킬 | 바로 실행 |
+|---|---|---|
+| 표준 어휘 180개 조회, 발신·수신 검사, 단위와 역할 점검 | [cbv](skills/cbv/SKILL.md) | `node scripts/epcis.cjs cbv demo` |
+| 다섯 가지 사건 수집·조회, 출하와 정정 이력 재현 | [epcis](skills/epcis/SKILL.md) | `node scripts/epcis.cjs demo` |
+| 제조 이력 데이터베이스 24개 통제 점검 | [traceability](skills/traceability/SKILL.md) | `node scripts/epcis.cjs check --project kits/full --profile full` |
+
+**v0.5.0**의 표시명은 **EPCIS & CBV**입니다. Antigravity CLI, Claude Code, Codex의 설치 ID `epcis`, 저장소 주소, CLI와 v0.4.0 DB 구조를 유지합니다. [설치와 이전 안내](docs/rename.md)에서 이전 버전별 절차를 확인하세요.
 
 <p align="center">
-  <img src="docs/art/kpi-overview.svg" alt="정적 통제 24건, Full 핵심 14개/Lite 핵심 3개 프로파일, 확장 라이브 DB 검증 44개 시나리오, 외부 npm 의존성 0개 요약 지표">
+  <img src="docs/art/kpi-overview.svg" alt="정적 통제 24건, Full 핵심 14개/Lite 핵심 3개 프로파일, 확장 라이브 DB 검증 45개 시나리오, 외부 npm 의존성 0개 요약 지표">
 </p>
 
 > [!IMPORTANT]
 > 이 플러그인은 **PostgreSQL 17**을 대상으로 합니다. 교정 유효 기간은 `btree_gist` 제외 제약과 작업 검증 트리거로 확인합니다. 작업 전체를 포괄하는 성적서 한 건이 필요합니다. 정적 통제 `T01`은 알려진 PG 18 전용 구문과 제거된 파라미터를 검사합니다. [PG 17 전환 매트릭스](docs/pg17-adaptation.md)
 
 
-**v0.4.0에서 제품명을 EPCIS로 통일했습니다.** 기존 사용자는 [설치 ID 전환 안내](docs/rename.md)를 확인하세요. v0.3.x에서 DB 변경은 필요 없습니다.
+## 출하 전에 거래처와 같은 뜻으로 읽히는지 확인하기
+
+[오프라인 실습 HTML 받기](https://github.com/Technoetic/epcis/releases/download/v0.5.0/epcis-cbv-v0.5.0.html) · [CBV 사용법과 한계](docs/cbv.md) · [합성 예제](kits/full/examples/cbv)
+
+예를 들어 `shipping`은 업무 단계이고 `in_transit`은 상태입니다. 두 값을 바꾸거나, 온도에 질량 단위 `KGM`을 쓰거나, 물건에 당사자 식별자를 쓰면 어느 필드에 문제가 있는지 알려 줍니다. 사전에 없는 사설 상태는 발신 검사에서 보류하고 수신 검사에서 경고합니다.
+
+```sh
+git clone --branch v0.5.0 https://github.com/Technoetic/epcis.git
+cd epcis
+node scripts/epcis.cjs cbv lookup shipping
+node scripts/epcis.cjs cbv validate --file kits/full/examples/cbv/route.json
+node scripts/epcis.cjs cbv demo --out cbv.html
+```
+
+Node.js 22.16 이상이면 DB와 외부 npm 의존성 없이 실행할 수 있습니다. `cbv.html`에서 여덟 사례를 비교하고 한국어로 어휘를 검색하세요. `--out`은 새 경로만 허용합니다. 검사 범위는 GS1 EPCIS 2.0.1과 CBV 2.0.0을 참고한 로컬 규칙입니다. GS1 인증을 판정하지 않습니다.
+
+기존 `validate`·`capture`·`serve`에서 CBV 검사를 추가하려면 `--cbv compliant` 또는 `--cbv compatible`을 지정합니다. 원본 문서는 자동 변환하지 않습니다.
 
 ## 원료 R7로 만든 두 제품 중 어느 것이 출하됐을까요?
 
 팔레트 P에 제품 A와 B를 포장한 뒤 B를 꺼내 검사했습니다. 출하 도크에서는 팔레트만 스캔했습니다. 출하 시각에는 A만 남아 있었고, 수령 후 A도 꺼냈습니다. 이 여덟 사건을 로컬에서 재현해 보세요.
 
 ```sh
-git clone --branch v0.4.0 https://github.com/Technoetic/epcis.git
-cd epcis
 node scripts/epcis.cjs demo
 node scripts/epcis.cjs demo --out r7.html
 ```
 
-Node.js 22.16 이상에서 동작합니다. `npm run epcis -- demo`로도 실행할 수 있습니다. `epcis` 명령을 PATH에 등록하려면 [CLI 설치](docs/rename.md#cli)를 참고하세요. `--out`에는 새 파일명을 지정하세요. `r7.html`을 열어 **해체 기록 지연**과 **출하 도크 정정**을 선택하면 같은 원료의 출하 후보와 그 근거가 어떻게 바뀌는지 볼 수 있습니다. [오프라인 실습 파일 받기](https://github.com/Technoetic/epcis/releases/download/v0.4.0/epcis-r7-v0.4.0.html)
+Node.js 22.16 이상에서 동작합니다. `npm run epcis -- demo`로도 실행할 수 있습니다. `epcis` 명령을 PATH에 등록하려면 [CLI 설치](docs/rename.md#cli)를 참고하세요. `--out`에는 새 파일명을 지정하세요. `r7.html`을 열어 **해체 기록 지연**과 **출하 도크 정정**을 선택하면 같은 원료의 출하 후보와 그 근거가 어떻게 바뀌는지 볼 수 있습니다. [오프라인 실습 파일 받기](https://github.com/Technoetic/epcis/releases/download/v0.5.0/epcis-r7-v0.5.0.html)
 
 | 이력 | 결과 | 확인할 근거 |
 |---|---|---|
@@ -82,7 +104,7 @@ Lite에서도 `FIN-300`과 20단계 제한을 제거했습니다. 출하 이력�
 저장소를 이미 받았다면 해당 폴더에서 시작합니다. 플러그인과 대상 애플리케이션은 서로 다른 폴더에 두세요.
 
 ```sh
-git clone --branch v0.4.0 https://github.com/Technoetic/epcis.git
+git clone --branch v0.5.0 https://github.com/Technoetic/epcis.git
 cd epcis
 ```
 
@@ -112,7 +134,7 @@ node scripts/install.cjs --host claude --project "../my-mes-db" --scaffold --pro
 **Codex (`codex`)**
 
 ```sh
-codex plugin marketplace add Technoetic/epcis@v0.4.0
+codex plugin marketplace add Technoetic/epcis@v0.5.0
 codex plugin add epcis@epcis-local
 ```
 
@@ -123,7 +145,7 @@ node scripts/install.cjs --host codex --project "../my-mes-db" --scaffold --prof
 ```
 
 > [!NOTE]
-> 출하 재현부터 보려면 설치 명령에 `--skill epcis`를 추가합니다. 기존 프로젝트의 24개 정적 통제 점검에는 `--skill traceability`를 사용합니다.
+> `--start-agent`와 함께 `--skill cbv`로 어휘 검사, `--skill epcis`로 출하 재현, `--skill traceability`로 24개 제조 통제 점검을 시작할 수 있습니다.
 
 ---
 
@@ -138,6 +160,7 @@ node scripts/install.cjs --host codex --project "../my-mes-db" --scaffold --prof
 | **적용 현장** | 다중 공장·고규제 자동차/의료/배터리(ISA-95 · IATF 16949 · ISO 13485 · 21 CFR Part 11 · EU Battery Regulation) | 단일 공장·중소 조립라인·빠른 PoC 및 1차 추적성 구축 |
 | **핵심 스키마** | **업무 14개 + 수신·EPCIS 3개 + 감사 2개** (`master.*` · `mes.*` 출하 포함 · 월별 파티션 `trace.*` · `audit.*` SHA-256 해시 체인) | **업무 3개 + 정정 1개** (`trace_object` · `trace_event` · `genealogy_edge`) + 보강 `event_correction` & `v_effective_event` |
 | **EPCIS 2.0** | 다섯 사건 유형의 DB 보관·조회, 오류 선언, 로컬 HTTP 실습 | 공통 CLI에서 파일 기반 검산과 시점별 추적 |
+| **CBV 2.0** | 파일·수집·HTTP 수신 단계에서 규칙을 선택 | 공통 CLI에서 사전과 파일 검사 사용 |
 | **시간 정렬 키** | PG 17 네이티브 `trace.uuidv7()` (RFC 9562 + `pgcrypto`) | `BIGINT GENERATED ALWAYS AS IDENTITY` + `event_time` |
 | **설비 교정·인터락** | `btree_gist` 비중복 기간 제약 + 파티션 전파 교정 트리거(`23503`) + 4종 인터락 함수 | `pg_advisory_xact_lock` 기반 멱등 수집 (`trace_writer` `UPDATE/DELETE` 물리 차단) |
 | **격리·감사** | 전 테이블·잎 파티션 다중 공장 RLS(`FORCE` + `NULLIF`) + Append-Only 해시 체인 + 꼬리 절단 검증 | 역할 분리(`trace_owner` · `trace_writer` · `trace_reader`) + `ALTER DEFAULT PRIVILEGES` |
@@ -155,7 +178,7 @@ flowchart LR
         PLC["PLC · 스캐너 · 검사기<br/>GS1-128 / DataMatrix"]:::cyan
         WAL["SQLite WAL 버퍼<br/>BEGIN IMMEDIATE · 오프라인 보존"]:::cyan
         PLC --> WAL
-        DOC["EPCISDocument 2.0<br/>다섯 사건 유형"]:::cyan
+        DOC["EPCISDocument 2.0<br/>다섯 사건 유형 · CBV 180개 어휘"]:::cyan
     end
 
     subgraph CORE["2. PostgreSQL 17 코어 (Full 14 + Lite 3 core tables)"]
@@ -175,7 +198,7 @@ flowchart LR
 
     subgraph OPS["4. HA · 백업 · 관측 · 검증"]
         HA["Patroni · HAProxy · Keepalived<br/>pgBackRest zst · Prometheus"]:::violet
-        CI["verify-postgres.cjs<br/>PG 17 CI 44개 라이브 검증"]:::amber
+        CI["verify-postgres.cjs<br/>PG 17 CI 45개 라이브 검증"]:::amber
         PART -.-> HA
         LEDGER -.-> CI
     end
@@ -237,7 +260,7 @@ node scripts/epcis.cjs scaffold --project "../my-mes-db" --profile lite --out tr
 > [!WARNING]
 > 스캐폴드는 기존 파일을 보호하기 위해 충돌 시 중단합니다. 의도적으로 덮어쓸 때만 `--force`를 사용하세요. 또한 스캐폴드 직후 `CHANGE_ME_*` 자리표시자와 사설 대역 CIDR(`pg_hba.conf`)을 현장 값으로 치환해야 합니다.
 
-### 3) 일회용 PostgreSQL 검증 (기본 38건, 확장 44건)
+### 3) 일회용 PostgreSQL 검증 (기본 39건, 확장 45건)
 
 ```sh
 # 로컬 PostgreSQL 17 바이너리로 일회용 클러스터 생성 -> 검증 -> 자동 정리
@@ -254,8 +277,10 @@ PGTRACE_FIXTURE_PASSWORD="<fixture-pw>" node scripts/verify-postgres.cjs \
 ```sh
 python -m pip install -r test/requirements.txt
 node scripts/verify-postgres.cjs --pg-bin "/usr/lib/postgresql/17/bin" --profile both --integration-python python --upgrade-test --json
-# 선택 사항으로 GS1의 고정 버전 참조 파일 5개를 내려받아 해시와 규칙을 비교합니다.
+# 선택 사항으로 GS1의 고정 버전 참조 파일 6개를 내려받아 해시와 규칙을 비교합니다.
 python scripts/verify-standards.py --download
+# 합성 문서 40건의 발신·수신 판정을 대조합니다. 공개 예제 4건을 더하려면 위 명령에 --examples를 붙입니다.
+node scripts/verify-cbv.cjs
 ```
 
 > [!CAUTION]
@@ -301,6 +326,7 @@ epcis/                             ← 저장소 루트
 ├── docs/                          ← 24개 통제 문서 · PG 17 전환 매트릭스 · 참고문헌 · 시각화 자산
 │   ├── art/                       ← 무설치 Python stdlib 생성 네온 SVG·GIF89a/PNG 자산
 │   ├── controls.md                ← 24개 점검 항목
+│   ├── cbv.md                     ← 어휘 사전·발신과 수신·승인된 대응표
 │   ├── epcis.md                   ← EPCIS 스킬·CLI·DB 이전·로컬 HTTP 사용법
 │   ├── pg17-adaptation.md         ← MD file
 │   ├── references.md              ← 표준과 구현에 사용한 근거
@@ -321,17 +347,20 @@ epcis/                             ← 저장소 루트
 │   ├── install.cjs                ← CJS file
 │   ├── epcis.cjs                  ← 명령줄 진입점
 │   ├── pg-trace.cjs               ← v0.3 이하 호환 명령
+│   ├── verify-cbv.cjs             ← CBV 판정과 거부 사유 재현
 │   ├── verify-epcis.cjs           ← 수집·조회·정정과 로컬 HTTP 검증
 │   ├── verify-postgres.cjs        ← 일회용 DB 검증 및 버전 이전 시험
 │   ├── verify-scenarios.cjs       ← 리콜·시간 경계·정정 회귀 시험
 │   ├── verify-edge.py             ← 동시성 및 생성 이력 비교
 │   └── verify-standards.py        ← 고정 GS1 참조 파일 대조
 ├── skills/                        ← Antigravity(agy) · Claude Code · Codex 공통 에이전트 스킬
+│   ├── cbv/                       ← 어휘 검사와 당사자 대조
 │   ├── epcis/                     ← 표준 사건 교환과 출하 추적
 │   └── traceability/              ← 제조 스키마 점검과 용량 추정
 ├── test/                          ← Node.js(node:test) 단위·통합 테스트 & Python 엣지 워커 unittest
 │   ├── cli-and-scaffold.test.cjs  ← CJS file
 │   ├── controls.test.cjs          ← CJS file
+│   ├── cbv.test.cjs               ← 어휘·식별자·센서·정정·대응표 회귀 검사
 │   ├── epcis.test.cjs             ← EPCIS 이력 재생과 부정 입력 검사
 │   ├── epcis-hashes.json          ← 독립 구현과 비교한 CBV 해시 값
 │   ├── requirements.txt           ← 확장 검증용 Python 의존성
@@ -354,7 +383,7 @@ epcis/                             ← 저장소 루트
 
 | 검증 계층 | 대상 범위 | 검증 방식 |
 | :--- | :--- | :--- |
-| **PostgreSQL 17 라이브 실행 검증** | 기본 Full 30건과 Lite 8건에 분할·순환·출하 시점·GS1·EPCIS 시험이 포함됩니다. 확장 모드는 실제 수집기·동시 전송·자동 생성 이력 3건과 이전·롤백 3건을 더해 **Full 36건 + Lite 8건**을 검사합니다. | GitHub Actions `postgres:17` 서비스 컨테이너와 `scripts/verify-postgres.cjs` |
+| **PostgreSQL 17 라이브 실행 검증** | 기본 Full 31건과 Lite 8건에 분할·순환·출하 시점·GS1·EPCIS·CBV 수신 시험이 포함됩니다. 확장 모드는 실제 수집기·동시 전송·자동 생성 이력 3건과 이전·롤백 3건을 더해 **Full 37건 + Lite 8건**을 검사합니다. | GitHub Actions `postgres:17` 서비스 컨테이너와 `scripts/verify-postgres.cjs` |
 | **단위·통합·패리티 검증** | 24개 정적 통제(`T01`–`T24`) 양/음성 픽스처, 숨김 BiDi 유니코드 탐지, 심볼릭 링크 탈출 거부, 스캐폴드 충돌 가드, 용량 산정, Python SQLite WAL 엣지 워커(`set_config`·공장별 배치·`COPY`) | `npm test` (`node:test`), `npm run parity`, `python -m unittest discover -s test -v` |
 | **정적·공식 문서 대조 검증** | Patroni 4.x, HAProxy, Keepalived, PgBouncer 1.26.1+, pgBackRest 2.57+, `pg_partman` 5.5.1+, `pgAudit`, TimescaleDB 2.23+, `postgres_exporter`, Prometheus/Alertmanager | 24개 정적 규칙(`T06`, `T07`, `T20`–`T24`) + 1차 공식 문서 대조 ([참고문헌](docs/references.md)) — 다중 노드 운영 환경에서 별도 장애 전환 시험 필요 |
 | **규제·인증 경계** | IATF 16949, ISO 13485, EU Battery Regulation(2023/1542), FDA 21 CFR Part 11 | DB 기술 통제는 기록 무결성·추적성을 **지원**하며, 단독으로 인증을 보장하지 않음 (CSV/CSA 밸리데이션·SOP·PKI·정기 권한 검토는 조직 책임) |

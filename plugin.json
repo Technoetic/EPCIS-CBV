@@ -1,9 +1,9 @@
 {
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "epcis",
-  "displayName": "EPCIS",
-  "version": "0.4.0",
-  "description": "Validate, capture and query five EPCIS 2.0 event types. Reconstruct shipments, trace corrections and audit 24 PostgreSQL 17 manufacturing controls. Includes Full and Lite kits.",
+  "displayName": "EPCIS & CBV",
+  "version": "0.5.0",
+  "description": "EPCIS & CBV validates GS1 EPCIS 2.0 events against 180 CBV terms, replays shipments and corrections, and audits 24 PostgreSQL 17 traceability controls. Includes Full and Lite kits.",
   "author": {
     "name": "Technoetic"
   },
@@ -11,9 +11,9 @@
   "homepage": "https://github.com/Technoetic/epcis",
   "repository": "https://github.com/Technoetic/epcis",
   "suggestedPrompts": [
-    "Run the EPCIS demo and explain which serials were on the pallet when it shipped.",
-    "Review all 24 PostgreSQL 17 manufacturing traceability controls in this project.",
-    "Scaffold the PostgreSQL 17 Full or Lite traceability kit into this repository and verify it."
+    "Run the offline EPCIS & CBV demo for vocabulary checks. Compare outgoing and incoming results for a private disposition.",
+    "Replay the R7 shipment with EPCIS & CBV and explain the effect of its correction.",
+    "Review 24 PostgreSQL 17 manufacturing controls and explain the Full and Lite kits."
   ],
   "logo": "assets/icon.png"
 }

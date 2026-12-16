@@ -1,0 +1,160 @@
+# EPCIS & CBV 사용 안내
+
+출하 사실은 EPCIS 사건에 기록합니다. `bizStep`이 `shipping`이면 출하 작업을 했다는 뜻이고, `disposition`이 `in_transit`이면 사건 직후 운송 중이라는 뜻입니다. 한 팔레트의 수령, 포장 검사, 온도 경보와 정정 이력을 [합성 예제](../kits/full/examples/cbv)로 확인할 수 있습니다.
+
+설치 ID와 실행 명령은 `epcis`입니다. 아래 명령은 플러그인 루트에서 Node.js 22.16 이상으로 실행합니다. CLI와 HTML 실습은 로컬에서 동작합니다. 입력 문서에 적힌 URL을 열거나 외부로 보내지 않습니다.
+
+## 1. 사전에서 찾기
+
+```sh
+node scripts/epcis.cjs cbv list --search 출하
+node scripts/epcis.cjs cbv list --group MeasurementType
+node scripts/epcis.cjs cbv lookup shipping --group BizStep
+node scripts/epcis.cjs cbv lookup urn:epcglobal:cbv:disp:in_transit
+node scripts/epcis.cjs cbv lookup https://ref.gs1.org/voc/Temperature
+node scripts/epcis.cjs cbv demo --out cbv.html
+```
+
+`list`는 대소문자를 무시하고 용어와 한글 풀이, URI, 필드 일부를 검색합니다. `lookup`과 실제 검사는 철자와 대소문자가 같아야 합니다. `--group`으로 필드까지 제한할 수 있습니다. `demo`만 실행하면 실습 결과를 JSON으로 받습니다. `--out`은 기존 파일을 덮어쓰지 않습니다.
+
+| 어휘군 | 용어 수 | 사용 위치 | 예 |
+|---|---:|---|---|
+| BizStep | 41 | `bizStep` | `shipping`, `receiving` |
+| Disp | 33 | `disposition`, `persistentDisposition.set / unset` | `in_transit`, `completeness_verified` |
+| BTT | 13 | `bizTransactionList[].type` | `po`, `desadv` |
+| SDT | 3 | `sourceList[].type`, `destinationList[].type` | `owning_party`, `possessing_party`, `location` |
+| ER | 2 | `errorDeclaration.reason` | `incorrect_data`, `did_not_occur` |
+| MeasurementType | 72 | `sensorReport[].type` | `Temperature`, `Acceleration` |
+| SensorAlertType | 2 | `sensorReport[].exception` | `ALARM_CONDITION`, `ERROR_CONDITION` |
+| Comp | 14 | `sensorReport[].component` | `x`, `y`, `z` |
+
+사전에 있는 **8개 어휘군 180개**는 [GS1 EPCIS 2.0.1 컨텍스트](https://ref.gs1.org/standards/epcis/2.0.1/epcis-context.jsonld)의 해당 필드에 연결한 값입니다. 한글 풀이는 이 프로젝트에서 붙인 설명입니다. 표준 코드와 번역은 별개입니다.
+
+- 106개는 [CBV 온톨로지](https://ref.gs1.org/standards/epcis/2.0.1/cbv-ontology.ttl)의 웹 URI와 유형별 URN 쌍으로 대조합니다. `shipping`은 `https://ref.gs1.org/cbv/BizStep-shipping`과 `urn:epcglobal:cbv:bizstep:shipping`에 대응합니다.
+- 측정량 72개와 경보 2개는 `https://ref.gs1.org/voc/` 이름공간을 사용합니다. 이 74개의 `urn`은 `null`입니다. `https://gs1.org/voc/`로 시작하는 별도 표기는 자동 치환하지 않습니다.
+- [CBV 1.2.2](https://ref.gs1.org/standards/cbv/1.2.2/)와 비교한 범위는 76개 중 75개 유지, `transforming` 제외, 105개 추가입니다. `addedSince122`는 비교 표식입니다. `no_pedigree_match`는 사용 중단 권고로 표시합니다. 판본 차이가 자동 이전 가능성을 뜻하지는 않습니다.
+
+## 2. 발신과 수신 규칙 선택하기
+
+```sh
+node scripts/epcis.cjs cbv validate --file kits/full/examples/cbv/route.json
+node scripts/epcis.cjs cbv validate --file kits/full/examples/cbv/check.json --profile compatible
+node scripts/epcis.cjs validate --file kits/full/examples/cbv/temp.json --cbv compliant
+node scripts/epcis.cjs cbv validate --file kits/full/examples/cbv/base.json --file kits/full/examples/cbv/fix.json
+```
+
+`cbv validate`는 `compliant`가 기본입니다. 일반 `validate`는 기존 EPCIS 검사로 시작하며 `--cbv`를 지정하면 같은 CBV 보고서를 반환합니다. 두 모드는 [GS1 CBV 2.0.0](https://ref.gs1.org/standards/cbv/2.0.0/)을 바탕으로 **이 플러그인이 구현한 부분 검사**입니다. 모든 CBV 조건이나 GS1 인증 여부를 판정하지 않습니다.
+
+| 조건 | `compliant` 발신 | `compatible` 수신 |
+|---|---|---|
+| 업무 단계 생략 | 오류 | 허용 |
+| 일반 상태 또는 거래 유형 생략 | 허용 | 허용 |
+| 출발·도착 역할 누락 | 오류 | 오류 |
+| 사설 업무 단계·상태 등 | 오류 | 경고와 함께 허용 |
+| 사설 측정량의 웹 URI 또는 선언한 CURIE | 계약 확인 경고 | 계약 확인 경고 |
+| 없는 표준 코드·철자 오류·다른 어휘군 | 오류 | 오류 |
+| PGLN을 물건으로 사용, 확인된 측정량·단위 충돌 | 오류 | 오류 |
+| `eventID` 누락 | 오류 | 오류 |
+| UUID v1·v4 URN 또는 지원하는 해시 형식 이외의 사건 URI | 오류 | 경고 |
+| `did_not_occur` 선언에 대체 사건 ID 포함 | 오류 | 경고 |
+| 수령 직후 상태가 `in_transit` | 경고 | 경고 |
+
+발신 모드는 CBV 5.1절과 7.1.2절의 표현 차이를 고려해 매 사건에 `bizStep`을 요구합니다. EPCIS에서 선택값인 `eventID`는 이 제품의 재전송·정정 추적 때문에 두 모드 모두 필요합니다. 값이 없는 경우 추측해서 채우지 않습니다. [일반 프로파일 제한](epcis.md#scope)도 적용됩니다.
+
+결과에서 `valid`는 오류가 없다는 뜻입니다. 경고가 있으면 `findings`의 `code`와 0부터 시작하는 `path`를 확인하세요. 진단은 처음 200건까지 표시하고 전체 오류·경고와 생략 건수를 따로 셉니다. `usage`는 표준 용어의 축약값·웹 URI 사용 횟수입니다. 오류가 있으면 이력 집계 `history`를 계산하지 않습니다.
+
+| 종료 코드 | 처리 |
+|---|---|
+| 0 | 실행 성공. 경고가 있으면 거래처 규칙 확인 |
+| 1 | 사용법, 읽기, JSON 구문 또는 정규화 실패. 입력을 확인한 뒤 다시 실행 |
+| 2 | CBV 검사 오류, 정확한 조회 실패 또는 당사자 연결 보류. 원본을 보존하고 원인 확인 |
+
+`--file`은 로컬 `.json` 또는 `.jsonld` 일반 파일이며 파일마다 최대 4 MiB입니다. 검사는 1~16개 문서, 정규화와 소유자 대조는 1개 사건 문서를 받습니다. 표준 컨텍스트와 `ext` 또는 `x_name` 확장 사전만 받습니다. 같은 이름을 다른 의미로 재정의한 컨텍스트, 중복 키와 잘못된 UTF-8은 거부합니다.
+
+## 3. 원본을 보존하며 표기 바꾸기
+
+```sh
+node scripts/epcis.cjs cbv normalize --file kits/full/examples/cbv/xyz.json --to web
+node scripts/epcis.cjs cbv normalize --file kits/full/examples/cbv/route.json --to compact
+```
+
+변환한 문서 전체를 표준 출력으로 받습니다. 결과를 보관할 때는 원본과 다른 새 파일을 선택하세요. 출력에는 원본의 식별자와 사설 필드도 들어갑니다. `lookup`은 세 표기를 모두 읽지만, JSON 검사는 유형별 URN을 `LegacyUrn`으로 보고합니다. `normalize`에 정확한 필드와 일치하는 URN을 주면 축약값 또는 웹 URI로 바꿉니다. 전체 XML 문서나 구판 EPCIS 문서를 이전하는 기능은 없습니다.
+
+변환 범위는 위 표의 어휘 필드입니다. `action`, 단위, 수량, 일련번호, 사건 ID, 문서·거래·당사자 식별자, 확장 속성을 어휘로 바꾸지 않습니다. JSON의 공백과 숫자 표시는 달라질 수 있습니다. 결과에 CBV 검사를 다시 실행하고 보존본과 비교하세요. 이미 수집한 같은 사건 ID를 다른 표기로 다시 넣으면 저장소의 내용 충돌 검사에 걸릴 수 있습니다.
+
+`x_partner:unloading`처럼 밑줄이 있는 접두사는 URI 스킴으로 쓸 수 없습니다. 업무 어휘는 `CurieRequiresWeb`으로 보류합니다. 컨텍스트에 `"x_partner": "https://example.org/work/"`가 선언돼 있다면 `--to web`이 `https://example.org/work/unloading`으로 명시적으로 확장합니다. 사설 주소를 임의의 축약값으로 되돌리지는 않습니다. 표준 이름공간을 사설 접두사로 가리켜도 사설 어휘가 되지 않습니다.
+
+## 4. 사례별 확인 사항
+
+| 문서 | 확인할 점 |
+|---|---|
+| [출하](../kits/full/examples/cbv/base.json) | 업무 단계와 직후 상태를 구분합니다. 이 사건의 해시 입력은 293바이트입니다. |
+| [거래처와 장소](../kits/full/examples/cbv/route.json) | 물류 단위 SSCC, 소유 당사자 PGLN, 장소 SGLN과 발주 참조를 구분합니다. |
+| [포장 검사](../kits/full/examples/cbv/check.json) | 부모만 관측했을 때 `completeness_inferred`를 설정합니다. 실물을 모두 확인한 뒤 `inspecting`에서 추정 상태를 해제하고 `completeness_verified`를 설정합니다. |
+| [온도와 경보](../kits/full/examples/cbv/temp.json) | `8.6 CEL`과 `ALARM_CONDITION`은 별도 보고입니다. 경보가 있었다는 사실만으로 온도 이탈을 확정할 수 없습니다. |
+| [3축 가속도](../kits/full/examples/cbv/xyz.json) | `Acceleration`과 `MSK`, 소문자 `x`·`y`·`z`를 확인합니다. 수치 0도 보존합니다. |
+| [오류 선언과 대체 사건](../kits/full/examples/cbv/fix.json) | `base.json`과 함께 검사하면 기존 ID의 원본과 선언을 남기고 대체 사건 하나를 유효 이력으로 봅니다. |
+
+### 포장과 정정 이력
+
+[CBV 2.0 44~45쪽](https://ref.gs1.org/standards/cbv/2.0.0/#page=44)은 포장 상태를 추정할 때 `AggregationEvent`도 설명합니다. [EPCIS 2.0.1 63쪽](https://ref.gs1.org/standards/epcis/2.0.1/#page=63)의 지속 상태 적용 표는 이 사건의 적용 대상을 지정하지 않습니다. 공식 JSON 스키마 검사를 통과하는 경우에도 이 제품은 `AggregationStateTarget`으로 보류합니다. 부모에 대한 관측만 있는 경우 `ObjectEvent OBSERVE`를 사용합니다. 실제 해체 시에는 `AggregationEvent DELETE`와 `unpacking`에서 일반 `disposition`에 확인 상태를 기록할 수 있습니다. 실물 확인 근거는 사용자가 보관해야 합니다.
+
+물건·장소·당사자 역할 검사에서는 알려진 EPC 형식과 `id.gs1.org`의 대표 AI를 구별합니다. [GS1 TDS 2.3](https://ref.gs1.org/standards/tds/2.3.0/)의 SGTIN·LGTIN·SSCC·SGLN·PGLN에서 숫자 구성 길이와 필수 접미사를 점검합니다. Digital Link 경로의 중복 AI와 빈 값도 거부합니다. 전체 TDS 문법, 업체 코드 배정, 발급 권한이나 모든 사설 도메인은 검사하지 않습니다.
+
+같은 상태를 한 사건의 `set`과 `unset`에 동시에 넣지 마세요. 오류 선언의 시간은 사건보다 이르면 안 됩니다. 같은 사건 ID의 다른 내용과 정정 순환은 오류입니다. 원본이 없으면 `AbsentOriginal`, 대체 사건이 없으면 `UnresolvedCorrection` 경고를 냅니다. 원본을 만들어 채우지 않습니다.
+
+### 센서와 사건 ID
+
+- [EPCIS 2.0.1 센서 필드](https://ref.gs1.org/standards/epcis/2.0.1/#page=68)에 따라 성분에는 `value`와 `uom`이 필요합니다. 표준편차에는 평균, 백분위에는 순위와 값이 함께 필요합니다. 측정값과 통계량이 모두 없으면 단위를 쓰지 않습니다. 물질과 미생물 식별자는 다른 보고로 나눕니다.
+- 온도, 질량, 가속도, 상대 습도, 길이, 시간, 압력의 **일부 단위**만 대조합니다. 예를 들어 온도에 `KGM`은 오류입니다. 단위 목록 전체의 적합성, 측정 장비의 교정과 경보 기준은 별도 확인이 필요합니다.
+- 경보에는 `booleanValue` 또는 `uriValue` 하나를 사용합니다. 배포 스키마에 맞춰 `exception`이 있어도 `type`은 필요합니다. 사설 측정량은 웹 URI 또는 선언된 접두사로 받고 경고합니다. JSON Schema의 URI 형식 검사와 호환되도록 전송 전에 `--to web`을 사용하세요.
+- 발신 검사에서 `chemicalSubstance`는 InChIKey URI, `microorganism`은 NCBI taxonomy URI 표기를 검사합니다. 등록 사실을 조회하지 않습니다. `coordinateReferenceSystem`은 URI 형식만 검사합니다.
+- `eventID` 형식 검사와 해시 일치 검사는 다릅니다. `hash`는 지원 범위에서 72개 표준 측정량과 14개 성분을 정규화합니다. [CBV 8.9절 96쪽](https://ref.gs1.org/standards/cbv/2.0.0/#page=96)의 해시 입력 순서에 없는 `exception`과 `coordinateReferenceSystem` 등은 계산을 중단합니다. 필드를 삭제해서 맞추지 마세요. 선언은 원 사건 ID를 유지합니다.
+
+```sh
+node scripts/epcis.cjs hash --file kits/full/examples/cbv/xyz.json --index 0
+```
+
+[독립 계산기](https://github.com/RalphTro/epcis-event-hash-generator/tree/1ec22c7769c67b145c1ba67058f85d846a5714a7)와 대조한 이 사건의 입력은 631바이트입니다. [회귀 테스트](../test/cbv.test.cjs)에 출하·거래처·가속도 세 비교값이 있습니다.
+
+## 5. 소유 당사자와 법인 기록 대조하기
+
+GS1의 CBV는 사건에 쓰는 표준 어휘입니다. EU [SEMIC Core Business Vocabulary 2.3.0](https://semiceu.github.io/Core-Business-Vocabulary/releases/2.3.0/)은 법인 정보를 기술합니다. 같은 약칭을 쓰는 두 모델을 연결하려면 확인한 대응표가 필요합니다.
+
+```sh
+node scripts/epcis.cjs cbv party --file kits/full/examples/cbv/route.json --mapping kits/full/examples/cbv/mapping.json --entity kits/full/examples/cbv/entity.jsonld
+```
+
+1. 수신 검사를 통과한 단일 출하 사건에서 `destinationList`의 `owning_party` 한 곳만 찾습니다. 장소와 점유자로 소유자를 추정하지 않습니다.
+2. PGLN URN 또는 체크 숫자가 맞는 표준 AI 417 주소로 [대응표](../kits/full/examples/cbv/mapping.json)를 조회합니다. 역할과 당사자가 같고 `validFrom ≤ eventTime < validUntil`인 행이 하나여야 합니다. 도착 시각이나 조회 시각을 쓰지 않습니다. 다른 유효 행이 겹치면 보류합니다.
+3. `approved`가 불리언 `true`인 행의 법인 URI·발급기관·등록 체계·문자열 등록번호를 [법인 예제](../kits/full/examples/cbv/entity.jsonld)와 대조합니다. `0042`와 `42`를 구별합니다. 성공하면 `matched`, 매핑 버전과 행 번호, 사건·당사자·법인 식별자를 출력합니다.
+4. 도착 소유자가 여럿이면 `OwnerCount`, 승인 전이면 `ApprovalRequired`, 유효 기간 밖이면 `NoActiveMapping`, 중복이면 `OverlappingMappings`, 등록정보 누락은 `RegistrationRequired`, 불일치는 `RegistrationMismatch`로 보류합니다.
+
+이 명령은 예제와 같은 고정 컨텍스트의 단일 `LegalEntity` 및 단일 `Identifier` 구조만 받습니다. 다른 필드, 추가 그래프, 별칭, 중첩 컨텍스트가 섞인 자료는 보류합니다. 운영 기록은 원본을 보존한 채 출처가 확인된 별도 입력으로 준비하세요. 대응표를 승인하는 기능이나 법인 등기·영업 상태를 증명하는 기능은 없습니다. 예제의 승인값과 법인은 가상입니다.
+
+## 6. PostgreSQL과 로컬 수신
+
+[Full 저장과 HTTP 실습](epcis.md)에 쓰는 `capture` 또는 `serve` 명령에 `--cbv compliant`나 `--cbv compatible`을 추가합니다. 수신 규칙은 서버를 시작하는 사람이 고릅니다. 요청 헤더로 바꿀 수 없습니다. `POST /events`와 `POST /capture` 모두 적용됩니다. 묶음은 202를 받은 후 작업 결과를 조회하세요.
+
+기본 `rollback`은 오류 시 문서 전체를 저장하지 않습니다. `proceed`에서는 정상 사건만 저장하고 오류 인덱스를 반환합니다. 오류 선언이 하나라도 있으면 `rollback`만 허용합니다. 저장 단계의 CBV 검사는 오류를 차단합니다. 경고와 사용 어휘는 사전에 `cbv validate`로 확인하세요.
+
+플래그를 생략하면 일반 EPCIS 입력 검사를 사용합니다. 기존 v0.4.0 테이블, SQL 함수와 저장 ID는 유지됩니다. SQL 함수를 직접 호출하면 애플리케이션의 선택 검사 단계는 지나지 않습니다. Lite에서는 공통 CLI의 파일 기능을 사용합니다.
+
+## 7. 시험 결과 재현하기
+
+```sh
+node scripts/verify-cbv.cjs
+python -m pip install -r test/requirements.txt
+python -B scripts/verify-standards.py --download --examples
+```
+
+첫 명령은 합성 사례 40개의 판정과 오류 코드를 로컬에서 대조합니다. 마지막 명령은 [고정한 파일 목록과 SHA-256](../scripts/verify-standards.py)에 따라 참조 파일 6개와 [공개 예제 4개](https://ref.gs1.org/standards/epcis/2.0.1/artefacts)를 가져와 검사합니다. 이미 파일이 있으면 `--download` 대신 `--local <폴더>`를 지정할 수 있습니다. 사용자 문서는 전송하지 않습니다.
+
+| 대조 대상 | 문서 수 | 발신 허용 | 수신 허용 |
+|---|---:|---:|---:|
+| 원본 합성 예제 | 6 | 6 | 6 |
+| 값 바꾸기·생략·순서 변경 등 | 34 | 9 | 14 |
+| GS1 공개 예제 | 4 | 0 | 0 |
+| 합계 | 44 | 15 | 20 |
+
+검증 도구는 **44개 모두에서 예상한 결과가 확인되어야 성공**합니다. 의도적으로 잘못된 코드와 역할을 넣은 문서도 있으므로 허용 건수는 품질 점수가 아닙니다. GS1 예제 4개는 공식 JSON 스키마에는 맞지만 여기서 허용하는 컨텍스트 판본 또는 확장 접두사 범위를 벗어납니다. 원본을 바꾸지 않고 해당 경계가 유지되는지 시험합니다.

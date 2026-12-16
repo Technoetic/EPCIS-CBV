@@ -1,0 +1,27 @@
+{
+  "@context": [
+    "https://ref.gs1.org/standards/epcis/2.0.1/epcis-context.jsonld"
+  ],
+  "type": "EPCISDocument",
+  "schemaVersion": "2.0",
+  "creationDate": "2026-12-16T18:00:00+09:00",
+  "epcisBody": {
+    "eventList": [
+      {
+        "type": "ObjectEvent",
+        "eventID": "urn:uuid:d122458f-f258-451a-bd9b-000000000001",
+        "eventTime": "2026-12-16T09:00:00+09:00",
+        "eventTimeZoneOffset": "+09:00",
+        "action": "OBSERVE",
+        "bizStep": "shipping",
+        "epcList": [
+          "https://id.gs1.org/00/123456789012345675"
+        ],
+        "readPoint": {
+          "id": "https://id.gs1.org/414/1234567890128"
+        },
+        "disposition": "in_transit"
+      }
+    ]
+  }
+}

@@ -1,7 +1,8 @@
 # EPCIS 2.0 수집과 출하 이력 재현
 
-EPCIS의 설치 ID와 대표 명령은 `epcis`입니다. 이전 버전 사용자는 [전환 안내](rename.md)를 확인하세요. 일반 수집은 외부 식별자를 그대로 보존합니다. MES의 자재와 연결할 변환 사건만 골라 내부 UUID를 매핑할 수 있습니다.
+EPCIS & CBV의 설치 ID와 대표 명령은 `epcis`입니다. 이전 버전 사용자는 [전환 안내](rename.md)를 확인하세요. 일반 수집은 외부 식별자를 그대로 보존합니다. MES의 자재와 연결할 변환 사건만 골라 내부 UUID를 매핑할 수 있습니다.
 
+- [CBV 사전, 어휘 검사, 명시적 표기 변환과 당사자 대조](cbv.md)
 - [오프라인 실습](#demo)
 - [Full 설치와 업그레이드](#upgrade)
 - [PostgreSQL 수집과 조회](#postgres)
@@ -246,7 +247,7 @@ CLI와 HTTP는 추가로 `EQ_persistentDisposition_set`과 `EQ_persistentDisposi
 ni:///sha-256;a33fa24f9f5ede15322e6434ede5f851689c1c7522dfc536f6d84656bbdfe009?ver=CBV2.0
 ```
 
-`hash`는 보조 검사입니다. 캡처가 모든 입력의 해시를 자동 검증하지 않습니다. 오류 선언에는 원 사건 ID를 사용합니다. 지원 범위는 [해시 코드](../kits/full/epcis/hash.cjs)와 [14개 비교값](../test/epcis-hashes.json)을 기준으로 합니다. 임의의 TDS 변환, 전자서명, 전체 센서 어휘, 사용자 정의 컨텍스트와 모든 XML 표현을 처리하지 않습니다.
+`hash`는 보조 검사입니다. 캡처가 모든 입력의 해시를 자동 검증하지 않습니다. 오류 선언에는 원 사건 ID를 사용합니다. 지원 범위는 [해시 코드](../kits/full/epcis/hash.cjs)와 [기존 비교값 14개](../test/epcis-hashes.json), [출하·역할·3축 비교값 3개](../test/cbv.test.cjs)를 기준으로 합니다. 측정량 72개와 성분 14개를 지원합니다. `exception` 등 해시 입력 순서 밖의 필드, 임의의 TDS 변환, 전자서명, 사용자 정의 컨텍스트와 모든 XML 표현을 처리하지 않습니다.
 
 <a id="scope"></a>
 
@@ -261,6 +262,6 @@ ni:///sha-256;a33fa24f9f5ede15322e6434ede5f851689c1c7522dfc536f6d84656bbdfe009?v
 | 로컬 API | 동시 수집, 202 접수 후 최종 상태, 두 오류 정책, 조회 등록과 삭제, 같은 페이지 재요청, 만료, 다른 공장과 읽기 권한을 검사했습니다. |
 | 설치·이전 | 빈 DB와 공개 v0.1.0·v0.2.0에서 PG 17 이전과 실패 시 롤백을 시험했습니다. |
 
-[검증 명령](../README.md#commands)과 [표준 근거](references.md)를 참고하세요. `verify-standards.py --download`는 공개 스키마·사전 5개만 받아 지문을 확인합니다. 로컬 파일은 보내지 않습니다. 오프라인 실행은 동일한 파일을 스크립트의 `REFERENCES` 이름대로 저장한 뒤 `--local <폴더>`로 실행합니다.
+[검증 명령](../README.md#commands)과 [표준 근거](references.md)를 참고하세요. `verify-standards.py --download`는 공개 스키마·사전·온톨로지 등 6개만 받아 지문을 확인합니다. 로컬 파일은 보내지 않습니다. `python -m pip install -r test/requirements.txt`로 URI와 날짜 형식 검사 의존성까지 설치하세요. 오프라인 실행은 동일한 파일을 스크립트의 `REFERENCES` 이름대로 저장한 뒤 `--local <폴더>`로 실행합니다.
 
 **운영 전에는** 거래처별 필드 공개 범위, 위임 인증, 전송 암호화, 작업 큐 복구, 동시성·성능·백업 복구를 실제 환경에서 시험해야 합니다. 이 버전은 외부 거래처 전송, WebSocket·웹훅 구독, SOAP, XML 1.2 변환, 마스터데이터 교환과 GS1 적합성 인증을 제공하지 않습니다. 전체 JSON Schema·SHACL 검사와 현장별 필수 데이터 검사는 외부 교환 절차에 포함하세요.
