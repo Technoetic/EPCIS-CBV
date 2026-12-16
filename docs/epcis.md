@@ -203,7 +203,7 @@ console.log(job.counts, count);
 - `eventTime`은 명시적 시차와 최대 마이크로초 단위로 받습니다. `eventTimeZoneOffset`은 현장의 숫자 시차입니다. 센서 시각은 사건 시각을 넘을 수 없습니다. 구간의 시작은 끝보다 앞서야 합니다.
 - 수량만 있으면 양의 정수 개수, 단위가 있으면 양의 수입니다. 수량과 단위가 모두 빠지면 미상입니다. `childQuantityList`를 개별 시리얼로 환산하지 않습니다. 클래스 수량에 대한 잔량 원장이 필요하면 별도의 단위·감모 규칙을 확정합니다.
 - `persistentDisposition`의 `set`과 `unset`은 품질 상태를 갱신합니다. 이동 사실만으로 부적합을 해제하지 않습니다. 포장 관계는 추가 시각 포함·삭제 시각 제외로 계산합니다. 같은 시각에는 포장, 해체, 스캔 순서로 평가합니다. 이는 실습의 운영 규칙입니다.
-- `void_shipping`은 앞선 출하 중 스캔한 시리얼 집합이 정확히 같고 후보가 하나인 경우에만 자동 취소합니다. 기존 근거는 `voided`에 남습니다. 중복 출하나 부분 취소는 검토 대상으로 둡니다.
+- `void_shipping`은 원료로 조회 범위를 좁히기 전의 **전체 출하 이력**을 확인합니다. 앞선 출하 한 건과 스캔한 개체 집합이 정확히 같고 양쪽 모두 수량 목록이 비어 있을 때 자동 취소합니다. 취소 근거는 `voided`에 남습니다. 같은 팔레트를 다른 원료에 재사용했거나 시각이 같거나 부분 취소인 경우에는 출하를 보존하고 `REVIEW_VOID_SHIPPING`을 표시합니다.
 - `@context`에는 GS1의 [고정 주소](https://ref.gs1.org/standards/epcis/2.0.1/epcis-context.jsonld) 또는 [표준 주소](https://ref.gs1.org/standards/epcis/epcis-context.jsonld)를 사용합니다. 두 번째 원소로 `ext` 또는 `x_name` 접두사를 HTTPS 네임스페이스에 연결할 수 있습니다. [센서 예제](../kits/full/examples/epcis/cold-chain.json)를 참고하세요. 중첩 컨텍스트를 읽거나 외부 자원을 내려받지 않습니다.
 - 파일·HTTP 입력은 한 건에 4 MiB, 수집 문서는 최대 1,000사건입니다. 파일은 16개까지 함께 읽습니다. CLI는 중복 JSON 키, 일부 숫자의 정밀도 손실, 잘못된 UTF-8을 거부합니다. SQL에 JSONB를 직접 넘기면 이미 변환된 값을 받으므로 원본에서 먼저 검사합니다.
 - `id.gs1.org`의 AI 00·01·414·417은 자리수와 검증 숫자를 별도로 확인합니다. 발급 주체나 소유권은 검증하지 않습니다. 리콜 계산은 지원하는 SGTIN·LGTIN·SSCC·SGLN·PGLN URN을 Digital Link로 연결하고 `aliases`에 표시합니다. 미지원 표기는 현장 확인 대상입니다.

@@ -197,11 +197,17 @@ function trace(h, root, at) {
   root = ids.key(root);
   const flow = graph(root), chronological = graph(root), outputs = new Set([root]);
   const packing = relations(), associations = relations(), transactions = relations();
-  const status = new Map(), shipments = [], receipts = [], voided = [];
+  const status = new Map(), outbound = new Map(), receipts = [], voided = [];
+  const priorScan = new Map();
   const encountered = new Set();
   // At a tie, apply transformations, then adds, then removals, then scans.
   // This is the explicit [mounted, removed) rule of this recall exercise.
-  const priority = ev => ev.type === 'TransformationEvent' ? 0 : ev.action === 'ADD' ? 1 : ev.action === 'DELETE' ? 2 : 3;
+  const priority = ev => {
+    if (ev.type === 'TransformationEvent') return 0;
+    if (ev.action === 'ADD') return 1;
+    if (ev.action === 'DELETE') return 2;
+    return ev.bizStep && term('BizStep', ev.bizStep) === 'void_shipping' ? 4 : 3;
+  };
   const events = h.effective.filter(e => until === null || instant(e.eventTime) <= until).map(ids.normalize)
     .sort((a, b) => instant(a.eventTime) === instant(b.eventTime) ? priority(a) - priority(b) || byTime(a, b) : byTime(a, b));
   // An input in a later part of the same transformation can have contributed
@@ -240,15 +246,22 @@ function trace(h, root, at) {
     }
     const step = ev.bizStep && term('BizStep', ev.bizStep);
     const scanned = ev.epcList || [];
+    if (step === 'shipping') {
+      // Keep *all* prior scans, including reuse for cargo outside this recall.
+      // A null entry means ambiguous, or already cancelled. Never guess.
+      for (const id of scanned) priorScan.set(id, priorScan.has(id) ? null : ev);
+    }
     if (step === 'void_shipping') {
-      // Auto-resolve only an exact, unambiguous, prior instance scan.
-      const candidates = shipments.filter(s => s.scanned.some(id => scanned.includes(id)));
-      const [single] = candidates;
-      if (type === 'ObjectEvent' && action === 'OBSERVE' && candidates.length === 1 &&
-          instant(single.eventTime) < instant(eventTime) && single.scanned.length === scanned.length &&
-          single.scanned.every(id => scanned.includes(id)) && !ev.quantityList?.length && !single.lots.length) {
-        voided.push({ eventID, prior: single });
-        shipments.splice(shipments.indexOf(single), 1);
+      const prior = priorScan.get(scanned[0]);
+      if (type === 'ObjectEvent' && action === 'OBSERVE' && prior?.type === 'ObjectEvent' &&
+          prior.action === 'OBSERVE' && instant(prior.eventTime) < instant(eventTime) &&
+          prior.epcList.length === scanned.length && scanned.every(id => priorScan.get(id) === prior) &&
+          !ev.quantityList?.length && !prior.quantityList?.length) {
+        for (const id of scanned) priorScan.set(id, null);
+        if (outbound.has(prior.eventID)) {
+          voided.push({ eventID, prior: outbound.get(prior.eventID) });
+          outbound.delete(prior.eventID);
+        }
       } else alerts.push({ eventID, reason: 'REVIEW_VOID_SHIPPING' });
       continue;
     }
@@ -280,9 +293,12 @@ function trace(h, root, at) {
     const affected = [...direct, ...inferred.keys()].sort();
     const lots = (ev.quantityList || []).filter(q => affectedAtScan(q.epcClass));
     if (!affected.length && !lots.length) continue;
-    (step === 'shipping' ? shipments : receipts).push({ eventID, eventTime, readPoint: ev.readPoint?.id ?? null,
-      scanned, direct, inferred: [...inferred.values()], affected, lots });
+    const scan = { eventID, eventTime, readPoint: ev.readPoint?.id ?? null,
+      scanned, direct, inferred: [...inferred.values()], affected, lots };
+    if (step === 'shipping') outbound.set(eventID, scan);
+    else receipts.push(scan);
   }
+  const shipments = [...outbound.values()];
   const shipped = new Set(shipments.flatMap(s => s.affected));
   const received = new Set(receipts.flatMap(s => s.affected));
   const flags = [...status].filter(([id, ds]) => flow.reached.has(id) && ds.size)

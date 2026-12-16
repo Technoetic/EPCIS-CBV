@@ -312,6 +312,29 @@ test('void_shipping preserves evidence and only cancels an unambiguous outbound 
   assert.ok(multiple.alerts.some(x => x.reason === 'REVIEW_VOID_SHIPPING'));
 });
 
+test('void_shipping checks the full scan history even for unrelated cargo and mixed quantities', () => {
+  const after = (e, name, time) => ({ ...e, eventTime: '2026-12-16T' + time + ':00+09:00', eventID: ref(name) });
+  const repack = { ...after(pack, 'reuse', '17:20'), childEPCs: [ref('other-product')] };
+  const reship = after(ship, 'reship', '17:40');
+  const cancel = { ...after(ship, 'void', '18:40'), bizStep: 'void_shipping' };
+  const mixed = { ...ship, quantityList: [{ epcClass: ref('other-lot'), quantity: 1 }] };
+  for (const data of [
+    [...rows(r7), repack, reship, cancel],
+    [make, pack, remove, mixed, cancel],
+    [make, pack, remove, ship, cancel, after(ship, 'tied', '18:40')],
+    [make, pack, remove, ship, { ...cancel, epcList: [p, a] }],
+  ]) {
+    const result = events(data);
+    assert.deepEqual(result.shipped, [a]);
+    assert.equal(result.voided.length, 0);
+    assert.ok(result.alerts.some(x => x.eventID === cancel.eventID && x.reason === 'REVIEW_VOID_SHIPPING'));
+  }
+  const other = { ...reship, epcList: [ref('unrelated')] };
+  const ignored = events([...rows(r7), other, { ...cancel, epcList: other.epcList }]);
+  assert.deepEqual(ignored.shipped, [a]);
+  assert.equal(ignored.reviewRequired, false);
+});
+
 test('a grouped input logged after an output and a scan keeps potential contributions visible', () => {
   const transformationID = ref('batch');
   const output = { ...make, transformationID, inputQuantityList: [] };

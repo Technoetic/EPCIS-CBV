@@ -57,6 +57,25 @@ test('scaffoldKit creates PG 17 Full and Lite kits cleanly, guards collisions, a
   }
 });
 
+test('scaffold copies the same kit after running local tests, ignoring caches and local files', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pgtrace-clean-'));
+  try {
+    const pluginRoot = path.join(dir, 'plugin');
+    const projectDir = path.join(dir, 'project');
+    fs.mkdirSync(projectDir);
+    const kit = path.join(pluginRoot, 'kits', 'full');
+    for (const rel of ['edge/worker.py', 'edge/__pycache__/data', 'edge/stale.pyc', 'try.log', '.env.local', 'epcis/cli.cjs']) {
+      const file = path.join(kit, rel);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, 'fixture');
+    }
+    const result = scaffoldKit({ pluginRoot, projectDir });
+    assert.deepEqual(result.files.map(f => f.path).sort(), ['traceability/edge/worker.py', 'traceability/epcis/cli.cjs']);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('estimateCapacity handles binary vs decimal headroom, telemetry, and unpartitioned warning', () => {
   const cap = estimateCapacity({ lines: 10, ratePerLineSec: 1, daysPerYear: 300, retentionYears: 15, diskDecimalTb: 7.68 });
   assert.equal(cap.assumptions.unitsPerDay, 864000);
