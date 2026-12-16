@@ -64,6 +64,26 @@ function checkParity() {
   if (!skill.includes('24')) errors.push('SKILL.md must reference all 24 controls');
   if (!skill.includes('pg-trace.cjs')) errors.push('SKILL.md must reference scripts/pg-trace.cjs');
 
+  const releaseBadge = readText('docs/art/badge-release.svg');
+  if (!releaseBadge.includes('v' + pkg.version) || !readme.includes('releases/tag/v' + pkg.version)) {
+    errors.push('Release badge and README release URL must match the manifests');
+  }
+  const checks = readText('scripts/verify-postgres.cjs') + '\n' + readText('scripts/verify-scenarios.cjs');
+  const ids = [...checks.matchAll(/checks\.push\('((?:full|lite)\.\d+)_/g)].map(m => m[1]);
+  const full = ids.filter(id => id.startsWith('full.')).length;
+  const lite = ids.length - full;
+  if (new Set(ids).size !== ids.length || !full || !lite) errors.push('Missing or duplicate scenario IDs');
+  const ci = readText('.github/workflows/verify.yml');
+  const kpi = readText('docs/art/kpi-overview.svg');
+  if (!ci.includes(`Full ${full} + Lite ${lite}`) || !ci.includes('--integration-python') || !ci.includes('--upgrade-test')
+      || !kpi.includes(`>${ids.length}</text>`) || !kpi.includes(`Full ${full} + Lite ${lite}`)
+      || !readme.includes(`확장 ${ids.length}건`)) {
+    errors.push('CI, README or KPI differs from the extended PostgreSQL scenario counts');
+  }
+  for (const file of ['docs/upgrade-0.2.md', 'kits/full/install.sql', 'kits/full/migrations/from_0_1_0.sql']) {
+    if (!fs.existsSync(path.join(ROOT, file))) errors.push('Missing documented path: ' + file);
+  }
+
   // Verify every relative docs/art asset referenced in README exists and SVGs contain zero script/foreignObject
   for (const m of readme.matchAll(/(?:src|srcset)="([^"]+)"/g)) {
     const rel = m[1];

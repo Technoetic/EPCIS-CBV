@@ -8,8 +8,8 @@
     {
       "name": "pg-traceability",
       "source": "./",
-      "description": "Design, scaffold, audit (24 controls), and live-verify PostgreSQL 17 manufacturing part traceability architectures.",
-      "version": "0.1.0"
+      "description": "Scaffold and audit PostgreSQL 17 manufacturing traceability with 24 controls, split-lot recall, shipment snapshots and verified retries. Includes Full and Lite kits.",
+      "version": "0.2.0"
     }
   ]
 }

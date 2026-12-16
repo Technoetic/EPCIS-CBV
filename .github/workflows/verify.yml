@@ -11,6 +11,7 @@ permissions:
 
 jobs:
   unit-and-parity:
+    timeout-minutes: 10
     name: Unit Tests, Parity & Static Controls (Node 22 + Python 3.12)
     runs-on: ubuntu-latest
     steps:
@@ -40,7 +41,8 @@ jobs:
         run: node scripts/pg-trace.cjs check --project kits/lite --profile lite --fail-on-finding
 
   postgres-17-live:
-    name: Live PostgreSQL 17 Verification (Full 12 + Lite 6)
+    timeout-minutes: 15
+    name: Live PostgreSQL 17 Verification (Full 25 + Lite 8)
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -58,10 +60,23 @@ jobs:
           --health-retries=10
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install optional verification dependencies
+        run: python -m pip install -r test/requirements.txt
+
+      - name: Compare EPCIS fixtures and barcode rules to pinned GS1 references
+        run: python -B scripts/verify-standards.py --download
 
       - name: Install PostgreSQL 17 client tools (psql / pg_dump / pg_restore)
         run: |
@@ -81,5 +96,8 @@ jobs:
         run: |
           node scripts/verify-postgres.cjs \
             --disposable postgresql://postgres@127.0.0.1:5432/postgres \
+            --pg-bin /usr/lib/postgresql/17/bin \
+            --integration-python python \
+            --upgrade-test \
             --profile both \
             --json

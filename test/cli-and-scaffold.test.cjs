@@ -56,6 +56,10 @@ test('estimateCapacity handles binary vs decimal headroom, telemetry, and unpart
   const cap = estimateCapacity({ lines: 10, ratePerLineSec: 1, daysPerYear: 300, retentionYears: 15, diskDecimalTb: 7.68 });
   assert.equal(cap.assumptions.unitsPerDay, 864000);
   assert.ok(cap.assumptions.diskBinaryTib < cap.assumptions.diskDecimalTb);
+  assert.ok(cap.yearly.receiptsTib > 0 && cap.yearly.receiptsTib < cap.yearly.unpartitionedTib);
+  const small = estimateCapacity({ diskDecimalTb: 1 });
+  assert.ok(small.hotTier.yearsUntilHotVolumeFull > 0);
+  assert.ok(small.hotTier.yearsUntilHotVolumeFull < small.assumptions.hotYears);
   assert.ok(cap.daily.totalGib > 0 && cap.daily.totalGb > cap.daily.totalGib);
   assert.ok(cap.hotTier.year15HotWithUnpartitionedTib > cap.hotTier.windowTotalTib);
   assert.ok(typeof cap.hotTier.warning === 'string' && cap.hotTier.warning.includes('Unpartitioned'));
@@ -129,4 +133,19 @@ test('checkParity confirms version, manifests, 24 controls, README, SKILL, and S
   assert.equal(parity.ok, true, JSON.stringify(parity.errors, null, 2));
   assert.equal(parity.controls, 24);
   assert.equal(parity.categories, 6);
+});
+
+test('disposable fixtures ignore ambient database routing and accept an explicit fixture password', () => {
+  const { fixtureEnvironment } = require('../scripts/verify-postgres.cjs');
+  const before = process.env.PGHOSTADDR;
+  try {
+    process.env.PGHOSTADDR = '192.0.2.1';
+    const env = fixtureEnvironment({ PGPASSWORD: 'fixture' });
+    assert.equal(env.PGHOSTADDR, undefined);
+    assert.equal(env.PGPASSWORD, 'fixture');
+    assert.equal(env.PGCLIENTENCODING, 'UTF8');
+  } finally {
+    if (before === undefined) delete process.env.PGHOSTADDR;
+    else process.env.PGHOSTADDR = before;
+  }
 });

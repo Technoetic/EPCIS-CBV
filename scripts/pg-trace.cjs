@@ -65,7 +65,7 @@ function formatCapacity(cap) {
   const lines = [
     `PostgreSQL 17 Traceability Capacity Estimate (${cap.assumptions.lines} lines x ${cap.assumptions.ratePerLineSec} EA/s = ${cap.assumptions.unitsPerDay.toLocaleString('en-US')} EA/day)`,
     `Daily core data:   ${cap.daily.totalGib} GiB/day (${cap.daily.totalGb} GB/day) [Heap ${cap.daily.heapGib} GiB + Index ${cap.daily.indexGib} GiB, idx/heap ${cap.daily.indexToHeapRatio}x]`,
-    `Annual core data:  ${cap.yearly.totalTib} TiB/yr (${cap.yearly.totalTb} TB/yr) | Unpartitioned tables: ${cap.yearly.unpartitionedTib} TiB/yr`,
+    `Annual core data:  ${cap.yearly.totalTib} TiB/yr (${cap.yearly.totalTb} TB/yr) | Unpartitioned tables: ${cap.yearly.unpartitionedTib} TiB/yr (receipts: ${cap.yearly.receiptsTib} TiB/yr)`,
     `${cap.assumptions.retentionYears}-year raw total: ${cap.retention.rawUncompressedTib} TiB (${cap.retention.rawUncompressedTb} TB) | Cold heap-only compressed (${cap.assumptions.coldCompressionRatio}x): ${cap.retention.coldHeapOnlyCompressedTib} TiB`,
     `Hot NVMe (${cap.assumptions.diskDecimalTb} TB = ${cap.assumptions.diskBinaryTib} TiB): ${cap.assumptions.hotYears}-yr window = ${cap.hotTier.windowTotalTib} TiB -> True headroom ${cap.hotTier.trueHeadroomPct}%`,
     `Unpartitioned growth horizon: Year-${cap.assumptions.retentionYears} Hot = ${cap.hotTier.year15HotWithUnpartitionedTib} TiB (exceeds volume ~year ${cap.hotTier.yearsUntilHotVolumeFull})`,

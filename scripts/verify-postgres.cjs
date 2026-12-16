@@ -9,12 +9,14 @@ const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 
+const { verifyFull, verifyLite } = require('./verify-scenarios.cjs');
+
 const PLUGIN_ROOT = path.resolve(__dirname, '..');
 
 const USAGE = [
   'Usage:',
-  '  node scripts/verify-postgres.cjs --disposable postgresql://USER@127.0.0.1:PORT/DATABASE [--profile full|lite|both] [--pg-bin <dir>] [--json]',
-  '  node scripts/verify-postgres.cjs --pg-bin <dir> [--profile full|lite|both] [--json]',
+  '  node scripts/verify-postgres.cjs --disposable postgresql://USER@127.0.0.1:PORT/DATABASE [--profile full|lite|both] [--pg-bin <dir>] [--integration-python <python>] [--upgrade-test] [--json]',
+  '  node scripts/verify-postgres.cjs --pg-bin <dir> [--profile full|lite|both] [--integration-python <python>] [--upgrade-test] [--json]',
   '',
   'Safety: Only loopback hosts (127.0.0.1 / ::1) are permitted. Supply fixture password via PGTRACE_FIXTURE_PASSWORD or PGPASSWORD.',
 ].join('\n');
@@ -27,12 +29,18 @@ function parseArgs(argv) {
     if (a === '--json') opts.json = true;
     else if (a === '--disposable') opts.disposable = argv[++i] || '';
     else if (a === '--pg-bin') opts.pgBin = argv[++i] || '';
+    else if (a === '--upgrade-test') opts.upgradeTest = true;
+    else if (a === '--integration-python') {
+      opts.integrationPython = argv[++i];
+      if (!opts.integrationPython || opts.integrationPython.startsWith('-')) throw new Error('Expected a Python executable');
+    }
     else if (a === '--profile') opts.profile = argv[++i] || '';
     else throw new Error(`Unknown argument: ${a}`);
   }
   if (!['full', 'lite', 'both'].includes(opts.profile)) {
     throw new Error(`Invalid --profile "${opts.profile}": expected full, lite, or both`);
   }
+  if ((opts.integrationPython || opts.upgradeTest) && opts.profile === 'lite') throw new Error('Integration checks require the Full kit');
   if (!opts.disposable && !opts.pgBin) throw new Error(USAGE);
   return opts;
 }
@@ -53,7 +61,7 @@ function parseLoopbackDsn(raw) {
     throw new Error('Loopback DSN must include explicit port, user, and database.');
   }
   return {
-    host: u.hostname === '[::1]' ? '::1' : u.hostname,
+    host: u.hostname === '[::1]' ? '::1' : '127.0.0.1',
     port: Number(u.port),
     user: decodeURIComponent(u.username),
     database: db,
@@ -76,10 +84,17 @@ function getFreePort() {
   });
 }
 
+// Keep inherited libpq routing options out of the disposable cluster. Explicit
+// PGHOSTADDR and PGSERVICE settings can otherwise override a loopback host.
+function fixtureEnvironment(env = {}) {
+  const inherited = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^PG/i.test(key)));
+  return { ...inherited, PGCLIENTENCODING: 'UTF8', ...env };
+}
+
 function runProc(cmd, args, { env, input } = {}) {
   const res = spawnSync(cmd, args, {
     encoding: 'utf8',
-    env: { ...process.env, ...env },
+    env: fixtureEnvironment(env),
     input,
     windowsHide: true,
     shell: false,
@@ -161,6 +176,7 @@ async function startDisposableCluster(pgBin) {
     'start',
   ], {
     stdio: 'ignore',
+    env: fixtureEnvironment(),
     windowsHide: true,
     shell: false,
   });
@@ -183,9 +199,65 @@ async function startDisposableCluster(pgBin) {
   };
 }
 
-function verifyFullProfile(conn, pgBin) {
+// The migration test uses only the released v0.1.0 SQL from this repository.
+function verifyUpgrade(exec, db, kitSql, checks) {
+  const base = 'a45ac9644b3bd89e07f8194a0b1bcc4a04ff738f';
+  const sources = ['00_database_roles', '01_schema_core', '02_partitions_native', '03_functions',
+    '04_audit_ledger', '05_rls_and_grants', '06_autovacuum', '07_demo_seed'];
+  const original = sources.map(name => {
+    const result = runProc('git', ['-C', PLUGIN_ROOT, 'show', `${base}:kits/full/sql/${name}.sql`]);
+    assert.equal(result.status, 0, 'Upgrade test needs the published v0.1.0 Git commit in the checkout');
+    return result.stdout;
+  });
+  exec({ sql: `CREATE DATABASE "${db}" TEMPLATE = template0 ENCODING = 'UTF8';` });
+  const sql = text => linesOf(exec({ db, sql: text }).stdout);
+  const file = path.join(kitSql, '..', 'migrations', 'from_0_1_0.sql');
+  const migrate = (expectFail = false) => exec({ db, file, expectFail });
+  sql(original.join('\n'));
+  const duplicates = sql(`INSERT INTO trace.test_measurements
+    SELECT meas_id, plant_id, exec_id, unit_id, test_step_code, spec_version, overall_pass,
+           measurements, '2027-01-11 10:00+00' FROM trace.test_measurements LIMIT 1 RETURNING meas_id;`);
+  assert.equal(duplicates.length, 1);
+  assert.match(migrate(true).stderr, /legacy duplicate/);
+  assert.deepEqual(sql(`SELECT to_regclass('trace.ingest_receipts') IS NULL,count(*)
+     FROM trace.test_measurements;`), ['t|6']);
+  sql("DELETE FROM trace.test_measurements WHERE measured_at='2027-01-11 10:00+00';");
+  // Force a late error after receipt backfill to exercise transactional rollback.
+  sql('CREATE TABLE trace.flow_edges(sentinel int);');
+  assert.match(migrate(true).stderr, /flow_edges/);
+  assert.deepEqual(sql(`SELECT to_regclass('trace.ingest_receipts') IS NULL,
+    pg_get_userbyid(proowner) FROM pg_proc WHERE oid='trace.enforce_equipment_calibration()'::regprocedure;`),
+  ['t|trace_ri_guard']);
+  sql('DROP TABLE trace.flow_edges;');
+  sql(`CREATE TABLE archive.test_measurements_p20250901 AS
+      SELECT gen_random_uuid() AS meas_id, plant_id, '2025-09-16 00:00Z'::timestamptz AS measured_at
+      FROM trace.test_measurements LIMIT 1;`);
+  checks.push('full.24_upgrade_duplicate_preflight_and_late_failure_rollback');
+
+  const totals = `SELECT (SELECT count(*) FROM mes.serialized_units),
+      (SELECT count(*) FROM trace.unit_genealogy), (SELECT count(*) FROM trace.operation_executions),
+      (SELECT count(*) FROM trace.test_measurements), (SELECT count(*) FROM audit.trace_events);`;
+  const before = sql(totals);
+  assert.equal(linesOf(migrate().stdout).length, 0);
+  assert.deepEqual(sql(totals), before);
+  assert.deepEqual(sql('SELECT stream,count(*) FROM trace.ingest_receipts GROUP BY stream ORDER BY stream;'),
+    ['measurement|6','operation|9']);
+  assert.deepEqual(sql(`BEGIN; SET LOCAL ROLE mes_app_rw; SET LOCAL app.plant_id='10';
+    SELECT count(*) FROM trace.recall_nodes(10,trace.recall_root(10,'SUP-LOT-99881')) WHERE node_type='U';
+    SELECT result_status FROM trace.record_operation_with_interlock(10::smallint,
+    'FG-20261215-000121','EOL_TEST',20::smallint,10::smallint,
+    (SELECT equip_id FROM master.equipment_hierarchy WHERE equip_code='ST-AOI-01'),
+    'op.demo','PASS',NULL,'2026-12-15 08:20+09','2026-12-15 08:20:05+09','DEMO-FG000121-20');
+    ROLLBACK;`), ['4','IDEMPOTENCY_CONFLICT']);
+  assert.match(migrate(true).stderr, /already applied/);
+  assert.deepEqual(sql(totals), before);
+  checks.push('full.25_upgrade_backfill_preservation_and_reentry_guard');
+}
+
+function verifyFullProfile(conn, pgBin, integrationPython = '', upgradeTest = false) {
   const tag = crypto.randomBytes(4).toString('hex');
   const dbName = `pgtrace_full_${tag}`;
+  const upgradeDb = `pgtrace_upgrade_${tag}`;
   const restoreDb = `pgtrace_restore_${tag}`;
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pgtrace-dump-'));
   const kitSql = path.join(PLUGIN_ROOT, 'kits', 'full', 'sql');
@@ -196,22 +268,9 @@ function verifyFullProfile(conn, pgBin) {
       sql: `CREATE DATABASE "${dbName}" ENCODING = 'UTF8' LOCALE_PROVIDER = builtin BUILTIN_LOCALE = 'C.UTF-8' LOCALE = 'C' TEMPLATE = template0;`,
     });
 
-    const scripts = [
-      '00_database_roles.sql',
-      '01_schema_core.sql',
-      '02_partitions_native.sql',
-      '03_functions.sql',
-      '04_audit_ledger.sql',
-      '05_rls_and_grants.sql',
-      '06_autovacuum.sql',
-      '07_demo_seed.sql',
-    ];
-    for (const f of scripts) {
-      const res = psqlExec(conn, pgBin, { db: dbName, file: path.join(kitSql, f) });
-      if (f === '05_rls_and_grants.sql') {
-        assert.equal(linesOf(res.stdout).length, 0, `Expected 0 tables missing RLS, got: ${res.stdout}`);
-      }
-    }
+    const installation = psqlExec(conn, pgBin, { db: dbName, file: path.join(kitSql, '..', 'install.sql') });
+    assert.equal(linesOf(installation.stdout).length, 0, 'Full installation must report zero missing RLS policies');
+    psqlExec(conn, pgBin, { db: dbName, file: path.join(kitSql, '07_demo_seed.sql') });
     checks.push('full.01_apply_all_scripts_and_zero_missing_rls');
 
     // UUIDv7 RFC 9562 version/variant verification
@@ -231,6 +290,7 @@ function verifyFullProfile(conn, pgBin) {
     assert.ok(q2.some((l) => l.startsWith('CUST-A|Demo Customer A|1|{SHP-20261216-001}|')), 'Q2 must notify CUST-A');
     assert.ok(!q2.some((l) => l.includes('CUST-B')), 'Q2 must exclude clean CUST-B');
     checks.push('full.04_forward_recall_and_customer_notification');
+    verifyFull({ kitSql, linesOf, checks, exec: args => psqlExec(conn, pgBin, { ...args, db: dbName }) });
 
     // Calibration overlap & expired calibration negative tests
     const overlap = psqlExec(conn, pgBin, {
@@ -459,6 +519,18 @@ function verifyFullProfile(conn, pgBin) {
     assert.doesNotMatch(plan, /operation_executions_p20261001/);
     checks.push('full.11_pgbouncer_lookup_diagnostics_and_pruning');
 
+    if (integrationPython) {
+      const result = runProc(integrationPython, ['-B', '-X', 'utf8', path.join(__dirname, 'verify-edge.py')], {
+        env: { PGPASSWORD: process.env.PGTRACE_FIXTURE_PASSWORD || process.env.PGPASSWORD || '' },
+        input: JSON.stringify({ host: conn.host, port: conn.port, user: conn.user, database: dbName }),
+      });
+      assert.equal(result.status, 0, 'Live edge and history checks failed.\n' + result.stderr);
+      assert.equal(result.stdout.trim(), 'OK');
+      checks.push('full.21_live_edge_verified_retries_cold_receipts_and_quarantine');
+      checks.push('full.22_concurrent_retries_and_operation_conflicts');
+      checks.push('full.23_generated_split_rework_shipment_histories');
+    }
+
     // Cold partition pg_dump --compress=zstd:3 + filtered pg_restore parity
     const dumpPath = path.join(tmpDir, 'opexec_20261201.dump.zst');
     const listPath = path.join(tmpDir, 'restore.list');
@@ -503,10 +575,12 @@ function verifyFullProfile(conn, pgBin) {
     assert.equal(restoredRows, expectedRows);
     checks.push('full.12_cold_partition_zstd_dump_and_filtered_restore');
 
-    return { profile: 'full', passed: checks.length, checks };
+    if (upgradeTest) verifyUpgrade(args => psqlExec(conn, pgBin, args), upgradeDb, kitSql, checks);
+
+    return { profile: 'full', passed: checks.length, checks: checks.sort() };
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
-    for (const d of [dbName, restoreDb]) {
+    for (const d of [dbName, restoreDb, ...(upgradeTest ? [upgradeDb] : [])]) {
       runProc(pgTool(pgBin, 'psql'), [
         '-X', '-h', conn.host, '-p', String(conn.port), '-U', conn.user, '-d', conn.database,
         '-c', `DROP DATABASE IF EXISTS "${d}" WITH (FORCE);`,
@@ -553,6 +627,7 @@ function verifyLiteProfile(conn, pgBin) {
     }).stdout);
     assert.equal(ship.length, 2);
     checks.push('lite.02_forward_backward_and_shipment_queries');
+    verifyLite({ kitSql, linesOf, checks, exec: args => psqlExec(conn, pgBin, { ...args, db: dbName }) });
 
     // Idempotent ingest + replay under trace_writer
     const ing1 = linesOf(psqlExec(conn, pgBin, { db: dbName, file: path.join(kitSql, 'queries', 'q04_idempotent_ingest.sql') }).stdout);
@@ -612,7 +687,7 @@ function verifyLiteProfile(conn, pgBin) {
     assert.ok(restoredFwd[0].includes('|F1|'));
     checks.push('lite.06_pg_dump_restore_roundtrip');
 
-    return { profile: 'lite', passed: checks.length, checks };
+    return { profile: 'lite', passed: checks.length, checks: checks.sort() };
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
     for (const d of [dbName, restoreDb]) {
@@ -643,7 +718,7 @@ async function main(argv) {
 
     const version = linesOf(psqlExec(conn, opts.pgBin, { sql: 'SHOW server_version;' }).stdout)[0];
     const results = [];
-    if (opts.profile === 'full' || opts.profile === 'both') results.push(verifyFullProfile(conn, opts.pgBin));
+    if (opts.profile === 'full' || opts.profile === 'both') results.push(verifyFullProfile(conn, opts.pgBin, opts.integrationPython, opts.upgradeTest));
     if (opts.profile === 'lite' || opts.profile === 'both') results.push(verifyLiteProfile(conn, opts.pgBin));
 
     const summary = {
@@ -665,4 +740,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { parseLoopbackDsn, verifyFullProfile, verifyLiteProfile };
+module.exports = { fixtureEnvironment, parseLoopbackDsn, verifyFullProfile, verifyLiteProfile };

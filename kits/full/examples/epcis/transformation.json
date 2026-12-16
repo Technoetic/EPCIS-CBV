@@ -1,0 +1,38 @@
+{
+  "@context": "https://ref.gs1.org/standards/epcis/epcis-context.jsonld",
+  "type": "EPCISDocument",
+  "schemaVersion": "2.0",
+  "creationDate": "2026-12-14T08:30:00+09:00",
+  "epcisBody": {
+    "eventList": [
+      {
+        "type": "TransformationEvent",
+        "eventID": "https://example.org/event/mix-001",
+        "eventTime": "2026-12-14T08:20:00+09:00",
+        "eventTimeZoneOffset": "+09:00",
+        "transformationID": "https://example.org/process/mix-001",
+        "inputQuantityList": [
+          {
+            "epcClass": "https://example.org/lot/paste-a",
+            "quantity": 0.35,
+            "uom": "GRM"
+          },
+          {
+            "epcClass": "https://example.org/lot/bolt",
+            "quantity": 1
+          }
+        ],
+        "outputQuantityList": [
+          {
+            "epcClass": "https://example.org/lot/paste-b",
+            "quantity": 0.2,
+            "uom": "GRM"
+          }
+        ],
+        "outputEPCList": [
+          "https://example.org/unit/spare"
+        ]
+      }
+    ]
+  }
+}

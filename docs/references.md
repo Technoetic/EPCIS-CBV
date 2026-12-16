@@ -30,3 +30,29 @@
 - **IATF 16949 / AIAG CQI-28** — Automotive Traceability & Containment Requirements
 - **ISO 13485 & FDA 21 CFR Part 11** — Medical Device Traceability, ALCOA+ Data Integrity, Electronic Signatures (§11.50)
 - **EU Battery Regulation (EU) 2023/1542** — Digital Battery Passport & Long-term Retention Context
+
+## v0.2.0 제조 계보와 이벤트 처리
+
+아래 표는 설계에 참고한 연구와 공개 코드, 검증에 사용한 자료를 구분합니다. 각 논문의 실험 전체를 재현했다는 의미는 없습니다. [변경 안내서](upgrade-0.2.md)와 [회귀 시험](../scripts/verify-scenarios.cjs)에서 적용 범위를 확인할 수 있습니다.
+
+| 출처 | 키트에 적용한 내용 |
+|---|---|
+| [Managing traceability information in manufacture](https://doi.org/10.1016/S0268-4012%2803%2900066-5) · Jansen-Vullers 외 · 2003 | 계획 BOM과 실제 사용 이력을 구분하는 관점을 적용했습니다. `trace.flow_edges`로 분할·배정·장착을 연결하고 q01과 q02에서 양방향을 확인합니다. |
+| [Implementing Linearizability at Large Scale and Low Latency](https://doi.org/10.1145/2815400.2815416) · Lee 외 · SOSP 2015 | 요청의 ID와 처리 완료 기록을 업무 변경과 같은 트랜잭션에 묶는 원칙을 적용했습니다. 이번 구현은 PostgreSQL 한 저장소의 수신 기록과 원본 사실 행을 사용합니다. |
+| [Database Technology for Processing Temporal Data](https://doi.org/10.4230/LIPIcs.TIME.2018.2) · Böhlen 외 · TIME 2018 | 관계를 시점에 따라 평가하는 방법을 참고했습니다. q08은 경로의 각 연결을 같은 출하 시각에 평가합니다. |
+| [EPCIS-MutBench](https://doi.org/10.3390/fi18100549) · Alwash 외 · 2026 | 구조 검증을 통과한 입력도 정정 참조나 이벤트 순서가 모순될 수 있다는 점을 시험에 반영했습니다. 변환 본문과 정정 선언을 각각 검사합니다. |
+| [Batch dispersion model to optimise traceability in food industry](https://doi.org/10.1016/j.jfoodeng.2004.05.074) · Dupuy 외 · 2005 | 불량 원료가 퍼지는 정도를 보는 관점을 참고했습니다. q02에서 제품·출하·고객·배송지를 구분해 셉니다. 식품 산업의 최적화 모형을 별도로 채택하지 않았습니다. |
+| [InvenTree](https://github.com/inventree/InvenTree/blob/62f5eeb158edfad99844677ac5ca38f672326650/src/backend/InvenTree/stock/tests.py#L367-L380) · [62f5eeb1](https://github.com/inventree/InvenTree/tree/62f5eeb158edfad99844677ac5ca38f672326650) | 재고를 분할할 때 부모와 자식 식별자를 검사하는 시험을 참고했습니다. 모의 리콜에 상위 로트와 자식 투입을 함께 넣었습니다. |
+| [AWS Powertools for Python](https://github.com/aws-powertools/powertools-lambda-python/blob/15c0d956905c3a3101f4cdfd95bba9e7d434b0eb/aws_lambda_powertools/utilities/idempotency/persistence/base.py#L239-L270) · [15c0d956](https://github.com/aws-powertools/powertools-lambda-python/tree/15c0d956905c3a3101f4cdfd95bba9e7d434b0eb) | 멱등 키와 요청 내용 검증을 분리했습니다. SQL에서 실제 열과 JSONB를 대조하고 충돌하는 재전송을 격리합니다. |
+| [xocolatl/periods](https://github.com/xocolatl/periods/blob/b7bc4eac98d583afe474aade534da9478f94d13b/sql/unique_foreign.sql) · [b7bc4eac](https://github.com/xocolatl/periods/tree/b7bc4eac98d583afe474aade534da9478f94d13b) | 기간 경계의 시험 방법을 참고해 인접 성적서 두 건과 한 건의 완전한 포함을 구분했습니다. |
+| [GS1 Barcode Syntax Dictionary](https://github.com/gs1/gs1-syntax-dictionary/blob/19a3288d0a882f69217095d184dbf49f1f4c0b49/gs1-syntax-dictionary.txt#L122-L133) · [19a3288d](https://github.com/gs1/gs1-syntax-dictionary/tree/19a3288d0a882f69217095d184dbf49f1f4c0b49) | AI 01·10·11·17·21의 길이와 검증 조건을 확인했습니다. 고정한 사전과 지원 규칙을 CI에서 대조합니다. |
+| [GS1 Barcode Syntax Engine](https://github.com/gs1/gs1-syntax-engine/blob/557b967ff464bfbd602f2eff5fc945bff4a363d9/src/c-lib/ai.c) · [557b967f](https://github.com/gs1/gs1-syntax-engine/tree/557b967ff464bfbd602f2eff5fc945bff4a363d9) | CSET 82 문자 집합을 대조합니다. 엔진 전체의 판정과 동등하다고 가정하지 않습니다. |
+| [OpenEPCIS Test Resources](https://github.com/openepcis/openepcis-test-resources/blob/0ea323ee552ee0867ed8d315fc0282b735a25d71/core/src/main/resources/2.0/EPCIS/JSON/Capture/Documents/TransformationEvent.json) · [0ea323ee](https://github.com/openepcis/openepcis-test-resources/tree/0ea323ee552ee0867ed8d315fc0282b735a25d71) | 입력·출력 목록과 수량이 함께 있는 변환과 정정 사례를 참고했습니다. 키트의 데모 ID로 독립 예시 두 개를 만들었습니다. |
+| [OpenEPCIS Event Sentry](https://github.com/openepcis/openepcis-event-sentry/blob/fe0a043c35fca81284a813fd793de2657165b380/test/data/schema/transformationEventProfile.json) · [fe0a043c](https://github.com/openepcis/openepcis-event-sentry/tree/fe0a043c35fca81284a813fd793de2657165b380) | 공통 스키마와 현장별 조건을 구분했습니다. 참조 스키마는 예시를 검증하고 DB 함수는 지역 매핑과 정정 수명주기를 검사합니다. |
+| [Hypothesis](https://github.com/HypothesisWorks/hypothesis/blob/e508a0145c41f70edde07c84331c937054ece40a/hypothesis/docs/stateful.rst) · [e508a014](https://github.com/HypothesisWorks/hypothesis/tree/e508a0145c41f70edde07c84331c937054ece40a) | 분할 이후 조립·탈거·교체 동작을 생성하고 독립 상태 모형과 질의가 각 시점에 같은 결과를 내는지 검증합니다. 확장 검증에만 사용합니다. |
+
+### 추가 규격과 검증
+
+- [GS1 EPCIS 표준](https://ref.gs1.org/standards/epcis/2.0.1/)의 변환 이벤트와 오류 선언을 참고했습니다. [공식 JSON 스키마](https://github.com/gs1/EPCIS/blob/6f71468231838e424bb5dfa836e006e8dc69615c/EPCIS-JSON-Schema.json)와 GS1 구문 자료의 커밋과 SHA-256은 [참조 대조 스크립트](../scripts/verify-standards.py)에 고정했습니다.
+- [PostgreSQL 17 파티션 제약](https://www.postgresql.org/docs/17/ddl-partitioning.html)과 [트리거 실행 시점](https://www.postgresql.org/docs/17/sql-createtrigger.html)을 바탕으로 시각에 걸친 키를 별도 수신 테이블에서 보존합니다.
+- [PostgreSQL 18 기간 외래 키](https://www.postgresql.org/docs/18/sql-createtable.html)의 여러 기록에 의한 기간 포함과 Full의 단일 기록 규칙을 구분합니다.

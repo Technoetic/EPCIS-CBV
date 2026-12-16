@@ -32,6 +32,23 @@ BEGIN
     END LOOP;
 END $rls$;
 
+-- The capture function runs as trace_owner under FORCE RLS. Permit lookup
+-- and capture only for the exact plant, including when callers reuse a pool.
+DO $capture$
+DECLARE
+    tbl regclass;
+BEGIN
+    FOREACH tbl IN ARRAY ARRAY['mes.material_lots'::regclass, 'mes.serialized_units'::regclass,
+                               'trace.epcis_events'::regclass, 'trace.epcis_materials'::regclass] LOOP
+        EXECUTE format('DROP POLICY IF EXISTS capture_owner ON %s', tbl);
+        EXECUTE format(
+            $p$CREATE POLICY capture_owner ON %s FOR %s TO trace_owner
+               USING (plant_id = nullif(current_setting('app.plant_id', true), '')::smallint)$p$,
+            tbl, CASE WHEN tbl IN ('mes.material_lots'::regclass, 'mes.serialized_units'::regclass)
+                      THEN 'SELECT' ELSE 'ALL' END);
+    END LOOP;
+END $capture$;
+
 -- 2. master.equipment_calibrations has no plant_id column -> isolate through equipment_hierarchy
 ALTER TABLE master.equipment_calibrations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE master.equipment_calibrations FORCE ROW LEVEL SECURITY;
@@ -72,6 +89,9 @@ GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA mes, trace TO mes_app_rw;
 GRANT SELECT, INSERT ON trace.operation_executions, trace.test_measurements, trace.unit_genealogy, mes.serialized_units TO edge_ingest_rw;
 GRANT SELECT ON ALL TABLES IN SCHEMA mes, trace, audit TO qa_recall_ro;
 GRANT SELECT ON audit.trace_events, audit.chain_heads TO mes_app_rw;
+GRANT SELECT ON trace.ingest_receipts TO edge_ingest_rw;
+REVOKE INSERT, UPDATE ON trace.ingest_receipts, trace.epcis_events, trace.epcis_materials FROM mes_app_rw;
+REVOKE UPDATE ON trace.operation_executions, trace.test_measurements FROM mes_app_rw;
 
 -- Explicitly revoke direct writes on audit tables from PUBLIC and all app roles
 REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON audit.trace_events, audit.chain_heads
@@ -102,7 +122,7 @@ GRANT UPDATE, DELETE ON mes.serialized_units, mes.material_lots, trace.quality_h
 
 -- Optional: uncomment if edge_ingest_rw calls trace.record_operation_with_interlock() directly
 -- GRANT UPDATE (last_op_seq, unit_status, updated_at) ON mes.serialized_units TO edge_ingest_rw;
--- GRANT SELECT ON trace.quality_holds TO edge_ingest_rw;
+-- GRANT SELECT ON trace.quality_holds, mes.shipment_units TO edge_ingest_rw;
 
 -- 5. Self-check: returns 0 rows when every plant_id table has RLS + FORCE + policy
 SELECT c.oid::regclass AS missing_rls,

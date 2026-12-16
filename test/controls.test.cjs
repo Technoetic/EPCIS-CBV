@@ -236,7 +236,8 @@ with psycopg.connect('host=10.0.0.1 password=ChangeMe_App_123!') as pg:
   assert.equal(controlById(report, 'T14').status, 'fail');
   assert.equal(controlById(report, 'T14').findings.length, 4);
   assert.equal(controlById(report, 'T15').status, 'fail');
-  assert.equal(controlById(report, 'T15').findings.length, 3);
+  assert.equal(controlById(report, 'T15').findings.length, 4);
+  assert.match(JSON.stringify(controlById(report, 'T15').findings), /durable quarantine/);
 });
 
 test('T16, T17, T18, T19 flag incomplete RLS, audit FORCE RLS, unsafe SECURITY DEFINER, and missing tail check', () => {
@@ -318,4 +319,23 @@ test('Hidden Unicode BiDi control characters are detected and symlinks are skipp
     fs.rmSync(dir, { recursive: true, force: true });
     fs.rmSync(outside, { recursive: true, force: true });
   }
+});
+
+test('T09 accepts finite typed UNION and CYCLE but rejects a growing key or silent cap', () => {
+  const good = 'WITH RECURSIVE v(id) AS (SELECT 1 UNION SELECT e.output_object_id FROM v x JOIN trace.genealogy_edge e ON e.input_object_id=x.id) SELECT * FROM v;';
+  const path = 'WITH RECURSIVE v(kind,id) AS (SELECT 1,2 UNION ALL SELECT kind,id FROM v) CYCLE kind, id SET cy USING p SELECT * FROM v;';
+  for (const sql of [good, path]) {
+    assert.equal(controlById(runOnFiles({ 'q.sql': sql }, 'lite'), 'T09').status, 'pass');
+  }
+  for (const sql of [good.replace('UNION', 'UNION ALL'), good.replace('e.output_object_id', 'x.id + 1'),
+    path.replace('id FROM v', 'id FROM v WHERE v.depth < 20')]) {
+    assert.equal(controlById(runOnFiles({ 'q.sql': sql }, 'lite'), 'T09').status, 'fail');
+  }
+});
+
+test('T12 reports a Full parser that only slices the input', () => {
+  const report = runOnFiles({
+    'func.sql': "CREATE FUNCTION mes.parse_gs1_barcode(t text) RETURNS text AS $$ SELECT substr(t, 1, 14) $$ LANGUAGE sql;",
+  }, 'full');
+  assert.equal(controlById(report, 'T12').status, 'fail');
 });

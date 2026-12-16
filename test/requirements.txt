@@ -1,0 +1,4 @@
+# Optional PG fixture and reference-schema checks only.
+psycopg[binary]==3.3.10
+hypothesis==6.176.0
+jsonschema[format-nongpl]==4.26.0

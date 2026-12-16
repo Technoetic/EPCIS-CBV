@@ -1,163 +1,139 @@
--- ==============================================================================
--- [Full Query 02] Forward Recall Scope, Customer Notification & Semi-Finished Units
--- Includes PG 17 CYCLE single-anchor subquery fix and ::varchar(20) cast.
--- Example: psql -v plant_id=10 -v supplier_lot_no=SUP-LOT-99881 -f q02_forward_recall.sql
--- ==============================================================================
+-- [Full Query 02] Broad historical exposure. Use q08 for as-shipped membership.
 \if :{?plant_id}
 \else
 \set plant_id 10
 \endif
 \if :{?supplier_lot_no}
 \else
+\if :{?root_lot_id}
+\set supplier_lot_no ''
+\else
 \set supplier_lot_no 'SUP-LOT-99881'
 \endif
+\endif
+\if :{?supplier_code}
+\else
+\set supplier_code ''
+\endif
+\if :{?item_code}
+\else
+\set item_code ''
+\endif
+\if :{?root_lot_id}
+\else
+\set root_lot_id ''
+\endif
 
--- 1) Finished goods summary (Start/Stop boundaries & affected shipment numbers)
-WITH RECURSIVE impacted_units (
-    unit_id,
-    origin_lot_id,
-    ever_mounted_status,
-    depth
-) AS (
-    SELECT a.unit_id, a.origin_lot_id, a.ever_mounted_status, a.depth
-    FROM (
-        SELECT
-            u.unit_id,
-            ml.lot_id                  AS origin_lot_id,
-            'DIRECT_LOT'::varchar(20)  AS ever_mounted_status,
-            0                          AS depth
-        FROM mes.material_lots ml
-        JOIN mes.serialized_units u ON u.lot_id = ml.lot_id AND u.plant_id = ml.plant_id
-        WHERE ml.plant_id = :plant_id
-          AND ml.supplier_lot_no = :'supplier_lot_no'
-
-        UNION ALL
-
-        SELECT
-            g.parent_unit_id,
-            ml.lot_id,
-            g.link_status,
-            1
-        FROM mes.material_lots ml
-        JOIN trace.unit_genealogy g ON g.child_lot_id = ml.lot_id
-        WHERE ml.plant_id = :plant_id
-          AND ml.supplier_lot_no = :'supplier_lot_no'
-    ) a
-
-    UNION ALL
-
-    SELECT
-        g.parent_unit_id,
-        iu.origin_lot_id,
-        (CASE
-            WHEN iu.ever_mounted_status = 'UNMOUNTED_REWORK' OR g.link_status = 'UNMOUNTED_REWORK'
-            THEN 'UNMOUNTED_REWORK'
-            ELSE 'MOUNTED'
-        END)::varchar(20),
-        iu.depth + 1
-    FROM impacted_units iu
-    JOIN trace.unit_genealogy g ON g.child_unit_id = iu.unit_id
-    WHERE iu.depth < 20
+-- 1. One row per product/status group. A removed part stays in historical scope.
+WITH root AS MATERIALIZED (
+    SELECT trace.recall_root(:'plant_id'::int, :'supplier_lot_no', :'supplier_code',
+                             :'item_code', nullif(:'root_lot_id','')::uuid) AS lot_id
+),
+affected AS MATERIALIZED (
+    SELECT u.*, i.item_type, i.item_code
+    FROM root r
+    CROSS JOIN LATERAL trace.recall_nodes(:'plant_id'::int, r.lot_id) n
+    JOIN mes.serialized_units u ON n.node_type = 'U' AND u.unit_id = n.node_id
+                               AND u.plant_id = :'plant_id'::int
+    JOIN master.items i ON i.item_id = u.item_id
+),
+installed AS MATERIALIZED (
+    SELECT n.node_type, n.node_id FROM root r
+    CROSS JOIN LATERAL trace.recall_nodes(:'plant_id'::int, r.lot_id, 'current') n
+), final_products AS (
+    SELECT a.*, CASE WHEN c.node_id IS NULL THEN 'UNMOUNTED_REWORK'
+                     WHEN a.lot_id = r.lot_id THEN 'DIRECT_LOT'
+                     ELSE 'MOUNTED' END AS ever_mounted_status,
+           c.node_id IS NOT NULL AS still_present
+    FROM affected a CROSS JOIN root r
+    LEFT JOIN installed c ON c.node_type = 'U' AND c.node_id = a.unit_id
+    WHERE a.item_type = 'FG'
 )
-CYCLE unit_id SET is_cycle USING upward_path
-, final_products AS (
-    SELECT DISTINCT ON (u.unit_id)
-        u.unit_id,
-        u.serial_no,
-        i.item_code,
-        u.unit_status,
-        u.shipment_no,
-        u.shipped_at,
-        u.created_at,
-        iu.ever_mounted_status
-    FROM impacted_units iu
-    JOIN mes.serialized_units u ON u.unit_id = iu.unit_id
-    JOIN master.items i         ON i.item_id = u.item_id
-    WHERE NOT iu.is_cycle
-      AND i.item_type = 'FG'
-    ORDER BY u.unit_id, (iu.ever_mounted_status = 'MOUNTED') DESC
-)
-SELECT
-    item_code,
-    ever_mounted_status,
-    COUNT(*)                                         AS affected_unit_cnt,
-    COUNT(*) FILTER (WHERE unit_status = 'SHIPPED')  AS shipped_cnt,
-    COUNT(*) FILTER (WHERE unit_status <> 'SHIPPED') AS in_plant_containable_cnt,
-    MIN(created_at)                                  AS containment_start_at,
-    MAX(created_at)                                  AS containment_stop_at,
-    MIN(serial_no)                                   AS first_serial_no,
-    MAX(serial_no)                                   AS last_serial_no,
-    ARRAY_AGG(DISTINCT shipment_no) FILTER (WHERE shipment_no IS NOT NULL) AS affected_shipments
-FROM final_products
-GROUP BY item_code, ever_mounted_status
-ORDER BY item_code, ever_mounted_status;
+SELECT item_code, ever_mounted_status, count(DISTINCT unit_id) AS affected_unit_cnt,
+       count(DISTINCT unit_id) FILTER (WHERE trace.shipment_recorded(plant_id, unit_id, unit_status, shipped_at)) AS shipped_cnt,
+       count(DISTINCT unit_id) FILTER (WHERE still_present AND
+           trace.in_plant_target(plant_id, unit_id, unit_status, shipped_at)) AS in_plant_containable_cnt,
+       min(created_at) AS containment_start_at, max(created_at) AS containment_stop_at,
+       min(serial_no) AS first_serial_no, max(serial_no) AS last_serial_no,
+       array_agg(DISTINCT reported_no ORDER BY reported_no) FILTER (WHERE reported_no IS NOT NULL) AS affected_shipments,
+       count(DISTINCT unit_id) FILTER (WHERE unit_status <> 'SHIPPED' AND
+           trace.shipment_recorded(plant_id, unit_id, unit_status, shipped_at)) AS stale_status_cnt
+FROM final_products fp
+LEFT JOIN LATERAL (
+    SELECT fp.shipment_no AS reported_no
+    UNION
+    SELECT s.shipment_no
+    FROM mes.shipment_units su
+    JOIN mes.shipments s ON s.plant_id = su.plant_id AND s.shipment_id = su.shipment_id
+    WHERE su.plant_id = fp.plant_id AND su.unit_id = fp.unit_id
+) mapped ON true
+GROUP BY item_code, ever_mounted_status ORDER BY item_code, ever_mounted_status;
 
--- 2) Customer notification list (unit -> shipment -> customer)
-WITH RECURSIVE impacted_units (unit_id, depth) AS (
-    SELECT a.unit_id, a.depth
-    FROM (
-        SELECT u.unit_id, 0 AS depth
-        FROM mes.material_lots ml
-        JOIN mes.serialized_units u ON u.lot_id = ml.lot_id AND u.plant_id = ml.plant_id
-        WHERE ml.plant_id = :plant_id AND ml.supplier_lot_no = :'supplier_lot_no'
-        UNION ALL
-        SELECT g.parent_unit_id, 1
-        FROM mes.material_lots ml
-        JOIN trace.unit_genealogy g ON g.child_lot_id = ml.lot_id
-        WHERE ml.plant_id = :plant_id AND ml.supplier_lot_no = :'supplier_lot_no'
-    ) a
-    UNION ALL
-    SELECT g.parent_unit_id, iu.depth + 1
-    FROM impacted_units iu
-    JOIN trace.unit_genealogy g ON g.child_unit_id = iu.unit_id
-    WHERE iu.depth < 20
+-- 2. Historical notification candidates. A QA decision is required before notification.
+WITH root AS MATERIALIZED (
+    SELECT trace.recall_root(:'plant_id'::int, :'supplier_lot_no', :'supplier_code',
+                             :'item_code', nullif(:'root_lot_id','')::uuid) AS lot_id
+),
+affected AS MATERIALIZED (
+    SELECT u.*, i.item_type, i.item_code
+    FROM root r
+    CROSS JOIN LATERAL trace.recall_nodes(:'plant_id'::int, r.lot_id) n
+    JOIN mes.serialized_units u ON n.node_type = 'U' AND u.unit_id = n.node_id
+                               AND u.plant_id = :'plant_id'::int
+    JOIN master.items i ON i.item_id = u.item_id
 )
-CYCLE unit_id SET is_cycle USING upward_path
-SELECT
-    s.customer_code,
-    s.customer_name,
-    COUNT(DISTINCT u.unit_id)         AS affected_unit_cnt,
-    ARRAY_AGG(DISTINCT s.shipment_no) AS shipments,
-    MIN(u.serial_no)                  AS first_serial_no,
-    MAX(u.serial_no)                  AS last_serial_no,
-    MIN(s.shipped_at)                 AS first_shipped_at
-FROM (SELECT DISTINCT unit_id FROM impacted_units WHERE NOT is_cycle) iu
-JOIN mes.serialized_units u ON u.unit_id = iu.unit_id
-JOIN master.items i         ON i.item_id = u.item_id AND i.item_type = 'FG'
-JOIN mes.shipment_units su  ON su.unit_id = u.unit_id
-JOIN mes.shipments s        ON s.shipment_id = su.shipment_id
-GROUP BY s.customer_code, s.customer_name
-ORDER BY s.customer_code;
+SELECT s.customer_code, s.customer_name, count(DISTINCT a.unit_id) AS affected_unit_cnt,
+       array_agg(DISTINCT s.shipment_no ORDER BY s.shipment_no) AS shipments,
+       min(a.serial_no) AS first_serial_no, max(a.serial_no) AS last_serial_no,
+       min(s.shipped_at) AS first_shipped_at
+FROM affected a
+JOIN mes.shipment_units su ON su.plant_id = a.plant_id AND su.unit_id = a.unit_id
+JOIN mes.shipments s ON s.plant_id = su.plant_id AND s.shipment_id = su.shipment_id
+WHERE a.item_type = 'FG'
+GROUP BY s.customer_code, s.customer_name ORDER BY s.customer_code;
 
--- 3) Unmounted or standalone semi-finished units containing the suspect lot
-WITH RECURSIVE impacted_units (unit_id, depth) AS (
-    SELECT a.unit_id, a.depth
-    FROM (
-        SELECT u.unit_id, 0 AS depth
-        FROM mes.material_lots ml
-        JOIN mes.serialized_units u ON u.lot_id = ml.lot_id AND u.plant_id = ml.plant_id
-        WHERE ml.plant_id = :plant_id AND ml.supplier_lot_no = :'supplier_lot_no'
-        UNION ALL
-        SELECT g.parent_unit_id, 1
-        FROM mes.material_lots ml
-        JOIN trace.unit_genealogy g ON g.child_lot_id = ml.lot_id
-        WHERE ml.plant_id = :plant_id AND ml.supplier_lot_no = :'supplier_lot_no'
-    ) a
-    UNION ALL
-    SELECT g.parent_unit_id, iu.depth + 1
-    FROM impacted_units iu
-    JOIN trace.unit_genealogy g ON g.child_unit_id = iu.unit_id
-    WHERE iu.depth < 20
+-- 3. Standalone semi-finished units with historical exposure.
+WITH root AS MATERIALIZED (
+    SELECT trace.recall_root(:'plant_id'::int, :'supplier_lot_no', :'supplier_code',
+                             :'item_code', nullif(:'root_lot_id','')::uuid) AS lot_id
+),
+affected AS MATERIALIZED (
+    SELECT u.*, i.item_type, i.item_code
+    FROM root r
+    CROSS JOIN LATERAL trace.recall_nodes(:'plant_id'::int, r.lot_id) n
+    JOIN mes.serialized_units u ON n.node_type = 'U' AND u.unit_id = n.node_id
+                               AND u.plant_id = :'plant_id'::int
+    JOIN master.items i ON i.item_id = u.item_id
 )
-CYCLE unit_id SET is_cycle USING upward_path
-SELECT DISTINCT u.serial_no, i.item_code, i.item_type, u.unit_status
-FROM impacted_units iu
-JOIN mes.serialized_units u ON u.unit_id = iu.unit_id
-JOIN master.items i         ON i.item_id = u.item_id
-WHERE NOT iu.is_cycle
-  AND i.item_type <> 'FG'
-  AND NOT EXISTS (
-      SELECT 1 FROM trace.unit_genealogy g
-      WHERE g.child_unit_id = u.unit_id AND g.link_status = 'MOUNTED'
-  )
-ORDER BY u.serial_no;
+SELECT a.serial_no, a.item_code, a.item_type, a.unit_status
+FROM affected a
+WHERE a.item_type <> 'FG' AND NOT EXISTS (
+    SELECT 1 FROM trace.flow_edges f
+    WHERE f.plant_id = a.plant_id AND f.src_type = 'U' AND f.src_id = a.unit_id
+      AND trace.link_visible(f.state, f.started_at, f.ended_at, 'current', NULL)
+)
+ORDER BY a.serial_no;
+
+-- 4. Dispersion totals deduplicated across all paths, item codes and shipments.
+WITH root AS MATERIALIZED (
+    SELECT trace.recall_root(:'plant_id'::int, :'supplier_lot_no', :'supplier_code',
+                             :'item_code', nullif(:'root_lot_id','')::uuid) AS lot_id
+),
+affected AS MATERIALIZED (
+    SELECT u.*, i.item_type, i.item_code
+    FROM root r
+    CROSS JOIN LATERAL trace.recall_nodes(:'plant_id'::int, r.lot_id) n
+    JOIN mes.serialized_units u ON n.node_type = 'U' AND u.unit_id = n.node_id
+                               AND u.plant_id = :'plant_id'::int
+    JOIN master.items i ON i.item_id = u.item_id
+)
+SELECT count(DISTINCT a.unit_id) AS distinct_products,
+       count(DISTINCT su.unit_id) AS distinct_mapped_shipped_products,
+       count(DISTINCT s.shipment_id) AS distinct_shipments,
+       count(DISTINCT s.customer_code) AS distinct_customers,
+       count(DISTINCT (s.customer_code, s.ship_to_code))
+           FILTER (WHERE s.ship_to_code IS NOT NULL) AS known_destinations
+FROM affected a
+LEFT JOIN mes.shipment_units su ON su.plant_id = a.plant_id AND su.unit_id = a.unit_id
+LEFT JOIN mes.shipments s ON s.plant_id = su.plant_id AND s.shipment_id = su.shipment_id
+WHERE a.item_type = 'FG';

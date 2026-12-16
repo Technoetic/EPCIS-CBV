@@ -14,7 +14,7 @@ const skillNames = {
 
 const reviewRequest = [
   'Review all 24 PostgreSQL 17 manufacturing traceability controls in the current directory.',
-  'Confirm whether this workspace uses the Full (14-table ISA-95/IATF/Part 11) or Lite (3-table) profile,',
+  'Confirm whether this workspace uses the Full (14 core tables, ISA-95/IATF/Part 11) or Lite (3-table) profile,',
   'verify PG 17 compatibility, RLS, hash-chain audit integrity, partitioning, edge Store-and-Forward, and HA/backup configs,',
   'and report findings with evidence and open operational decisions.',
 ].join(' ');

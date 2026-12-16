@@ -1,6 +1,6 @@
 # PostgreSQL 17 전환 매트릭스 및 검증 경계
 
-이 플러그인은 원본 연구 보고서의 PostgreSQL 18 설계를 **PostgreSQL 17 운영 환경에서 100% 네이티브 동작**하도록 이식하고, 반대로 PG 18 전용 구문이 PG 17 저장소에 섞여 들어가는 것을 `T01` 통제로 사전 차단합니다.
+이 키트의 기준은 PostgreSQL 17입니다. 아래 표에 실제 구현과 PostgreSQL 18 기능의 차이를 적었습니다. 정적 검사 `T01`은 지원하지 않는 구문과 제거된 파라미터의 알려진 패턴을 확인합니다.
 
 ## 1. PG 18 -> PG 17 기능 이식 매트릭스
 
@@ -8,7 +8,7 @@
 | :--- | :--- | :--- |
 | 시간 정렬 UUID PK | 내장 `pg_catalog.uuidv7()` | `trace.uuidv7()` (`pgcrypto` `gen_random_bytes(10)` 기반 RFC 9562 순수 PL/pgSQL 함수 — 향후 PG 18 업그레이드 시 내장 함수와 이름 충돌 방지, 콜드 아카이브 분리 시 `DROP DEFAULT`로 빈 DB 단독 복구 보장) |
 | 설비 교정 기간 비중복 PK | `PRIMARY KEY (equip_id, valid_period WITHOUT OVERLAPS)` | `btree_gist` 확장 + `EXCLUDE USING gist (equip_id WITH =, valid_period WITH &&)` + `CHECK (NOT isempty(valid_period))` |
-| 교정 기간 참조 무결성 | `FOREIGN KEY (equip_id, PERIOD exec_period)` | 파티션 부모 `trace.operation_executions`의 `BEFORE INSERT OR UPDATE` 트리거 `trace.enforce_equipment_calibration()` (비로그인 `trace_ri_guard` `BYPASSRLS` 소유로 `FORCE RLS` 하에서도 정상 동작·공장 일치 동시 검증, `SQLSTATE 23503`) + `master.equipment_calibrations`의 `BEFORE UPDATE OR DELETE` 보호 트리거 `trace.protect_referenced_calibration()` |
+| 교정 기간 참조 | `FOREIGN KEY (equip_id, PERIOD exec_period)` | 하나의 교정 기록이 작업을 완전히 덮어야 합니다. 인접 기록 여러 건의 합집합으로도 참조가 가능한 [PG 18](https://www.postgresql.org/docs/18/sql-createtable.html)보다 엄격합니다. `trace.enforce_equipment_calibration()`이 공장과 설비를 함께 확인하고 교정 행을 공유 잠금합니다. `trace.protect_referenced_calibration()`은 참조된 기간의 삭제·축소를 검사합니다. |
 | 재작업 전/후 값 반환 | `UPDATE ... RETURNING WITH (OLD AS o, NEW AS n)` | 단일 원자 CTE (`WITH unmounted AS (UPDATE ... RETURNING ...), remounted AS (INSERT ... SELECT ... WHERE EXISTS (SELECT 1 FROM unmounted) RETURNING ...)`) |
 | 비동기 I/O 설정 | `io_method`, `io_workers`, `io_max_concurrency`, `io_max_combine_limit`, `pg_aios` | PG 17 지원 항목만 유지 (`io_combine_limit`, `effective_io_concurrency`, `maintenance_io_concurrency`) — PG 18 전용 파라미터는 `T01`에서 차단 |
 | 체크포인터·I/O 모니터링 뷰 | `pg_stat_checkpointer.num_done`, `slru_written`, `pg_stat_io.read_bytes` | PG 17 공식 열만 사용 (`pg_stat_checkpointer`: `num_timed`, `num_requested`, `restartpoints_*`, `write_time`, `sync_time`, `buffers_written` / `pg_stat_io`: `reads * op_bytes`, `writes * op_bytes`) |
@@ -18,8 +18,9 @@
 ## 2. 검증 범위와 정직한 경계
 
 ### 라이브 실행 검증 항목 (`scripts/verify-postgres.cjs` + GitHub Actions `postgres:17`)
-- **Full 프로파일 12개 시나리오:** 역할/확장/`trace.uuidv7()` 생성, 14개 테이블 + 파티션 + `btree_gist` 교정 제약, 교정 기간 외 작업 거부(`23503`) 및 참조 중 교정 이력 삭제 차단, 역방향 계보(`q01`) + 다중 앵커 정방향 고객 리콜(`q02`) + 검사성적서(`q05`), 멱등 보류 전파(`q03`) + 4종 인터락 매트릭스(`INTERLOCK_HOLD`/`INTERLOCK_SHIPPED`/`INTERLOCK_ROUTING`/`OK`/`DUPLICATE_IGNORED`), 재작업 원자 교체(`q04`) + `WHERE EXISTS` 0건 가드 + 이중 장착 차단, GS1 바코드 파서 + `DD=00` 말일 변환 + 시리얼 블록 선할당, 다중 공장 RLS(Plant 10/20/미설정/트랜잭션 종료 후 0건/잎 파티션 직접 조회 차단/`row_security = off` 차단), 감사 원장 `UPDATE/DELETE/TRUNCATE` 차단 + `PUBLIC` 실행 차단 + 해시 체인 검증 + 변조/꼬리 절단 탐지, 잎 파티션 Autovacuum + Day-2 진단(`q07`), `pg_dump` -> 신규 DB `pg_restore` 후 계보/감사 재검증.
-- **Lite 프로파일 6개 시나리오:** 3핵심 테이블 + `event_correction` + `v_effective_event`, `trace_writer` `UPDATE/DELETE` 물리 거부, 추가 전용 정정 뷰 반영, `pg_advisory_xact_lock` 기반 멱등 수집, `q01`/`q02` 정방향·역방향 리콜 조회, `ALTER DEFAULT PRIVILEGES` 사후 테이블 자동 권한 검증.
+- Full 기본 20건이 설치, 교정, 인터락, 계보, 출하 시점과 재작업, GS1, 설비·공장 분리, 감사 원장, 월별 보관과 복원, EPCIS 수량·정정을 검증합니다.
+- Lite 8건이 유효 이벤트와 정정, 쓰기 권한, 복원, 다른 완제품 코드, 2·20·21·64단계 계보, 순환 및 경로 합류를 확인합니다.
+- 확장 모드에서는 실제 수집기와 동시 전송, Hypothesis가 생성한 이력, 구버전 이전과 실패 시 롤백을 검증합니다. [실행 명령](../README.md#commands)은 Full 25건과 Lite 8건을 모두 실행합니다.
 
 ### 정적·문서 대조 검증 항목 (별도 인프라 환경에서 현장 검증 필요)
 - **HA·풀링·백업·확장·모니터링:** Patroni 4.x, HAProxy, Keepalived, PgBouncer 1.26.1+, pgBackRest 2.57+, `pg_partman` 5.5.1+, `pgAudit`, TimescaleDB 2.23+, `postgres_exporter`, Prometheus/Alertmanager는 다중 노드 운영 인프라 구성이 필요하므로 24개 정적 통제(`T06`, `T07`, `T20`–`T24`)와 공식 문서 기준 대조까지 수행했습니다.

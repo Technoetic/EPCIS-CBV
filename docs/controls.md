@@ -2,7 +2,7 @@
 
 `pg-traceability`는 제조 현장 부품 추적성(Traceability) 구축·운영에서 실제 장애·보안 침해·데이터 무결성 결함으로 이어지는 **6개 분류 24개 항목**을 결정론적 정적 검사(`scripts/pg-trace.cjs check`)로 점검합니다.
 
-모든 항목은 **PostgreSQL 17**을 기본 대상으로 하며, Full(14테이블)과 Lite(3테이블 + 보강 정정 뷰) 프로파일을 자동 판별하거나 `--profile`로 명시해 검증합니다.
+모든 항목은 **PostgreSQL 17**을 기본 대상으로 하며, Full(업무 14개, 수신·EPCIS 3개, 감사 2개)과 Lite(3테이블 + 보강 정정 뷰) 프로파일을 자동 판별하거나 `--profile`로 명시해 검증합니다.
 
 ---
 
@@ -32,10 +32,10 @@
 
 | ID | 심각도 | 점검 내용 | 핵심 시정 기준 |
 | :--- | :--- | :--- | :--- |
-| `T09` | `blocking` | 재귀 계보 CTE `CYCLE` 보호 및 다중 앵커 서브쿼리 래핑 | 모든 `WITH RECURSIVE` 계보 질의에 `CYCLE` 선언, 복수 앵커 `UNION ALL`은 `FROM (...)` 서브쿼리로 래핑해 단일 비재귀 항 구성, `SEARCH DEPTH FIRST`와 `CYCLE` 중복 선언 방지 |
+| `T09` | `blocking` | 계보 순환 방지, 고정 깊이 제한 및 다중 앵커 검사 | 경로를 반환하는 재귀 조회는 `CYCLE`을 선언한다. 도달 대상만 구할 때는 키트의 식별자 또는 유형·ID만 투영하는 `UNION`도 허용한다. 다중 앵커를 감싸고 고정 단계에서 결과를 자르지 않는다. |
 | `T10` | `blocking` | 재작업 부품 교체 시 탈거 존재 여부(`WHERE EXISTS`) 원자적 가드 | 재작업 CTE의 재장착 `INSERT`에 `SELECT ... WHERE EXISTS (SELECT 1 FROM unmounted)` 필수 적용으로 탈거 0건 시 중복 장착 차단 |
 | `T11` | `blocking` | 트랜잭션 범위 어드바이저리 락 및 양수 시리얼 블록 크기 검증 | 커넥션 풀 누수 방지를 위해 세션 락(`pg_advisory_lock`) 대신 `pg_advisory_xact_lock` 사용, `allocate_serial_block`에 `p_block_size > 0` 검증 포함 |
-| `T12` | `major` | GS1 `YYMMDD`(`DD=00`) 안전 날짜 변환 및 Lite 수집 계정 락 호환성 | GS1 말일 표기(`DD=00`)와 50년 피벗은 `to_date(..., 'YYMMDD')` 대신 `mes.gs1_yymmdd_to_date()`로 변환, `UPDATE` 권한이 없는 Lite `trace_writer`는 `SELECT ... FOR UPDATE` 대신 `pg_advisory_xact_lock` 사용 |
+| `T12` | `major` | GS1 체크 숫자·길이·중복·날짜 검사 및 Lite 수집 계정 잠금 | Full 파서는 GTIN 체크 숫자와 AI 10·21 길이, 중복 AI를 확인한다. 날짜는 말일을 지원하는 `mes.gs1_yymmdd_to_date`를 쓴다. Lite 수집은 `pg_advisory_xact_lock`을 쓴다. |
 
 ---
 
@@ -45,7 +45,7 @@
 | :--- | :--- | :--- | :--- |
 | `T13` | `blocking` | 엣지 워커 트랜잭션 공장 컨텍스트 바인딩 (`set_config` 사용) | `psycopg 3`·`pg`에서 파라미터 구문 오류를 내는 `SET LOCAL app.plant_id = %s` 금지 — `SELECT set_config('app.plant_id', %s, true)` 사용 |
 | `T14` | `major` | 엣지 SQLite WAL 버퍼 내구성·동시성·디렉터리 자동 생성 | `os.makedirs(..., exist_ok=True)` 후 `PRAGMA journal_mode = WAL`, `PRAGMA busy_timeout`, `BEGIN IMMEDIATE` 트랜잭션으로 동시 쓰기 `SQLITE_BUSY` 방지 |
-| `T15` | `blocking` | 엣지 DB 접속 타임아웃·하드코딩 비밀번호 배제·`COPY` 멱등 병합 | `connect_timeout` 지정, 코드 내 하드코딩 비밀번호 금지(환경 변수/시크릿 스토어 사용), `TEMP TABLE ON COMMIT DROP` 스테이징 병합 시 `ON CONFLICT ... DO NOTHING` 유지 |
+| `T15` | `blocking` | 엣지 DB 접속 설정, COPY 재전송 검증과 충돌 보존 | 접속 제한 시간을 두고 환경 변수로 인증한다. 임시 적재와 `ON CONFLICT` 병합 후 수신 기록 및 본문을 대조하고 충돌은 별도로 보관한다. |
 
 ---
 

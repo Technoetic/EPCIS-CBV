@@ -1,6 +1,6 @@
 ---
 name: pg-traceability
-description: Design, scaffold, review 24 PostgreSQL 17 manufacturing part traceability controls, estimate 15-year NVMe/cold storage capacity, and live-verify Full (14-table ISA-95/ALCOA+/multi-plant RLS) or Lite (3-table + event_correction) traceability kits. Use when building, migrating, hardening, or auditing manufacturing MES/traceability PostgreSQL 17 schemas, genealogy/recall queries, edge store-and-forward collectors, or HA/pooling/backup/monitoring configs.
+description: Design, scaffold, review 24 PostgreSQL 17 manufacturing part traceability controls, estimate 15-year NVMe/cold storage capacity, and live-verify Full (14 core tables, ISA-95/ALCOA+/multi-plant RLS) or Lite (3-table + event_correction) traceability kits. Use when building, migrating, hardening, or auditing manufacturing MES/traceability PostgreSQL 17 schemas, genealogy/recall queries, edge store-and-forward collectors, or HA/pooling/backup/monitoring configs.
 ---
 
 # PG Traceability (PostgreSQL 17)
@@ -31,7 +31,7 @@ node "<plugin-root>/scripts/pg-trace.cjs" check --project "<target-root>" --prof
 
 ### 2. Scaffold a PostgreSQL 17 kit (`full` or `lite`)
 
-- **Full Profile (`--profile full`)**: 14 tables (`master.*`, `mes.*` incl. `shipments`/`shipment_units`, `trace.*` with native monthly partitions + PG 17 `btree_gist` & calibration trigger, `audit.*` SHA-256 hash chain), 7 operational queries (`q01`–`q07`), SQLite WAL Store-and-Forward edge worker (`edge/edge_store_and_forward.py`), and 12 HA/pooling/backup/monitoring/TLS/archiving configs (`ops/`).
+- **Full Profile (`--profile full`)**: 14 core tables (`master.*`, `mes.*` incl. `shipments`/`shipment_units`, `trace.*` with native monthly partitions + PG 17 `btree_gist` & calibration trigger), three ingestion/EPCIS tables and two SHA-256 audit chain tables, nine operational queries (`q01`–`q09`), SQLite WAL Store-and-Forward edge worker (`edge/edge_store_and_forward.py`), and 12 HA/pooling/backup/monitoring/TLS/archiving configs (`ops/`).
 - **Lite Profile (`--profile lite`)**: 3 core tables (`trace.trace_object`, `trace.trace_event`, `trace.genealogy_edge`) plus append-only `trace.event_correction`, `trace.v_effective_event`, `ALTER DEFAULT PRIVILEGES`, 4 queries (`q01`–`q04`), and single-server PG 17 PITR configs.
 
 Run:
@@ -42,6 +42,10 @@ node "<plugin-root>/scripts/pg-trace.cjs" scaffold --project "<target-root>" --p
 
 - Existing files are never overwritten unless `--force` is explicitly requested by the user.
 - Every scaffold writes `.pg-traceability-manifest.json` (SHA-256 checksums) and automatically runs a post-scaffold 24-control check.
+
+Use the [upgrade guide](../../docs/upgrade-0.2.md) for the stock v0.1.0 Full schema. Scaffolding does not migrate a database. Keep the demo seed separate. In Full, check the supplier lot candidates with q09 before q03 writes any hold. Distinguish historical exposure in q02 from membership at shipment in q08. Confirm that parent_lot_id means a physical split. Lite can specify finished_part_no instead of the default shipment/terminal-serial rule.
+
+Treat IDEMPOTENCY_CONFLICT and SQLite measurement_conflicts as discrepancies requiring reconciliation. Preserve original IDs and timestamps. The offline EPCIS adapter supports complete TransformationEvent documents with explicit plant mappings. External documents need independent schema validation.
 
 ### 3. Estimate binary/decimal storage capacity
 
@@ -63,7 +67,7 @@ node "<plugin-root>/scripts/verify-postgres.cjs" --pg-bin "<path-to-pg17-bin>" -
 PGTRACE_FIXTURE_PASSWORD="<fixture-pw>" node "<plugin-root>/scripts/verify-postgres.cjs" --disposable "postgresql://postgres@127.0.0.1:5432/postgres" --profile both --json
 ```
 
-Do not put database passwords inside the URL; pass `PGTRACE_FIXTURE_PASSWORD` or `PGPASSWORD` in the environment.
+The default checks cover 28 scenarios. Add `--integration-python <executable> --upgrade-test` for 33 checks with test/requirements.txt and v0.1.0 Git history. Pass `PGTRACE_FIXTURE_PASSWORD` or `PGPASSWORD` in the environment.
 
 ## Report & Honest Boundaries
 

@@ -1,8 +1,8 @@
 {
   "name": "pg-traceability",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "Manufacturing part traceability plugin and PostgreSQL 17 execution/verification kit (Full 14-table ISA-95/IATF/Part 11 + Lite 3-table profiles) for Antigravity CLI, Claude Code, and Codex",
+  "description": "PostgreSQL 17 manufacturing traceability for Antigravity CLI, Claude Code and Codex. Full and Lite kits with split-lot recall, verified retries, EPCIS transformations and 24 static controls.",
   "license": "MIT",
   "engines": {
     "node": ">=22.16.0"

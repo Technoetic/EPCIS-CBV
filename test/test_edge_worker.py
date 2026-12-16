@@ -46,7 +46,13 @@ class FakeCursor:
         if self.fail_on_insert and "INSERT INTO trace.test_measurements" in sql:
             raise RuntimeError("Simulated PG outage")
 
+    def fetchall(self):
+        if "RETURNING meas_id" in self.log[-1][0]:
+            return [(r[0],) for r in self.copied_rows[self.first_row:]]
+        return [(r[0], "MATCH") for r in self.copied_rows[self.first_row:]]
+
     def copy(self, sql):
+        self.first_row = len(self.copied_rows)
         self.log.append((sql.strip(), None))
         return FakeCopy(self.copied_rows)
 
@@ -116,6 +122,60 @@ class EdgeStoreAndForwardTests(unittest.TestCase):
                 self.assertEqual(json.loads(rows[0][1])["note"], "정상 체결")
             finally:
                 conn.close()
+
+    def test_pending_conflict_keeps_both_values_and_explicit_time(self):
+        conn = worker.init_sqlite_buffer(":memory:")
+        self.addCleanup(conn.close)
+        payload = dict(meas_id=str(uuid.uuid4()), plant_id=10, exec_id=str(uuid.uuid4()),
+                       unit_id=str(uuid.uuid4()), test_step_code="T", spec_version="1", overall_pass=True,
+                       measurements={"a": 12, "b": True}, measured_at="2026-10-01T00:00:00+09:00")
+        worker.enqueue_local(conn, payload)
+        retry = dict(payload, measurements={"b": True, "a": 12}, measured_at="2026-09-30T15:00:00Z")
+        self.assertEqual(worker.enqueue_local(conn, retry), payload["meas_id"])
+        for change in ({"measurements": {"a": 22}}, {"overall_pass": False},
+                       {"measured_at": "2026-10-01T00:00:01+09:00"}):
+            with self.assertRaises(worker.MeasurementConflict):
+                worker.enqueue_local(conn, dict(payload, **change))
+        self.assertEqual(conn.execute("SELECT count(*) FROM pending_measurements").fetchone()[0], 1)
+        conflicts = conn.execute("SELECT original, attempted FROM measurement_conflicts ORDER BY conflict_id").fetchall()
+        self.assertEqual(len(conflicts), 3)
+        self.assertEqual(json.loads(conflicts[0][0])["measurements"]["a"], 12)
+        self.assertEqual(json.loads(conflicts[0][1])["measurements"]["a"], 22)
+        for change in ({"measurements": {"a": float("nan")}}, {"overall_pass": "False"},
+                       {"measured_at": "2026-01-01T00:00:00"}):
+            with self.assertRaises(ValueError):
+                worker.enqueue_local(conn, dict(payload, **change))
+        self.assertFalse(conn.in_transaction)
+
+    def test_acknowledgement_failure_leaves_pending_and_conflicts_survive_reopen(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "queue.db")
+            conn = worker.init_sqlite_buffer(path)
+            self.addCleanup(conn.close)
+            payload = dict(plant_id=10, exec_id=str(uuid.uuid4()), unit_id=str(uuid.uuid4()),
+                           test_step_code="T", spec_version="1", overall_pass=True, measurements={"a": 22})
+            ident = worker.enqueue_local(conn, payload)
+            fake_pg = types.SimpleNamespace(connect=lambda *args, **kw: FakeConn([], []))
+            with mock.patch.dict(sys.modules, {"psycopg": fake_pg}):
+                with mock.patch.object(FakeCursor, "fetchall", return_value=[]):
+                    with self.assertRaisesRegex(RuntimeError, "Incomplete"):
+                        worker.flush_batch_report(conn, pg_dsn="fixture")
+                self.assertEqual(conn.execute("SELECT count(*) FROM pending_measurements").fetchone()[0], 1)
+                with mock.patch.object(worker, "_merge", return_value=(set(), {ident: "PAYLOAD_CONFLICT"})):
+                    with mock.patch.object(worker, "_quarantine", side_effect=OSError):
+                        with self.assertRaises(OSError):
+                            worker.flush_batch_report(conn, pg_dsn="fixture")
+                    self.assertEqual(conn.execute("SELECT count(*) FROM pending_measurements").fetchone()[0], 1)
+                    with self.assertRaises(worker.MeasurementConflict):
+                        worker.flush_batch_to_postgres(conn, pg_dsn="fixture")
+            conn.close()
+            reopened = worker.init_sqlite_buffer(path)
+            try:
+                self.assertEqual(reopened.execute("SELECT count(*) FROM pending_measurements").fetchone()[0], 0)
+                self.assertEqual(reopened.execute("SELECT meas_id, reason FROM measurement_conflicts").fetchone(),
+                                 (ident, "PAYLOAD_CONFLICT"))
+            finally:
+                reopened.close()
 
     def test_flush_uses_set_config_plant_homogeneous_batches_and_preserves_on_failure(self):
         with tempfile.TemporaryDirectory() as tmp:

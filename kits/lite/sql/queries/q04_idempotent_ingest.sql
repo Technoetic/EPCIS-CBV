@@ -28,9 +28,11 @@ RETURNING event_id;
 
 -- Must be a separate statement from INSERT so concurrent READ COMMITTED inserts become visible
 SELECT e.event_id,
-       (e.event_type, e.subject_object_id, e.occurred_at, e.location_code, e.work_order)
+       (e.event_type, e.subject_object_id, e.occurred_at, e.location_code, e.work_order,
+        e.equipment_code, e.operator_code, e.result_code, e.reference_no, e.attributes)
        IS NOT DISTINCT FROM
-       ('ASSEMBLE'::text, :finished_object_id::bigint, :'occurred_at'::timestamptz, 'ASSY-1'::text, 'WO-2026-001'::text)
+       ('ASSEMBLE'::text, :finished_object_id::bigint, :'occurred_at'::timestamptz, 'ASSY-1'::text, 'WO-2026-001'::text,
+        NULL::text, NULL::text, NULL::text, NULL::text, '{}'::jsonb)
        AS same_content
 FROM trace.trace_event e
 WHERE e.site_code = 'P1'
