@@ -44,7 +44,7 @@ jobs:
 
   postgres-17-live:
     timeout-minutes: 15
-    name: Live PostgreSQL 17 Verification (Full 35 + Lite 8)
+    name: Live PostgreSQL 17 Verification (Full 36 + Lite 8)
     runs-on: ubuntu-latest
     services:
       postgres:

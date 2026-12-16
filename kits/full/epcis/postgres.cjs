@@ -34,8 +34,16 @@ function database({ db, plant, pgBin, password = process.env.PGPASSWORD }) {
     '-h', conn.host, '-p', conn.port, '-U', conn.user, '-d', conn.db];
 
   function execute(sql, write = false) {
+    check(!write || conn.user !== 'qa_recall_ro', 'db', 'qa_recall_ro supports query and trace only');
+    // Always leave the login role before reading plant data. Prefer the stock
+    // query role when the session has SET permission, even for NOINHERIT logins.
+    // Both role names are fixed here. A client cannot supply a SQL identifier.
+    const role = write ? 'SET LOCAL ROLE mes_app_rw;\n' :
+      "SELECT CASE WHEN pg_catalog.pg_has_role(SESSION_USER, 'qa_recall_ro', 'SET') " +
+      "THEN 'qa_recall_ro' ELSE 'mes_app_rw' END AS query_role \\gset\n" +
+      'SET LOCAL ROLE :"query_role";\n';
     const script = 'BEGIN' + (write ? '' : ' READ ONLY') + ';\n' +
-      "SET LOCAL ROLE mes_app_rw;\nSET LOCAL search_path = pg_catalog, pg_temp;\n" +
+      'SET LOCAL search_path = pg_catalog, pg_temp;\n' + role +
       "SET LOCAL statement_timeout = '10s';\nSET LOCAL lock_timeout = '3s';\n" +
       "SET LOCAL app.plant_id = '" + plantID + "';\n" + sql + ';\nCOMMIT;\n';
     return new Promise((resolve, reject) => {
@@ -58,11 +66,11 @@ function database({ db, plant, pgBin, password = process.env.PGPASSWORD }) {
   }
 
   return {
-    async ready() {
+    async ready({ write = false } = {}) {
       const ok = await execute("SELECT (current_setting('server_version_num')::int / 10000 = 17 AND " +
         "to_regprocedure('trace.capture_epcis(integer,jsonb,text)') IS NOT NULL AND " +
         "to_regprocedure('trace.query_epcis(integer,jsonb,boolean)') IS NOT NULL AND " +
-        "EXISTS (SELECT FROM master.plants WHERE plant_id=" + plantID + "))::text");
+        "EXISTS (SELECT FROM master.plants WHERE plant_id=" + plantID + "))::text", write);
       check(ok === true, 'db', 'expected the Full v0.3 schema and a visible plant on PostgreSQL 17');
     },
     async capture(doc, policy = 'rollback') {

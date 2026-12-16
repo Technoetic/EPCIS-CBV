@@ -303,6 +303,38 @@ function verifyEpcisUpgrade(exec, db, kitSql, checks) {
   checks.push('full.35_epcis_02_upgrade_rollback_existing_corrections_and_reentry');
 }
 
+function verifyRecallLogin(conn, pgBin, dbName, checks) {
+  // Never change the password or memberships of an operator-owned role.
+  // A short-lived login must be able to read under the kit's existing QA grants.
+  const user = 'pgtrace_recall_' + crypto.randomBytes(10).toString('hex');
+  const pwd = crypto.randomBytes(32).toString('hex');
+  const host = conn.host === '::1' ? '[::1]' : conn.host;
+  const endpoint = `postgresql://${user}@${host}:${conn.port}/${dbName}`;
+  const cli = (command, ...args) => runProc(process.execPath, [
+    path.join(__dirname, 'pg-trace.cjs'), 'epcis', command, '--db', endpoint, '--plant', '10',
+    ...(pgBin ? ['--pg-bin', pgBin] : []), ...args,
+  ], { env: { PGPASSWORD: pwd } });
+  const example = file => path.join(PLUGIN_ROOT, 'kits', 'full', 'examples', 'epcis', file);
+  const root = JSON.parse(fs.readFileSync(example('r7.json'), 'utf8')).epcisBody.eventList[0].inputQuantityList[0].epcClass;
+  const expiry = new Date(Date.now() + 5 * 60000).toISOString();
+  psqlExec(conn, pgBin, { sql: `CREATE ROLE ${user} LOGIN NOINHERIT PASSWORD '${pwd}' VALID UNTIL '${expiry}' IN ROLE qa_recall_ro;` });
+  try {
+    const query = cli('query', '--where', example('r7-query.json'));
+    assert.equal(query.status, 0, query.stderr);
+    assert.equal(JSON.parse(query.stdout).epcisBody.queryResults.resultsBody.eventList.length, 1);
+    const recall = cli('trace', '--root', root);
+    assert.equal(recall.status, 0, recall.stderr);
+    assert.deepEqual(JSON.parse(recall.stdout).counts, { produced: 2, shipped: 1, received: 1, nonConformant: 1 });
+    const denied = cli('capture', '--file', example('r7.json'));
+    assert.equal(denied.status, 1);
+    assert.match(denied.stderr, /42501/);
+    assert.ok(!denied.stderr.includes(pwd));
+    checks.push('full.36_epcis_qa_login_query_trace_and_write_denied');
+  } finally {
+    psqlExec(conn, pgBin, { sql: `DROP ROLE ${user};` });
+  }
+}
+
 function verifyFullProfile(conn, pgBin, integrationPython = '', upgradeTest = false) {
   const tag = crypto.randomBytes(4).toString('hex');
   const dbName = `pgtrace_full_${tag}`;
@@ -636,6 +668,7 @@ function verifyFullProfile(conn, pgBin, integrationPython = '', upgradeTest = fa
     });
     assert.equal(httpResult.status, 0, httpResult.stderr);
     checks.push(...JSON.parse(httpResult.stdout));
+    verifyRecallLogin(conn, pgBin, dbName, checks);
 
     if (upgradeTest) {
       verifyUpgrade(args => psqlExec(conn, pgBin, args), upgradeDb, kitSql, checks);

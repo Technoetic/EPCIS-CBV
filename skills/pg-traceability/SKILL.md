@@ -69,7 +69,7 @@ node "<plugin-root>/scripts/verify-postgres.cjs" --pg-bin "<path-to-pg17-bin>" -
 PGTRACE_FIXTURE_PASSWORD="<fixture-pw>" node "<plugin-root>/scripts/verify-postgres.cjs" --disposable "postgresql://postgres@127.0.0.1:5432/postgres" --profile both --json
 ```
 
-The default checks cover 37 scenarios. Add `--integration-python <executable> --upgrade-test` for 43 checks with test/requirements.txt and the public v0.1.0 and v0.2.0 Git history. Pass `PGTRACE_FIXTURE_PASSWORD` or `PGPASSWORD` in the environment.
+The default checks cover 38 scenarios, including a temporary read-only login that is dropped after its checks. Add `--integration-python <executable> --upgrade-test` for 44 checks with test/requirements.txt and the public v0.1.0 and v0.2.0 Git history. Pass `PGTRACE_FIXTURE_PASSWORD` or `PGPASSWORD` in the environment.
 
 ## Report & Honest Boundaries
 

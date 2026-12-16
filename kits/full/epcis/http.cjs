@@ -238,7 +238,7 @@ async function listen(store, options = {}) {
   const port = Number(options.port ?? 0);
   check(Number.isInteger(port) && port >= 0 && port < 65536, 'port', 'expected 0..65535');
   const server = serverFor(store, options);
-  await store.ready();
+  await store.ready({ write: true });
   await new Promise((resolve, reject) => {
     server.once('error', reject);
     server.listen(port, '127.0.0.1', resolve);

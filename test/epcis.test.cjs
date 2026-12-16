@@ -256,6 +256,16 @@ test('PG adapter requires loopback, explicit scope and plain DSN', () => {
   assert.throws(() => database({ db: 'postgresql://u@127.0.0.1:5432/lab', plant: '0' }), /smallint/);
 });
 
+test('the built-in recall login cannot capture records or start the write-capable HTTP service', async () => {
+  const readOnly = database({ db: 'postgresql://qa_recall_ro@127.0.0.1:5432/lab', plant: '10',
+    pgBin: path.join(root, 'unused-bin') });
+  const error = /qa_recall_ro supports query and trace only/;
+  await assert.rejects(readOnly.ready({ write: true }), error);
+  await assert.rejects(readOnly.capture(r7), error);
+  const { listen } = require('../kits/full/epcis/http.cjs');
+  await assert.rejects(listen(readOnly, { token: 'a'.repeat(48) }), error);
+});
+
 test('epcis CLI works from a separate directory, returns query envelopes and holds lossy 1.2 exports', () => {
   assert.deepEqual(JSON.parse(run('demo').stdout).recall.shipped, [a]);
   assert.equal(JSON.parse(run('validate', '--file', file('r7')).stdout).effective, 8);

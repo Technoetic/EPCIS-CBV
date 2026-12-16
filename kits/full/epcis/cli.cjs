@@ -20,6 +20,7 @@ const HELP = [
   '  epcis capture --file document.json [--policy rollback|proceed] DB',
   '  epcis serve [--port 0] DB',
   'DB = --db postgresql://user@127.0.0.1:port/database --plant ID [--pg-bin directory]',
+  'Use qa_recall_ro for query or trace. Capture and serve require mes_app_rw.',
   'Use only local lab databases. Supply PGPASSWORD via the environment.',
   'Serve additionally needs PGTRACE_EPCIS_TOKEN and optionally PGTRACE_EPCIS_READ_TOKEN.',
 ].join('\n');
@@ -108,7 +109,7 @@ async function run(argv) {
       token: process.env.PGTRACE_EPCIS_TOKEN, readToken: process.env.PGTRACE_EPCIS_READ_TOKEN });
     return output({ url: 'http://127.0.0.1:' + server.address().port, plant: Number(opts.plant) });
   }
-  if (db) await db.ready();
+  if (db) await db.ready({ write: command === 'capture' });
   if (command === 'capture') {
     const stats = await capture(db, docs[0], opts.policy);
     if (stats.rejected) process.exitCode = 2;

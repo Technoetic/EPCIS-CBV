@@ -18,7 +18,7 @@ Resolve the plugin root two directories above this SKILL.md. In Claude Code, `CL
 
 ## Capture and sharing
 
-Use the Full kit and an explicitly selected, disposable loopback PostgreSQL 17 lab for DB work. Scaffolding and upgrades are separate actions. Only run `capture`, `serve` or migration scripts when the user requests that operation. Never use a production or partner endpoint. Keep passwords and tokens in the environment and out of command lines and output.
+Use the Full kit and an explicitly selected, disposable loopback PostgreSQL 17 lab for DB work. Prefer `qa_recall_ro` for `query` and `trace`. Use `mes_app_rw` only for authorized capture or service operations. Never grant write access to work around a read error. Scaffolding and upgrades are separate actions. Only run `capture`, `serve` or migration scripts when the user requests that operation. Never use a production or partner endpoint. Keep passwords and tokens in the environment and out of command lines and output.
 
 For a capture, use `rollback` by default. Record the final job response after HTTP 202. For `proceed` inspect every zero-based rejected index. A conflict requires reconciliation. Preserve the old assertion and its declaration and use a different ID for the corrective event. For HTTP queries follow the server's same-origin next link to exhaustion. On expiry restart the interval with overlap and deduplicate by ID plus assertion/declaration.
 

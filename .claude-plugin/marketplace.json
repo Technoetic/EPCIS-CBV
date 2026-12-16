@@ -9,7 +9,7 @@
       "name": "pg-traceability",
       "source": "./",
       "description": "Validate, capture and query five EPCIS 2.0 event types. Reconstruct shipments, trace corrections and audit 24 PostgreSQL 17 manufacturing controls. Includes Full and Lite kits.",
-      "version": "0.3.0"
+      "version": "0.3.1"
     }
   ]
 }
