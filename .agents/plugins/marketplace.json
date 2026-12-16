@@ -1,11 +1,11 @@
 {
-  "name": "pg-traceability-local",
+  "name": "epcis-local",
   "interface": {
-    "displayName": "EPCIS · PG Traceability"
+    "displayName": "EPCIS"
   },
   "plugins": [
     {
-      "name": "pg-traceability",
+      "name": "epcis",
       "source": {
         "source": "local",
         "path": "./"

@@ -1,0 +1,74 @@
+# EPCIS로 전환하기
+
+v0.4.0부터 [EPCIS](https://github.com/Technoetic/epcis)가 제품명입니다. 기존 저장소를 개명해 커밋과 이전 릴리스가 그대로 남아 있습니다. GS1 EPCIS 2.0을 지원하는 Technoetic의 독립 플러그인입니다. [지원하는 범위](epcis.md#scope)를 확인하세요.
+
+| 항목 | v0.3.1까지 | v0.4.0부터 |
+|---|---|---|
+| 저장소 | `Technoetic/pg-traceability` | `Technoetic/epcis` |
+| 설치 ID | `pg-traceability` | `epcis` |
+| Codex와 Claude Code 선택자 | `pg-traceability@pg-traceability-local` | `epcis@epcis-local` |
+| 사건 추적 스킬 | `epcis` | `epcis` |
+| 제조 스키마 점검 스킬 | `pg-traceability` | `traceability` |
+| 명령 예시 | `node scripts/pg-trace.cjs epcis demo` | `node scripts/epcis.cjs demo` |
+
+## 저장소와 설치
+
+기존 복제본에서는 `git remote -v`로 원격 저장소를 확인합니다. `origin`이 Technoetic의 이전 공개 주소라면 다음 명령을 사용합니다. 개인 포크의 `origin`을 변경하지 마세요. 디렉터리 이름은 유지해도 됩니다.
+
+```sh
+git remote set-url origin https://github.com/Technoetic/epcis.git
+git fetch origin --tags
+```
+
+설치 ID가 바뀌어 호스트에서 새 플러그인을 한 번 등록해야 합니다. 기존 설치를 그대로 갱신하면 새 ID가 자동으로 적용되지 않을 수 있습니다. 새 버전을 확인한 뒤 이전 등록을 정리하세요. 아래는 사용자 범위에서 설치한 경우입니다.
+
+### Codex
+
+```sh
+codex plugin marketplace add Technoetic/epcis@v0.4.0
+codex plugin add epcis@epcis-local
+codex plugin list
+```
+
+새 세션에서 EPCIS의 R7 실습을 실행해 보세요. 이전 설치도 있는 경우 `codex plugin remove pg-traceability@pg-traceability-local`을 실행합니다. 이전 전용 마켓플레이스에 더 사용할 항목이 없으면 `codex plugin marketplace remove pg-traceability-local`로 정리할 수 있습니다.
+
+### Claude Code
+
+```sh
+claude plugin marketplace add Technoetic/epcis
+claude plugin install epcis@epcis-local
+claude plugin list
+```
+
+`/epcis:epcis`로 사건 이력을 추적하고 `/epcis:traceability`로 제조 스키마를 점검합니다. 기존 설치가 있으면 설치했던 범위에서 `claude plugin uninstall pg-traceability@pg-traceability-local`로 정리합니다.
+
+### Antigravity CLI
+
+새 [ZIP](https://github.com/Technoetic/epcis/releases/download/v0.4.0/epcis-0.4.0.zip)을 풀고 플러그인 루트에서 `agy plugin install .`과 `agy plugin list`를 실행합니다. 이전 ID가 함께 보이면 `agy plugin disable pg-traceability`로 비활성화합니다.
+
+<a id="cli"></a>
+
+## CLI
+
+저장소 또는 ZIP 루트에서 Node.js 22.16 이상으로 실행합니다. 호스트 플러그인 설치와 셸 명령 등록은 별개입니다.
+
+```sh
+node scripts/epcis.cjs --version
+node scripts/epcis.cjs demo
+node scripts/epcis.cjs check --project kits/full --profile full --fail-on-finding
+```
+
+셸에서 짧은 `epcis` 명령을 쓰려면 이 루트에서 `npm install --global .`을 실행할 수 있습니다. 로컬 폴더를 참조하므로 폴더를 유지하고 npm의 전역 실행 경로가 PATH에 있는지 확인합니다. 같은 이름의 기존 명령이 있는 경우에는 위의 Node.js 실행 방법을 사용하세요. 공개 npm 레지스트리에서 동명의 패키지를 받을 필요가 없습니다.
+
+```sh
+epcis --version
+epcis demo
+epcis trace --file kits/full/examples/epcis/r7.json --root https://id.gs1.org/01/09520123456795/10/R7
+```
+
+## 호환성
+
+- 기존 `scripts/pg-trace.cjs` 진입점과 `scripts/install.cjs --skill pg-traceability` 인자를 계속 처리합니다. 새 자동화에는 `scripts/epcis.cjs`와 `--skill traceability`를 사용하세요.
+- 기존 검증 도구의 `pg-traceability/…` JSON 스키마 식별자, `.pg-traceability/manifest.json`, `PGTRACE_*` 환경 변수와 공장별 SQL 인터페이스는 유지합니다.
+- Full v0.3.x와 Lite는 개명을 위한 DB 변경이 없습니다. 독립 복사한 Full 키트는 사용자 수정 사항과 `kits/full/epcis/` 코드를 비교해 필요한 파일만 갱신합니다. v0.1.0·v0.2.0은 [버전별 DB 이전 안내](epcis.md#upgrade)를 따릅니다.
+- 이전 버전을 재현하려면 [v0.3.1](https://github.com/Technoetic/epcis/releases/tag/v0.3.1)을 별도 폴더에 풉니다. 설치 ID 전환으로 DB를 다시 초기화할 필요가 없습니다.

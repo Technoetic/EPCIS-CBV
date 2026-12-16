@@ -2,7 +2,7 @@
 
 ## Scope
 
-`pg-traceability` is a local CLI, static analyzer (24 deterministic controls), PostgreSQL 17 kit scaffolder, EPCIS 2.0 event toolkit, and disposable loopback database verifier.
+EPCIS is a local CLI, static analyzer (24 deterministic controls), PostgreSQL 17 kit scaffolder, EPCIS 2.0 event toolkit, and disposable loopback database verifier.
 
 ## Built-in Safety Boundaries
 
@@ -21,4 +21,4 @@
 
 ## Reporting a Vulnerability
 
-If you discover a security bug in the analyzer, scaffolder, SQL kits, or edge worker, please avoid posting live credentials or production schemas in public issues. Open a GitHub Security Advisory on `Technoetic/pg-traceability` or report a minimal synthetic reproduction.
+If you discover a security bug in the analyzer, scaffolder, SQL kits, or edge worker, please avoid posting live credentials or production schemas in public issues. Open a GitHub Security Advisory on `Technoetic/epcis` or report a minimal synthetic reproduction.

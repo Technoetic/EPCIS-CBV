@@ -4,7 +4,7 @@
 
 ## 1. PG 18 -> PG 17 기능 이식 매트릭스
 
-| 기능 영역 | PG 18 전용 기능 | PG 17 네이티브 대체 구현 (`pg-traceability`) |
+| 기능 영역 | PG 18 전용 기능 | PG 17 네이티브 대체 구현 (`epcis`) |
 | :--- | :--- | :--- |
 | 시간 정렬 UUID PK | 내장 `pg_catalog.uuidv7()` | `trace.uuidv7()` (`pgcrypto` `gen_random_bytes(10)` 기반 RFC 9562 순수 PL/pgSQL 함수 — 향후 PG 18 업그레이드 시 내장 함수와 이름 충돌 방지, 콜드 아카이브 분리 시 `DROP DEFAULT`로 빈 DB 단독 복구 보장) |
 | 설비 교정 기간 비중복 PK | `PRIMARY KEY (equip_id, valid_period WITHOUT OVERLAPS)` | `btree_gist` 확장 + `EXCLUDE USING gist (equip_id WITH =, valid_period WITH &&)` + `CHECK (NOT isempty(valid_period))` |

@@ -86,7 +86,7 @@ def main():
     q_validator.validate(json.loads((fixtures / "r7-query.json").read_bytes()))
     for where in ([], ["--where", "r7-query.json"]):
         result = subprocess.check_output([
-            "node", str(ROOT / "scripts/pg-trace.cjs"), "epcis", "query", "--file", "r7.json",
+            "node", str(ROOT / "scripts/epcis.cjs"), "query", "--file", "r7.json",
             "--file", "r7-correction.json", "--file", "links.json", "--file", "cold-chain.json", *where
         ], cwd=fixtures)
         validator.validate(json.loads(result))

@@ -36,13 +36,14 @@ function checkParity() {
   }
 
   for (const [file, name] of [
+    ['package.json', pkg.name],
     ['plugin.json', agy.name],
     ['.claude-plugin/plugin.json', claude.name],
     ['.codex-plugin/plugin.json', codex.name],
     ['.claude-plugin/marketplace.json', claudeMkt.plugins?.[0]?.name],
     ['.agents/plugins/marketplace.json', codexMkt.plugins?.[0]?.name],
   ]) {
-    if (name !== 'pg-traceability') errors.push(`Plugin name drift in ${file}: got ${name}`);
+    if (name !== 'epcis') errors.push(`Plugin name drift in ${file}: got ${name}`);
   }
 
   const controlsDoc = readText('docs/controls.md');
@@ -58,18 +59,35 @@ function checkParity() {
   }
 
   const readme = readText('README.md');
-  const skill = readText('skills/pg-traceability/SKILL.md');
+  const skill = readText('skills/traceability/SKILL.md');
   if (!readme.includes(pkg.version)) errors.push(`README.md missing current version ${pkg.version}`);
   if (!readme.includes('PostgreSQL 17')) errors.push('README.md must clearly state PostgreSQL 17 target');
   if (!skill.includes('24')) errors.push('SKILL.md must reference all 24 controls');
-  if (!skill.includes('pg-trace.cjs')) errors.push('SKILL.md must reference scripts/pg-trace.cjs');
+  if (!skill.includes('epcis.cjs')) errors.push('SKILL.md must reference scripts/epcis.cjs');
 
   const epcis = readText('skills/epcis/SKILL.md');
-  if (!epcis.startsWith('---\nname: epcis\n') || !epcis.includes('pg-trace.cjs') ||
-      !readme.includes('epcis demo') || !readme.includes('docs/epcis.md')) errors.push('Missing EPCIS entry point');
+  if (!epcis.startsWith('---\nname: epcis\n') || !epcis.includes('epcis.cjs') ||
+      !readme.includes('node scripts/epcis.cjs demo') || !readme.includes('docs/epcis.md')) errors.push('Missing EPCIS entry point');
   const labels = [agy.displayName, codex.interface.displayName, codexMkt.interface.displayName, claude.description,
     claudeMkt.plugins[0].description, pkg.description];
   if (labels.some(s => !s?.includes('EPCIS'))) errors.push('Missing EPCIS branding in a host manifest');
+  const title = 'EPCIS';
+  const repo = 'https://github.com/Technoetic/epcis';
+  if ([agy.displayName, codex.interface.displayName, codexMkt.interface.displayName].some(label => label !== title) ||
+      !readme.startsWith('# EPCIS\n') || !readText('docs/art/hero.svg').includes('>EPCIS</text>')) {
+    errors.push('Expected the exact EPCIS display name');
+  }
+  if ([agy, claude, codex].some(host => host.repository !== repo || host.homepage !== repo)) {
+    errors.push('Plugin repository or homepage drift');
+  }
+  if ([codexMkt, claudeMkt].some(market => market.name !== 'epcis-local' || market.plugins.length !== 1)
+      || require('./install-host.cjs').selector !== 'epcis@epcis-local') {
+    errors.push('Marketplace and installer must select epcis@epcis-local');
+  }
+  if (pkg.bin?.epcis !== 'scripts/epcis.cjs' || pkg.scripts?.epcis !== 'node scripts/epcis.cjs'
+      || !skill.startsWith('---\nname: traceability\n') || !readme.includes('docs/rename.md')) {
+    errors.push('CLI, skill or migration guide drift');
+  }
   const logo = 'assets/icon.png';
   if ([agy.logo, claude.icon, codex.interface.logo, codex.interface.composerIcon].some(p => p?.replace(/^\.\//, '') !== logo)
       || !fs.existsSync(path.join(ROOT, logo))) errors.push('Missing shared host icon');
@@ -90,7 +108,7 @@ function checkParity() {
       || !skill.includes(`for ${ids.length} checks`) || !readme.includes(`Full ${full}건 + Lite ${lite}건`)) {
     errors.push('CI, README or KPI differs from the extended PostgreSQL scenario counts');
   }
-  for (const file of ['docs/epcis.md', 'docs/upgrade-0.2.md', 'kits/full/install.sql', 'kits/full/epcis/cli.cjs',
+  for (const file of ['scripts/epcis.cjs', 'scripts/pg-trace.cjs', 'docs/rename.md', 'docs/epcis.md', 'docs/upgrade-0.2.md', 'kits/full/install.sql', 'kits/full/epcis/cli.cjs',
     'kits/full/migrations/from_0_1_0.sql', 'kits/full/migrations/from_0_2_0.sql']) {
     if (!fs.existsSync(path.join(ROOT, file))) errors.push('Missing documented path: ' + file);
   }

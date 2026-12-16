@@ -140,7 +140,7 @@ header span{font-size:11px}header b{font-size:14px}h2{font-size:18px}#steps{disp
 </style>
 </head>
 <body>
-<header><div><b><i>EPCIS</i> / PG Traceability</b><span>실습용 합성 데이터</span></div></header>
+<header><div><b><i>EPCIS</i></b><span>실습용 합성 데이터</span></div></header>
 <main>
 <section class="intro row"><div><h1>팔레트 P에 실린 제품은?</h1><p>원료 R7 2 kg으로 만든 두 제품의 이력을 따라갑니다.</p></div>
 <div class="mode" role="group" aria-label="비교할 이력"><button data-mode="0">기준 이력</button><button data-mode="1">해체 기록 지연</button><button data-mode="2">출하 도크 정정</button></div></section>

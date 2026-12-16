@@ -1,6 +1,6 @@
 # 24개 PostgreSQL 17 제조 부품 추적성 통제 항목 (`T01`–`T24`)
 
-`pg-traceability`는 제조 현장 부품 추적성(Traceability) 구축·운영에서 실제 장애·보안 침해·데이터 무결성 결함으로 이어지는 **6개 분류 24개 항목**을 결정론적 정적 검사(`scripts/pg-trace.cjs check`)로 점검합니다.
+EPCIS는 제조 현장 부품 추적성(Traceability) 구축·운영에서 실제 장애·보안 침해·데이터 무결성 결함으로 이어지는 **6개 분류 24개 항목**을 결정론적 정적 검사(`scripts/epcis.cjs check`)로 점검합니다.
 
 모든 항목은 **PostgreSQL 17**을 기본 대상으로 하며, Full(업무 14개, 수신·EPCIS 3개, 감사 2개)과 Lite(3테이블 + 보강 정정 뷰) 프로파일을 자동 판별하거나 `--profile`로 명시해 검증합니다.
 

@@ -1,6 +1,6 @@
 # EPCIS 2.0 수집과 출하 이력 재현
 
-기존 플러그인 `pg-traceability`의 v0.3.0부터 `epcis` 스킬과 명령을 제공합니다. 일반 수집은 외부 식별자를 그대로 보존합니다. MES의 자재와 연결할 변환 사건만 골라 내부 UUID를 매핑할 수 있습니다.
+EPCIS의 설치 ID와 대표 명령은 `epcis`입니다. 이전 버전 사용자는 [전환 안내](rename.md)를 확인하세요. 일반 수집은 외부 식별자를 그대로 보존합니다. MES의 자재와 연결할 변환 사건만 골라 내부 UUID를 매핑할 수 있습니다.
 
 - [오프라인 실습](#demo)
 - [Full 설치와 업그레이드](#upgrade)
@@ -13,11 +13,11 @@
 
 ## 1. R7로 만든 두 제품의 행선지
 
-저장소 루트에서 Node.js 22.16 이상으로 실행합니다. 설치한 플러그인이라면 `scripts/pg-trace.cjs` 앞에 플러그인 루트의 절대 경로를 붙입니다. 프로젝트에 복사한 Full 키트에서는 `node epcis/cli.cjs demo`처럼 실행합니다.
+저장소 루트에서 Node.js 22.16 이상으로 실행합니다. 설치한 플러그인이라면 `scripts/epcis.cjs` 앞에 플러그인 루트의 절대 경로를 붙입니다. 프로젝트에 복사한 Full 키트에서는 `node epcis/cli.cjs demo`처럼 실행합니다.
 
 ```sh
-node scripts/pg-trace.cjs epcis demo
-node scripts/pg-trace.cjs epcis demo --out r7.html
+node scripts/epcis.cjs demo
+node scripts/epcis.cjs demo --out r7.html
 ```
 
 첫 명령은 JSON을 출력합니다. 둘째 명령은 새 파일에만 쓰며, 내장 합성 예제로 만든 독립 HTML을 저장합니다. 브라우저로 열어 **기준 이력**, **해체 기록 지연**, **출하 도크 정정**을 비교합니다. 외부 서버와 통신하지 않습니다.
@@ -33,11 +33,11 @@ node scripts/pg-trace.cjs epcis demo --out r7.html
 **직접 실행할 명령**은 다음과 같습니다. 파일을 여러 개 줄 때는 `--file`을 반복합니다.
 
 ```sh
-node scripts/pg-trace.cjs epcis validate --file kits/full/examples/epcis/r7.json
-node scripts/pg-trace.cjs epcis query --file kits/full/examples/epcis/r7.json --where kits/full/examples/epcis/r7-query.json
-node scripts/pg-trace.cjs epcis trace --file kits/full/examples/epcis/r7.json --file kits/full/examples/epcis/r7-correction.json --root https://id.gs1.org/01/09520123456795/10/R7
-node scripts/pg-trace.cjs epcis hash --file kits/full/examples/epcis/r7.json --index 5
-node scripts/pg-trace.cjs epcis validate --file kits/full/examples/epcis/links.json --target 1.2
+node scripts/epcis.cjs validate --file kits/full/examples/epcis/r7.json
+node scripts/epcis.cjs query --file kits/full/examples/epcis/r7.json --where kits/full/examples/epcis/r7-query.json
+node scripts/epcis.cjs trace --file kits/full/examples/epcis/r7.json --file kits/full/examples/epcis/r7-correction.json --root https://id.gs1.org/01/09520123456795/10/R7
+node scripts/epcis.cjs hash --file kits/full/examples/epcis/r7.json --index 5
+node scripts/epcis.cjs validate --file kits/full/examples/epcis/links.json --target 1.2
 ```
 
 마지막 명령은 `AssociationEvent` 두 건에서 1.2 전송 시 의미가 손실될 수 있음을 알리고 종료 코드 2를 반환합니다. 변환 파일은 생성하지 않습니다. 수집 문서별로 `sensorElementList`, `persistentDisposition`, `certificationInfo`도 검사합니다. 경고가 없어도 1.2와의 완전한 호환성을 뜻하지 않습니다.
@@ -59,13 +59,13 @@ node scripts/pg-trace.cjs epcis validate --file kits/full/examples/epcis/links.j
 
 | 시작 상태 | 실행 명령 |
 |---|---|
-| 기존 Full v0.3.0 | 플러그인만 v0.3.1로 올립니다. 별도 SQL 실행이나 권한 변경이 필요 없습니다. |
+| 기존 Full v0.3.x | [EPCIS로 플러그인 전환](rename.md) 후 실행합니다. 별도 SQL 실행이나 권한 변경이 필요 없습니다. |
 | 빈 Full DB | `psql -X -v ON_ERROR_STOP=1 -d "$PGTRACE_LAB_DB" -f kits/full/install.sql` |
 | 기본 Full v0.1.0 | `psql -X -v ON_ERROR_STOP=1 -d "$PGTRACE_LAB_DB" -f kits/full/migrations/from_0_1_0.sql` |
 | 기본 Full v0.2.0 | `psql -X -v ON_ERROR_STOP=1 -d "$PGTRACE_LAB_DB" -f kits/full/migrations/from_0_2_0.sql` |
 | Lite | DB 변경이 없습니다. 파일 검사·조회·추적과 실습은 플러그인에서 실행합니다. |
 
-이전 스크립트는 v0.1.0 또는 v0.2.0에서 v0.3 계열의 스키마로 직접 이전합니다. 대상 서버가 수정된 스키마라면 역할·소유자·제약·정책을 먼저 비교합니다. 백업을 복구한 사본에서 기존 행, 매핑과 감사 이력을 확인하고 쓰기를 중단한 뒤 실행합니다. 실패 시 트랜잭션은 롤백됩니다. 커밋 후 원상 복구는 검증한 백업과 이전 애플리케이션으로 합니다. 스캐폴딩으로 기존 DB를 이전할 수는 없습니다.
+이전 스크립트는 v0.1.0 또는 v0.2.0에서 v0.3과 v0.4가 공유하는 스키마로 직접 이전합니다. 대상 서버가 수정된 스키마라면 역할·소유자·제약·정책을 먼저 비교합니다. 백업을 복구한 사본에서 기존 행, 매핑과 감사 이력을 확인하고 쓰기를 중단한 뒤 실행합니다. 실패 시 트랜잭션은 롤백됩니다. 커밋 후 원상 복구는 검증한 백업과 이전 애플리케이션으로 합니다. 스캐폴딩으로 기존 DB를 이전할 수는 없습니다.
 
 - 기존 `event_id`와 `node_id`, 원 사건 JSON, 정정과 매핑을 보존합니다. 과거 수신 시각을 알 수 없는 행의 `recorded_at`은 이전 작업에서 처음 노출된 시각이고 `migrated=true`입니다. 사전에 저장한 발생 시각은 바뀌지 않습니다.
 - [합성 시드](../kits/full/sql/07_demo_seed.sql)는 새로 만든 빈 실습 DB에만 따로 적용합니다. 기존 DB와 운영 데이터에 혼합하지 않습니다. 아래 예시의 공장은 10입니다.
@@ -79,10 +79,10 @@ node scripts/pg-trace.cjs epcis validate --file kits/full/examples/epcis/links.j
 
 ```sh
 DB=postgresql://mes_app_rw@127.0.0.1:5432/epcis_lab
-node scripts/pg-trace.cjs epcis capture --db "$DB" --plant 10 --file kits/full/examples/epcis/r7.json
-node scripts/pg-trace.cjs epcis query --db "$DB" --plant 10 --where kits/full/examples/epcis/r7-query.json
-node scripts/pg-trace.cjs epcis capture --db "$DB" --plant 10 --file kits/full/examples/epcis/r7-correction.json
-node scripts/pg-trace.cjs epcis trace --db "$DB" --plant 10 --root https://id.gs1.org/01/09520123456795/10/R7
+node scripts/epcis.cjs capture --db "$DB" --plant 10 --file kits/full/examples/epcis/r7.json
+node scripts/epcis.cjs query --db "$DB" --plant 10 --where kits/full/examples/epcis/r7-query.json
+node scripts/epcis.cjs capture --db "$DB" --plant 10 --file kits/full/examples/epcis/r7-correction.json
+node scripts/epcis.cjs trace --db "$DB" --plant 10 --root https://id.gs1.org/01/09520123456795/10/R7
 ```
 
 기준 문서 수집 결과는 `inserted=8`입니다. 같은 문서를 재전송하면 `replayed=8`이고 신규 행은 없습니다. 정정 문서는 새 사건 1건과 오류 선언 1건을 남깁니다. 원본을 포함한 일반 조회는 10건이고 `--effective` 조회는 8건입니다. `trace`는 유효 이력으로 계산합니다.
@@ -95,8 +95,8 @@ v0.3.1부터 CLI가 접속 계정의 역할 전환 권한을 확인합니다. �
 
 ```sh
 READ_DB=postgresql://qa_recall_ro@127.0.0.1:5432/epcis_lab
-node scripts/pg-trace.cjs epcis query --db "$READ_DB" --plant 10 --where kits/full/examples/epcis/r7-query.json
-node scripts/pg-trace.cjs epcis trace --db "$READ_DB" --plant 10 --root https://id.gs1.org/01/09520123456795/10/R7
+node scripts/epcis.cjs query --db "$READ_DB" --plant 10 --where kits/full/examples/epcis/r7-query.json
+node scripts/epcis.cjs trace --db "$READ_DB" --plant 10 --root https://id.gs1.org/01/09520123456795/10/R7
 ```
 
 첫 명령은 원료를 사용한 변환 한 건을 찾습니다. 두 번째 명령은 관련 포장·해체·출하 이력까지 읽습니다. v0.3.0 CLI에서 조회 전용 로그인으로 `42501`이 발생했다면 플러그인을 업데이트하세요. 조회 담당자에게 쓰기 역할을 추가할 필요가 없습니다.
@@ -147,7 +147,7 @@ COMMIT;
 ```sh
 export PGTRACE_EPCIS_TOKEN="$(node -p "require('node:crypto').randomBytes(32).toString('hex')")"
 export PGTRACE_EPCIS_READ_TOKEN="$(node -p "require('node:crypto').randomBytes(32).toString('hex')")"
-node scripts/pg-trace.cjs epcis serve --db "$DB" --plant 10 --port 8091
+node scripts/epcis.cjs serve --db "$DB" --plant 10 --port 8091
 ```
 
 같은 실습용 토큰을 환경에서 전달받은 클라이언트에서 다음 예제를 실행합니다. `PGTRACE_EPCIS_READ_TOKEN`은 선택 사항이며 `GET /events`, `GET /events/{eventID}`와 해당 `OPTIONS`만 허용합니다. 두 토큰이 읽는 사건의 공장과 필드 범위는 같습니다. 별도 거래처용 접근 통제를 제공하지 않습니다.

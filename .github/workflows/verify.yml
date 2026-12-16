@@ -1,4 +1,4 @@
-name: Verify EPCIS and PG 17 Traceability
+name: Verify EPCIS on PostgreSQL 17
 
 on:
   push:
@@ -37,10 +37,10 @@ jobs:
         run: python3 -m unittest discover -s test -v
 
       - name: Audit bundled Full kit (24 controls)
-        run: node scripts/pg-trace.cjs check --project kits/full --profile full --fail-on-finding
+        run: node scripts/epcis.cjs check --project kits/full --profile full --fail-on-finding
 
       - name: Audit bundled Lite kit (24 controls)
-        run: node scripts/pg-trace.cjs check --project kits/lite --profile lite --fail-on-finding
+        run: node scripts/epcis.cjs check --project kits/lite --profile lite --fail-on-finding
 
   postgres-17-live:
     timeout-minutes: 15

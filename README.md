@@ -1,7 +1,7 @@
-# EPCIS · PG Traceability
+# EPCIS
 
 <div align="center">
-  <a href="https://github.com/Technoetic/pg-traceability/releases/tag/v0.3.1"><img src="docs/art/badge-release.svg" alt="릴리스 v0.3.1"></a>
+  <a href="https://github.com/Technoetic/epcis/releases/tag/v0.4.0"><img src="docs/art/badge-release.svg" alt="릴리스 v0.4.0"></a>
   <a href="docs/pg17-adaptation.md"><img src="docs/art/badge-pg17.svg" alt="PostgreSQL 17 네이티브"></a>
   <a href="docs/controls.md"><img src="docs/art/badge-controls.svg" alt="24개 정적 통제 항목"></a>
   <a href="#profiles"><img src="docs/art/badge-profiles.svg" alt="Full 14개 및 Lite 3개 핵심 테이블 프로파일"></a>
@@ -12,7 +12,7 @@
   <img src="docs/art/hero.svg" alt="EPCIS와 PostgreSQL 17 제조 이력 추적 플러그인">
 </p>
 
-**EPCIS 2.0 사건을 수집·조회하고 출하 당시의 제품 구성을 재현하는 PostgreSQL 17 에이전트 플러그인**입니다. Antigravity CLI, Claude Code, Codex에서 `epcis`와 `pg-traceability` 두 스킬을 제공합니다. 기존 설치 ID는 `pg-traceability`입니다.
+**제조 현장에서 GS1 EPCIS 2.0 사건을 수집·조회하고 출하 당시의 구성을 재현하는 PostgreSQL 17 플러그인**입니다. Antigravity CLI, Claude Code, Codex에서 설치 ID `epcis`를 사용합니다. `epcis` 스킬은 사건을 추적하고 `traceability` 스킬은 제조 스키마를 점검합니다.
 
 <p align="center">
   <img src="docs/art/kpi-overview.svg" alt="정적 통제 24건, Full 핵심 14개/Lite 핵심 3개 프로파일, 확장 라이브 DB 검증 44개 시나리오, 외부 npm 의존성 0개 요약 지표">
@@ -22,20 +22,20 @@
 > 이 플러그인은 **PostgreSQL 17**을 대상으로 합니다. 교정 유효 기간은 `btree_gist` 제외 제약과 작업 검증 트리거로 확인합니다. 작업 전체를 포괄하는 성적서 한 건이 필요합니다. 정적 통제 `T01`은 알려진 PG 18 전용 구문과 제거된 파라미터를 검사합니다. [PG 17 전환 매트릭스](docs/pg17-adaptation.md)
 
 
-**v0.3.1**은 조회 전용 계정으로 `epcis query`와 `epcis trace`를 실행할 수 있습니다. v0.3.0 사용자는 플러그인만 업데이트하세요. [계정별 실행 방법](docs/epcis.md#postgres)
+**v0.4.0에서 제품명을 EPCIS로 통일했습니다.** 기존 사용자는 [설치 ID 전환 안내](docs/rename.md)를 확인하세요. v0.3.x에서 DB 변경은 필요 없습니다.
 
 ## 원료 R7로 만든 두 제품 중 어느 것이 출하됐을까요?
 
 팔레트 P에 제품 A와 B를 포장한 뒤 B를 꺼내 검사했습니다. 출하 도크에서는 팔레트만 스캔했습니다. 출하 시각에는 A만 남아 있었고, 수령 후 A도 꺼냈습니다. 이 여덟 사건을 로컬에서 재현해 보세요.
 
 ```sh
-git clone --branch v0.3.1 https://github.com/Technoetic/pg-traceability.git
-cd pg-traceability
-node scripts/pg-trace.cjs epcis demo
-node scripts/pg-trace.cjs epcis demo --out r7.html
+git clone --branch v0.4.0 https://github.com/Technoetic/epcis.git
+cd epcis
+node scripts/epcis.cjs demo
+node scripts/epcis.cjs demo --out r7.html
 ```
 
-Node.js 22.16 이상에서 동작합니다. `--out`에는 새 파일명을 지정하세요. `r7.html`을 열어 **해체 기록 지연**과 **출하 도크 정정**을 선택하면 같은 원료의 출하 후보와 그 근거가 어떻게 바뀌는지 볼 수 있습니다. [오프라인 실습 파일 받기](https://github.com/Technoetic/pg-traceability/releases/download/v0.3.1/epcis-r7-v0.3.1.html)
+Node.js 22.16 이상에서 동작합니다. `npm run epcis -- demo`로도 실행할 수 있습니다. `epcis` 명령을 PATH에 등록하려면 [CLI 설치](docs/rename.md#cli)를 참고하세요. `--out`에는 새 파일명을 지정하세요. `r7.html`을 열어 **해체 기록 지연**과 **출하 도크 정정**을 선택하면 같은 원료의 출하 후보와 그 근거가 어떻게 바뀌는지 볼 수 있습니다. [오프라인 실습 파일 받기](https://github.com/Technoetic/epcis/releases/download/v0.4.0/epcis-r7-v0.4.0.html)
 
 | 이력 | 결과 | 확인할 근거 |
 |---|---|---|
@@ -43,13 +43,13 @@ Node.js 22.16 이상에서 동작합니다. `--out`에는 새 파일명을 지�
 | 13시 20분의 해체 기록 지연 | 출하 후보 A·B → A | 사건이 늦게 도착하면 발생 시각 기준으로 다시 계산합니다. |
 | [출하 위치 정정](kits/full/examples/epcis/r7-correction.json) | 일반 조회 3건, 유효 출하 1건 | 원본, 오류 선언, 대체 사건을 보존합니다. |
 
-**[EPCIS 사용법과 v0.3 계열 DB 이전](docs/epcis.md)** · [에이전트 스킬](skills/epcis/SKILL.md) · [검증 근거](docs/references.md)
+**[EPCIS 사용법과 DB 이전](docs/epcis.md)** · [에이전트 스킬](skills/epcis/SKILL.md) · [검증 근거](docs/references.md)
 
 ```sh
-node scripts/pg-trace.cjs epcis validate --file kits/full/examples/epcis/r7.json
-node scripts/pg-trace.cjs epcis query --file kits/full/examples/epcis/r7.json --where kits/full/examples/epcis/r7-query.json
-node scripts/pg-trace.cjs epcis trace --file kits/full/examples/epcis/r7.json --root https://id.gs1.org/01/09520123456795/10/R7
-node scripts/pg-trace.cjs epcis hash --file kits/full/examples/epcis/r7.json --index 5
+node scripts/epcis.cjs validate --file kits/full/examples/epcis/r7.json
+node scripts/epcis.cjs query --file kits/full/examples/epcis/r7.json --where kits/full/examples/epcis/r7-query.json
+node scripts/epcis.cjs trace --file kits/full/examples/epcis/r7.json --root https://id.gs1.org/01/09520123456795/10/R7
+node scripts/epcis.cjs hash --file kits/full/examples/epcis/r7.json --index 5
 ```
 
 Full은 다섯 유형을 `trace.capture_epcis`로 수집하고 `trace.query_epcis`로 조회합니다. 선택한 사건을 내부 자재에 연결할 때만 별도 매핑이 필요합니다. `epcis serve`는 인증이 필요한 단일 공장용 로컬 실습 API입니다. 지원 범위는 [시나리오별 검증표](docs/epcis.md#scope)를 확인하세요.
@@ -82,8 +82,8 @@ Lite에서도 `FIN-300`과 20단계 제한을 제거했습니다. 출하 이력�
 저장소를 이미 받았다면 해당 폴더에서 시작합니다. 플러그인과 대상 애플리케이션은 서로 다른 폴더에 두세요.
 
 ```sh
-git clone --branch v0.3.1 https://github.com/Technoetic/pg-traceability.git
-cd pg-traceability
+git clone --branch v0.4.0 https://github.com/Technoetic/epcis.git
+cd epcis
 ```
 
 사용하는 호스트에 맞는 **한 줄**을 실행합니다. (`--scaffold --profile full` 또는 `lite`를 붙이면 즉시 PG 17 키트를 생성하고 24개 통제를 검사합니다.)
@@ -96,10 +96,11 @@ node scripts/install.cjs --host agy --project "../my-mes-db" --scaffold --profil
 
 **Claude Code (`claude`)**
 
-마켓플레이스에서 직접 설치하려면 Claude Code 안에서 아래 명령을 사용합니다.
+Claude Code CLI에서 마켓플레이스를 등록하고 플러그인을 설치합니다.
 
-```text
-/plugin install pg-traceability --marketplace Technoetic/pg-traceability
+```sh
+claude plugin marketplace add Technoetic/epcis
+claude plugin install epcis@epcis-local
 ```
 
 로컬 체크아웃에서 설치와 스캐폴딩을 함께 실행할 수도 있습니다.
@@ -111,11 +112,18 @@ node scripts/install.cjs --host claude --project "../my-mes-db" --scaffold --pro
 **Codex (`codex`)**
 
 ```sh
+codex plugin marketplace add Technoetic/epcis@v0.4.0
+codex plugin add epcis@epcis-local
+```
+
+위 명령으로 설치했다면 다시 설치할 필요가 없습니다. 로컬 소스에서 새 프로젝트까지 준비할 때는 다음 명령을 사용합니다.
+
+```sh
 node scripts/install.cjs --host codex --project "../my-mes-db" --scaffold --profile full --start-agent
 ```
 
 > [!NOTE]
-> 새 `epcis` 스킬로 오프라인 예제를 시작하려면 설치 명령에 `--skill epcis`를 추가합니다. Claude Code에서는 `/pg-traceability:epcis`, Codex에서는 `$pg-traceability:epcis`로 부릅니다. 기존 제조 스키마 점검 스킬도 유지됩니다. `agy`에서는 <kbd>/pg-traceability</kbd>, Claude Code에서는 <kbd>/pg-traceability:pg-traceability</kbd>, Codex에서는 <kbd>$pg-traceability:pg-traceability</kbd>.
+> 출하 재현부터 보려면 설치 명령에 `--skill epcis`를 추가합니다. 기존 프로젝트의 24개 정적 통제 점검에는 `--skill traceability`를 사용합니다.
 
 ---
 
@@ -201,7 +209,7 @@ flowchart LR
 </details>
 
 > [!TIP]
-> CI 파이프라인에 `node scripts/pg-trace.cjs check --project <dir> --fail-on-finding`을 연결하면 24개 통제 위반이나 숨겨진 양방향(BiDi) 유니코드 제어 문자가 발견될 때 종료 코드 `2`로 즉시 병합을 막을 수 있습니다.
+> CI 파이프라인에 `node scripts/epcis.cjs check --project <dir> --fail-on-finding`을 연결하면 24개 통제 위반이나 숨겨진 양방향(BiDi) 유니코드 제어 문자가 발견될 때 종료 코드 `2`로 즉시 병합을 막을 수 있습니다.
 
 ---
 
@@ -212,16 +220,16 @@ flowchart LR
 ### 1) 정적 감사 (24개 통제)
 
 ```sh
-node scripts/pg-trace.cjs check --project "../my-mes-db" --profile auto --json
-node scripts/pg-trace.cjs check --project kits/full --profile full --fail-on-finding
-node scripts/pg-trace.cjs check --project kits/lite --profile lite --fail-on-finding
+node scripts/epcis.cjs check --project "../my-mes-db" --profile auto --json
+node scripts/epcis.cjs check --project kits/full --profile full --fail-on-finding
+node scripts/epcis.cjs check --project kits/lite --profile lite --fail-on-finding
 ```
 
 ### 2) PostgreSQL 17 키트 스캐폴드 (`full` / `lite`)
 
 ```sh
-node scripts/pg-trace.cjs scaffold --project "../my-mes-db" --profile full --out traceability --json
-node scripts/pg-trace.cjs scaffold --project "../my-mes-db" --profile lite --out traceability-lite --json
+node scripts/epcis.cjs scaffold --project "../my-mes-db" --profile full --out traceability --json
+node scripts/epcis.cjs scaffold --project "../my-mes-db" --profile lite --out traceability-lite --json
 ```
 
 스캐폴드의 JSON 결과에서 `manifestPath`를 확인하세요. 대상 프로젝트 루트의 `.pg-traceability/manifest.json`에 마지막 실행의 파일 경로, 크기와 SHA-256이 기록됩니다.
@@ -268,7 +276,7 @@ $$
 CLI에서 라인 수·생산 속도·보관 연한·NVMe 디스크 용량을 바꿔 즉시 산정할 수 있습니다.
 
 ```sh
-node scripts/pg-trace.cjs capacity --lines 10 --rate 1 --days 300 --years 15 --disk-tb 7.68
+node scripts/epcis.cjs capacity --lines 10 --rate 1 --days 300 --years 15 --disk-tb 7.68
 ```
 
 ---
@@ -279,7 +287,7 @@ node scripts/pg-trace.cjs capacity --lines 10 --rate 1 --days 300 --years 15 --d
 
 <!-- md-viz:start:repo-tree -->
 ```text
-pg-traceability/                   ← Repository root
+epcis/                             ← 저장소 루트
 ├── .agents/                       ← Codex 로컬 마켓플레이스 매니페스트
 │   └── plugins/                   ← Installable plugin packages
 ├── .claude-plugin/                ← Claude Code 플러그인·마켓플레이스 매니페스트
@@ -296,6 +304,7 @@ pg-traceability/                   ← Repository root
 │   ├── epcis.md                   ← EPCIS 스킬·CLI·DB 이전·로컬 HTTP 사용법
 │   ├── pg17-adaptation.md         ← MD file
 │   ├── references.md              ← 표준과 구현에 사용한 근거
+│   ├── rename.md                  ← 이전 설치 ID와 CLI 전환
 │   └── upgrade-0.2.md             ← 설치·이전·사례별 SQL과 경계 조건
 ├── kits/                          ← PostgreSQL 17 제조 추적성 스캐폴드 키트 (Full / Lite)
 │   ├── full/                      ← Full 프로파일과 epcis/ 실행 도구 · examples/epcis/ 합성 문서
@@ -306,11 +315,12 @@ pg-traceability/                   ← Repository root
 │   ├── scaffold.cjs               ← CJS file
 │   ├── unicode.cjs                ← CJS file
 │   └── workspace.cjs              ← CJS file
-├── scripts/                       ← CLI (pg-trace.cjs) · 호스트 설치기 · 루프백 DB 검증 · 문서 패리티 검사
+├── scripts/                       ← CLI (epcis.cjs) · 호스트 설치기 · 루프백 DB 검증 · 문서 패리티 검사
 │   ├── check-doc-parity.cjs       ← CJS file
 │   ├── install-host.cjs           ← CJS file
 │   ├── install.cjs                ← CJS file
-│   ├── pg-trace.cjs               ← CJS file
+│   ├── epcis.cjs                  ← 명령줄 진입점
+│   ├── pg-trace.cjs               ← v0.3 이하 호환 명령
 │   ├── verify-epcis.cjs           ← 수집·조회·정정과 로컬 HTTP 검증
 │   ├── verify-postgres.cjs        ← 일회용 DB 검증 및 버전 이전 시험
 │   ├── verify-scenarios.cjs       ← 리콜·시간 경계·정정 회귀 시험
@@ -318,7 +328,7 @@ pg-traceability/                   ← Repository root
 │   └── verify-standards.py        ← 고정 GS1 참조 파일 대조
 ├── skills/                        ← Antigravity(agy) · Claude Code · Codex 공통 에이전트 스킬
 │   ├── epcis/                     ← 표준 사건 교환과 출하 추적
-│   └── pg-traceability/           ← 기존 제조 스키마 점검과 용량 추정
+│   └── traceability/              ← 제조 스키마 점검과 용량 추정
 ├── test/                          ← Node.js(node:test) 단위·통합 테스트 & Python 엣지 워커 unittest
 │   ├── cli-and-scaffold.test.cjs  ← CJS file
 │   ├── controls.test.cjs          ← CJS file

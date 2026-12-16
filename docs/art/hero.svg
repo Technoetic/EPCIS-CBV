@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1040" height="260" viewBox="0 0 1040 260" role="img">
-  <title>EPCIS · PG Traceability — 5가지 사건 유형 · 수집과 조회 · 출하 시점 재현 · 정정 이력 · 24개 정적 통제</title>
+  <title>EPCIS — 5가지 사건 유형 · 수집과 조회 · 출하 시점 재현 · 정정 이력 · 24개 정적 통제</title>
   <defs><linearGradient id="heroBar" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#00F5D4"/><stop offset="50%" stop-color="#FF2E93"/><stop offset="100%" stop-color="#C8FF00"/></linearGradient><linearGradient id="heroGlow" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#00F5D4" stop-opacity="0.14"/><stop offset="55%" stop-color="#FF2E93" stop-opacity="0.10"/><stop offset="100%" stop-color="#0B0F1A" stop-opacity="0"/></linearGradient></defs>
   <rect width="1040" height="260" rx="14" fill="#0B0F1A" stroke="#27304A" stroke-width="1.5"/>
   <rect width="1040" height="260" rx="14" fill="url(#heroGlow)"/>
@@ -35,7 +35,7 @@
   <circle cx="934" cy="134" r="28" fill="none" stroke="#C8FF00" stroke-width="3" stroke-opacity="0.85"/>
   <circle cx="934" cy="134" r="8" fill="#00F5D4"/>
   <text x="42" y="54" fill="#00F5D4" font-family="ui-monospace, Consolas, monospace" font-size="13" font-weight="700" letter-spacing="1.5">POSTGRESQL 17   /   GS1 EPCIS 2.0   /   MANUFACTURING</text>
-  <text x="42" y="114" fill="#F8FAFC" font-family="ui-sans-serif, system-ui, Segoe UI, Arial, sans-serif" font-size="40" font-weight="800">EPCIS · PG Traceability</text>
+  <text x="42" y="114" fill="#F8FAFC" font-family="ui-sans-serif, system-ui, Segoe UI, Arial, sans-serif" font-size="50" font-weight="800" letter-spacing="2">EPCIS</text>
   <text x="42" y="154" fill="#CBD5E1" font-family="ui-sans-serif, system-ui, Segoe UI, Arial, sans-serif" font-size="17">5가지 사건 유형 · 수집과 조회 · 출하 시점 재현 · 정정 이력 · 24개 정적 통제</text>
   <rect x="42" y="198" width="134" height="30" rx="6" fill="#00F5D4"/><text x="109.0" y="218" text-anchor="middle" fill="#0B0F1A" font-family="ui-monospace, Consolas, monospace" font-size="12" font-weight="700">PG 17 NATIVE</text>
   <rect x="188" y="198" width="125" height="30" rx="6" fill="#FF2E93"/><text x="250.5" y="218" text-anchor="middle" fill="#F8FAFC" font-family="ui-monospace, Consolas, monospace" font-size="12" font-weight="700">24 CONTROLS</text>

@@ -8,7 +8,7 @@ const path = require('node:path');
 
 const { scaffoldKit } = require('../lib/scaffold.cjs');
 const { estimateCapacity } = require('../lib/capacity.cjs');
-const { runCheck, parseOptions, formatCapacity } = require('../scripts/pg-trace.cjs');
+const { runCheck, parseOptions, formatCapacity } = require('../scripts/epcis.cjs');
 const { installAndPrepare } = require('../scripts/install.cjs');
 const { installHost, launchReview } = require('../scripts/install-host.cjs');
 const { parseLoopbackDsn } = require('../scripts/verify-postgres.cjs');
@@ -23,7 +23,7 @@ test('scaffoldKit creates PG 17 Full and Lite kits cleanly, guards collisions, a
     assert.ok(full.fileCount >= 25);
     assert.ok(fs.existsSync(full.manifestPath));
     const manifestRel = path.relative(fs.realpathSync.native(dir), full.manifestPath).split(path.sep).join('/');
-    for (const guide of ['README.md', 'skills/pg-traceability/SKILL.md']) {
+    for (const guide of ['README.md', 'skills/traceability/SKILL.md']) {
       assert.ok(fs.readFileSync(path.join(ROOT, guide), 'utf8').includes(manifestRel),
         guide + ' must document the actual scaffold manifest location');
     }
@@ -104,6 +104,8 @@ test('installHost and installAndPrepare support agy, claude, codex and block sel
   await installHost('claude', { root: ROOT, run: mockRun });
   await installHost('codex', { root: ROOT, run: mockRun });
   assert.equal(calls.length, 5);
+  assert.equal(calls[2].args.at(-1), 'epcis@epcis-local');
+  assert.equal(calls[4].args.at(-1), 'epcis@epcis-local');
   assert.deepEqual(calls[0].args.slice(0, 2), ['plugin', 'install']);
   assert.deepEqual(calls[1].args.slice(0, 2), ['plugin', 'marketplace']);
   assert.deepEqual(calls[2].args.slice(0, 2), ['plugin', 'install']);
@@ -116,12 +118,13 @@ test('installHost and installAndPrepare support agy, claude, codex and block sel
     await launchReview('codex', { project: appDir, run: async (h, a, o) => launchCalls.push({ h, a, o }) });
     assert.equal(launchCalls[0].h, 'codex');
     assert.equal(launchCalls[0].a[0], '--cd');
-    assert.match(launchCalls[0].a.at(-1), /pg-traceability:pg-traceability/);
+    assert.match(launchCalls[0].a.at(-1), /epcis:traceability/);
     for (const host of ['codex', 'claude', 'agy']) {
       const opts = { project: appDir, skill: 'epcis', run: mockRun };
       await launchReview(host, opts);
       const prompt = calls.at(-1).args.at(-1);
-      assert.match(prompt, /epcis/);
+      assert.match(prompt, host === 'agy' ? /epcis/ : /epcis:epcis/);
+      assert.doesNotMatch(prompt, /pg-traceability/);
       assert.match(prompt, /offline R7/);
     }
     await assert.rejects(() => launchReview('codex', { project: appDir, skill: 'unknown', run: mockRun }), /Unknown/);

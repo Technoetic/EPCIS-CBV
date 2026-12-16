@@ -1,6 +1,6 @@
 # Primary Technical & Regulatory References
 
-`pg-traceability`의 스키마, SQL 함수, 24개 통제 항목(`T01`–`T24`), 운영 설정 템플릿은 아래 1차 공식 문서·표준을 근거로 작성되었습니다.
+EPCIS 플러그인의 스키마, SQL 함수, 24개 통제 항목(`T01`–`T24`), 운영 설정 템플릿은 아래 1차 공식 문서·표준을 근거로 작성되었습니다.
 
 ## PostgreSQL 17 Official Documentation
 - PostgreSQL 17 Documentation — Partitioning, `pg_partition_tree()`, Autovacuum on partitioned tables: <https://www.postgresql.org/docs/17/ddl-partitioning.html>

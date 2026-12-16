@@ -311,7 +311,7 @@ function verifyRecallLogin(conn, pgBin, dbName, checks) {
   const host = conn.host === '::1' ? '[::1]' : conn.host;
   const endpoint = `postgresql://${user}@${host}:${conn.port}/${dbName}`;
   const cli = (command, ...args) => runProc(process.execPath, [
-    path.join(__dirname, 'pg-trace.cjs'), 'epcis', command, '--db', endpoint, '--plant', '10',
+    path.join(__dirname, 'epcis.cjs'), command, '--db', endpoint, '--plant', '10',
     ...(pgBin ? ['--pg-bin', pgBin] : []), ...args,
   ], { env: { PGPASSWORD: pwd } });
   const example = file => path.join(PLUGIN_ROOT, 'kits', 'full', 'examples', 'epcis', file);

@@ -11,7 +11,7 @@ const { database } = require('./postgres.cjs');
 const { envelope } = require('./validate.cjs');
 
 const HELP = [
-  'EPCIS 2.0 • pg-traceability • JSON to stdout',
+  'EPCIS • GS1 EPCIS 2.0 • JSON to stdout',
   '  epcis demo [--out new.html]',
   '  epcis validate --file document.json [--file another.json] [--target 1.2]',
   '  epcis hash --file document.json [--index 0]',
@@ -155,4 +155,4 @@ function report(error) {
 }
 
 if (require.main === module) run(process.argv.slice(2)).catch(report);
-module.exports = { run, report, example, legacyRisks };
+module.exports = { run, report, example, legacyRisks, commands: Object.freeze(Object.keys(flags)) };

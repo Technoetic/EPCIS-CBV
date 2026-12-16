@@ -29,7 +29,7 @@ const ref = i => 'urn:example:case-' + i;
 const events = (array, key = lot, at) => trace(history([doc(...array)]), key, at);
 const checkEvent = e => () => validateDocument(doc(e));
 const count = (q, data = rows(r7)) => compile(q)(data).length;
-const run = (...args) => spawnSync(process.execPath, [path.join(root, 'scripts/pg-trace.cjs'), 'epcis', ...args],
+const run = (...args) => spawnSync(process.execPath, [path.join(root, 'scripts/epcis.cjs'), ...args],
   { encoding: 'utf8', shell: false, windowsHide: true, cwd: __dirname });
 
 test('all five event types, versioned and canonical contexts, scalar extensions and sensor metadata', () => {

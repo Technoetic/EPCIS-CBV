@@ -1,16 +1,16 @@
 {
-  "name": "pg-traceability",
-  "version": "0.3.1",
+  "name": "epcis",
+  "version": "0.4.0",
   "description": "Validate, capture and query five EPCIS 2.0 event types. Reconstruct shipments, trace corrections and audit 24 PostgreSQL 17 manufacturing controls. Includes Full and Lite kits.",
   "author": {
     "name": "Technoetic"
   },
   "license": "MIT",
-  "repository": "https://github.com/Technoetic/pg-traceability",
-  "homepage": "https://github.com/Technoetic/pg-traceability",
+  "repository": "https://github.com/Technoetic/epcis",
+  "homepage": "https://github.com/Technoetic/epcis",
   "skills": "./skills/",
   "interface": {
-    "displayName": "EPCIS · PG Traceability",
+    "displayName": "EPCIS",
     "shortDescription": "Capture, query and replay EPCIS 2.0 events on PostgreSQL 17.",
     "developerName": "Technoetic",
     "category": "Coding",

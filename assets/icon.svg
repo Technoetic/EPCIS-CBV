@@ -1,5 +1,5 @@
 <svg width="512" height="512" viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">
-  <title>EPCIS · PG Traceability</title>
+  <title>EPCIS</title>
   <rect width="512" height="512" rx="108" fill="#102d38"/>
   <g fill="none" stroke-linejoin="round" stroke-linecap="round">
     <path d="M256 74 415 165V346L256 438 97 346V165Z" stroke="#f6fffa" stroke-width="30"/>
