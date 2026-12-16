@@ -41,7 +41,7 @@ node "<plugin-root>/scripts/pg-trace.cjs" scaffold --project "<target-root>" --p
 ```
 
 - Existing files are never overwritten unless `--force` is explicitly requested by the user.
-- Every scaffold writes `.pg-traceability-manifest.json` (SHA-256 checksums) and automatically runs a post-scaffold 24-control check.
+- Read `manifestPath` from the scaffold JSON result. The latest run writes SHA-256 checksums to `.pg-traceability/manifest.json` under the target project root and checks the generated files against the 24 controls.
 
 Use the [upgrade guide](../../docs/upgrade-0.2.md) for the stock v0.1.0 Full schema. Scaffolding does not migrate a database. Keep the demo seed separate. In Full, check the supplier lot candidates with q09 before q03 writes any hold. Distinguish historical exposure in q02 from membership at shipment in q08. Confirm that parent_lot_id means a physical split. Lite can specify finished_part_no instead of the default shipment/terminal-serial rule.
 

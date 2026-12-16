@@ -178,6 +178,8 @@ node scripts/pg-trace.cjs scaffold --project "../my-mes-db" --profile full --out
 node scripts/pg-trace.cjs scaffold --project "../my-mes-db" --profile lite --out traceability-lite --json
 ```
 
+스캐폴드의 JSON 결과에서 `manifestPath`를 확인하세요. 대상 프로젝트 루트의 `.pg-traceability/manifest.json`에 마지막 실행의 파일 경로, 크기와 SHA-256이 기록됩니다.
+
 > [!WARNING]
 > 스캐폴드는 기존 파일을 보호하기 위해 충돌 시 중단합니다. 의도적으로 덮어쓸 때만 `--force`를 사용하세요. 또한 스캐폴드 직후 `CHANGE_ME_*` 자리표시자와 사설 대역 CIDR(`pg_hba.conf`)을 현장 값으로 치환해야 합니다.
 

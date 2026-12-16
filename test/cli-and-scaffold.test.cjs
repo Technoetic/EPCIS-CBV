@@ -22,6 +22,11 @@ test('scaffoldKit creates PG 17 Full and Lite kits cleanly, guards collisions, a
     const full = scaffoldKit({ pluginRoot: ROOT, projectDir: dir, profile: 'full', outSubdir: 'trace-full' });
     assert.ok(full.fileCount >= 25);
     assert.ok(fs.existsSync(full.manifestPath));
+    const manifestRel = path.relative(fs.realpathSync.native(dir), full.manifestPath).split(path.sep).join('/');
+    for (const guide of ['README.md', 'skills/pg-traceability/SKILL.md']) {
+      assert.ok(fs.readFileSync(path.join(ROOT, guide), 'utf8').includes(manifestRel),
+        guide + ' must document the actual scaffold manifest location');
+    }
     const manifest = JSON.parse(fs.readFileSync(full.manifestPath, 'utf8'));
     assert.equal(manifest.targetPgMajor, 17);
     assert.equal(manifest.profile, 'full');
