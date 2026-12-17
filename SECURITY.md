@@ -23,4 +23,4 @@ Check externally supplied vocabulary with `cbv validate` before capture. Enable 
 
 ## Reporting a Vulnerability
 
-If you discover a security bug in the analyzer, scaffolder, SQL kits, or edge worker, please avoid posting live credentials or production schemas in public issues. Open a GitHub Security Advisory on `Technoetic/epcis` or report a minimal synthetic reproduction.
+If you discover a security bug in the analyzer, scaffolder, SQL kits, or edge worker, please avoid posting live credentials or production schemas in public issues. Open a GitHub Security Advisory on `Technoetic/EPCIS-CBV` or report a minimal synthetic reproduction.

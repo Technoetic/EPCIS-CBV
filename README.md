@@ -1,7 +1,7 @@
 # EPCIS & CBV
 
 <div align="center">
-  <a href="https://github.com/Technoetic/epcis/releases/tag/v0.5.0"><img src="docs/art/badge-release.svg" alt="릴리스 v0.5.0"></a>
+  <a href="https://github.com/Technoetic/EPCIS-CBV/releases/tag/v0.5.0"><img src="docs/art/badge-release.svg" alt="릴리스 v0.5.0"></a>
   <a href="docs/pg17-adaptation.md"><img src="docs/art/badge-pg17.svg" alt="PostgreSQL 17 네이티브"></a>
   <a href="docs/controls.md"><img src="docs/art/badge-controls.svg" alt="24개 정적 통제 항목"></a>
   <a href="#profiles"><img src="docs/art/badge-profiles.svg" alt="Full 14개 및 Lite 3개 핵심 테이블 프로파일"></a>
@@ -20,7 +20,7 @@
 | 다섯 가지 사건 수집·조회, 출하와 정정 이력 재현 | [epcis](skills/epcis/SKILL.md) | `node scripts/epcis.cjs demo` |
 | 제조 이력 데이터베이스 24개 통제 점검 | [traceability](skills/traceability/SKILL.md) | `node scripts/epcis.cjs check --project kits/full --profile full` |
 
-**v0.5.0**의 표시명은 **EPCIS & CBV**입니다. Antigravity CLI, Claude Code, Codex의 설치 ID `epcis`, 저장소 주소, CLI와 v0.4.0 DB 구조를 유지합니다. [설치와 이전 안내](docs/rename.md)에서 이전 버전별 절차를 확인하세요.
+**EPCIS & CBV v0.5.0**의 저장소는 [Technoetic/EPCIS-CBV](https://github.com/Technoetic/EPCIS-CBV)입니다. Antigravity CLI, Claude Code, Codex의 설치 ID와 CLI 명령은 `epcis`입니다. v0.4.0의 DB 구조를 유지합니다. [설치와 이전 안내](docs/rename.md)에서 이전 버전별 절차를 확인하세요.
 
 <p align="center">
   <img src="docs/art/kpi-overview.svg" alt="정적 통제 24건, Full 핵심 14개/Lite 핵심 3개 프로파일, 확장 라이브 DB 검증 45개 시나리오, 외부 npm 의존성 0개 요약 지표">
@@ -32,13 +32,13 @@
 
 ## 출하 전에 거래처와 같은 뜻으로 읽히는지 확인하기
 
-[오프라인 실습 HTML 받기](https://github.com/Technoetic/epcis/releases/download/v0.5.0/epcis-cbv-v0.5.0.html) · [CBV 사용법과 한계](docs/cbv.md) · [합성 예제](kits/full/examples/cbv)
+[오프라인 실습 HTML 받기](https://github.com/Technoetic/EPCIS-CBV/releases/download/v0.5.0/epcis-cbv-v0.5.0.html) · [CBV 사용법과 한계](docs/cbv.md) · [합성 예제](kits/full/examples/cbv)
 
 예를 들어 `shipping`은 업무 단계이고 `in_transit`은 상태입니다. 두 값을 바꾸거나, 온도에 질량 단위 `KGM`을 쓰거나, 물건에 당사자 식별자를 쓰면 어느 필드에 문제가 있는지 알려 줍니다. 사전에 없는 사설 상태는 발신 검사에서 보류하고 수신 검사에서 경고합니다.
 
 ```sh
-git clone --branch v0.5.0 https://github.com/Technoetic/epcis.git
-cd epcis
+git clone --branch v0.5.0 https://github.com/Technoetic/EPCIS-CBV.git
+cd EPCIS-CBV
 node scripts/epcis.cjs cbv lookup shipping
 node scripts/epcis.cjs cbv validate --file kits/full/examples/cbv/route.json
 node scripts/epcis.cjs cbv demo --out cbv.html
@@ -57,7 +57,7 @@ node scripts/epcis.cjs demo
 node scripts/epcis.cjs demo --out r7.html
 ```
 
-Node.js 22.16 이상에서 동작합니다. `npm run epcis -- demo`로도 실행할 수 있습니다. `epcis` 명령을 PATH에 등록하려면 [CLI 설치](docs/rename.md#cli)를 참고하세요. `--out`에는 새 파일명을 지정하세요. `r7.html`을 열어 **해체 기록 지연**과 **출하 도크 정정**을 선택하면 같은 원료의 출하 후보와 그 근거가 어떻게 바뀌는지 볼 수 있습니다. [오프라인 실습 파일 받기](https://github.com/Technoetic/epcis/releases/download/v0.5.0/epcis-r7-v0.5.0.html)
+Node.js 22.16 이상에서 동작합니다. `npm run epcis -- demo`로도 실행할 수 있습니다. `epcis` 명령을 PATH에 등록하려면 [CLI 설치](docs/rename.md#cli)를 참고하세요. `--out`에는 새 파일명을 지정하세요. `r7.html`을 열어 **해체 기록 지연**과 **출하 도크 정정**을 선택하면 같은 원료의 출하 후보와 그 근거가 어떻게 바뀌는지 볼 수 있습니다. [오프라인 실습 파일 받기](https://github.com/Technoetic/EPCIS-CBV/releases/download/v0.5.0/epcis-r7-v0.5.0.html)
 
 | 이력 | 결과 | 확인할 근거 |
 |---|---|---|
@@ -104,8 +104,8 @@ Lite에서도 `FIN-300`과 20단계 제한을 제거했습니다. 출하 이력�
 저장소를 이미 받았다면 해당 폴더에서 시작합니다. 플러그인과 대상 애플리케이션은 서로 다른 폴더에 두세요.
 
 ```sh
-git clone --branch v0.5.0 https://github.com/Technoetic/epcis.git
-cd epcis
+git clone --branch v0.5.0 https://github.com/Technoetic/EPCIS-CBV.git
+cd EPCIS-CBV
 ```
 
 사용하는 호스트에 맞는 **한 줄**을 실행합니다. (`--scaffold --profile full` 또는 `lite`를 붙이면 즉시 PG 17 키트를 생성하고 24개 통제를 검사합니다.)
@@ -121,7 +121,7 @@ node scripts/install.cjs --host agy --project "../my-mes-db" --scaffold --profil
 Claude Code CLI에서 마켓플레이스를 등록하고 플러그인을 설치합니다.
 
 ```sh
-claude plugin marketplace add Technoetic/epcis
+claude plugin marketplace add Technoetic/EPCIS-CBV
 claude plugin install epcis@epcis-local
 ```
 
@@ -134,7 +134,7 @@ node scripts/install.cjs --host claude --project "../my-mes-db" --scaffold --pro
 **Codex (`codex`)**
 
 ```sh
-codex plugin marketplace add Technoetic/epcis@v0.5.0
+codex plugin marketplace add Technoetic/EPCIS-CBV@v0.5.0
 codex plugin add epcis@epcis-local
 ```
 
@@ -312,7 +312,7 @@ node scripts/epcis.cjs capacity --lines 10 --rate 1 --days 300 --years 15 --disk
 
 <!-- md-viz:start:repo-tree -->
 ```text
-epcis/                             ← 저장소 루트
+EPCIS-CBV/                         ← 저장소 루트
 ├── .agents/                       ← Codex 로컬 마켓플레이스 매니페스트
 │   └── plugins/                   ← Installable plugin packages
 ├── .claude-plugin/                ← Claude Code 플러그인·마켓플레이스 매니페스트

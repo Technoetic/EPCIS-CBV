@@ -8,8 +8,8 @@
     "name": "Technoetic"
   },
   "license": "MIT",
-  "homepage": "https://github.com/Technoetic/epcis",
-  "repository": "https://github.com/Technoetic/epcis",
+  "homepage": "https://github.com/Technoetic/EPCIS-CBV",
+  "repository": "https://github.com/Technoetic/EPCIS-CBV",
   "suggestedPrompts": [
     "Run the offline EPCIS & CBV demo for vocabulary checks. Compare outgoing and incoming results for a private disposition.",
     "Replay the R7 shipment with EPCIS & CBV and explain the effect of its correction.",

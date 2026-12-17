@@ -6,8 +6,8 @@
     "name": "Technoetic"
   },
   "license": "MIT",
-  "repository": "https://github.com/Technoetic/epcis",
-  "homepage": "https://github.com/Technoetic/epcis",
+  "repository": "https://github.com/Technoetic/EPCIS-CBV",
+  "homepage": "https://github.com/Technoetic/EPCIS-CBV",
   "skills": "./skills/",
   "interface": {
     "displayName": "EPCIS & CBV",
