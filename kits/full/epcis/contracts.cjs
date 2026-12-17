@@ -675,6 +675,7 @@ function sensorTraceAnomaly(documents, options = {}) {
   const windowSize = options.windowSize === undefined ? 4 : Number(options.windowSize);
   const step = options.step === undefined ? 1 : Number(options.step);
   const k = options.k === undefined ? 2 : Number(options.k);
+  const excludeOverlappingNeighbors = options.excludeOverlappingNeighbors === true;
   const distanceName = options.distance || 'euclidean';
   const normalize = options.normalize || 'zscore';
   const threshold = options.threshold === undefined ? 2.5 : Number(options.threshold);
@@ -817,28 +818,31 @@ function sensorTraceAnomaly(documents, options = {}) {
       if (windows.length < k + 1) {
         status = 'insufficient';
       } else {
-        scored = true;
-        const kth = [], neighbors = [];
+        const scoredWindows = [];
         for (let i = 0; i < windows.length; i++) {
           const dists = [];
           for (let j = 0; j < windows.length; j++) {
             if (i === j) continue;
+            if (excludeOverlappingNeighbors &&
+                windows[i].start <= windows[j].end && windows[j].start <= windows[i].end) continue;
             dists.push({ d: distance(windows[i].vector, windows[j].vector), j });
           }
           dists.sort((a, b) => a.d - b.d || a.j - b.j);
+          if (dists.length < k) continue;
           const near = dists.slice(0, k);
-          kth.push(near[k - 1].d);
-          neighbors.push(near.map(x => x.j));
+          scoredWindows.push({ i, kth: near[k - 1].d, neighbors: near.map(x => x.j) });
         }
-        const med = median(kth);
+        scored = scoredWindows.length > 0;
+        if (!scored) status = 'insufficient';
+        const med = median(scoredWindows.map(item => item.kth));
         const flagged = [];
-        for (let i = 0; i < windows.length; i++) {
-          const score = med !== null && med > 0 ? kth[i] / med : kth[i];
-          const isAnomaly = med !== null && med > 0 ? score >= threshold : kth[i] > 1e-9;
+        for (const { i, kth, neighbors } of scoredWindows) {
+          const score = med !== null && med > 0 ? kth / med : kth;
+          const isAnomaly = med !== null && med > 0 ? score >= threshold : kth > 1e-9;
           if (!isAnomaly) continue;
           flagged.push({
-            i, score: round6(score), kthDistance: round6(kth[i]),
-            nearestEventIDs: [...new Set(neighbors[i].flatMap(j => windows[j].eventIDs))].sort(),
+            i, score: round6(score), kthDistance: round6(kth),
+            nearestEventIDs: [...new Set(neighbors.flatMap(j => windows[j].eventIDs))].sort(),
             evidenceEventIDs: windows[i].eventIDs,
             startT: windows[i].t0, endT: windows[i].t1,
             startIdx: windows[i].start, endIdx: windows[i].end,

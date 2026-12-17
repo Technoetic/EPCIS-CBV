@@ -94,3 +94,8 @@ EPCIS & CBV 플러그인의 스키마, SQL 함수, 24개 통제 항목(`T01`–`
 - [GS1 EPCIS 표준](https://ref.gs1.org/standards/epcis/2.0.1/)의 변환 이벤트와 오류 선언을 참고했습니다. v0.2.0에서는 [기존 JSON 스키마](https://github.com/gs1/EPCIS/blob/6f71468231838e424bb5dfa836e006e8dc69615c/EPCIS-JSON-Schema.json)와 GS1 구문 자료를 사용했습니다. 현재 검사는 위 v0.3.0 배포 파일을 따릅니다.
 - [PostgreSQL 17 파티션 제약](https://www.postgresql.org/docs/17/ddl-partitioning.html)과 [트리거 실행 시점](https://www.postgresql.org/docs/17/sql-createtrigger.html)을 바탕으로 시각에 걸친 키를 별도 수신 테이블에서 보존합니다.
 - [PostgreSQL 18 기간 외래 키](https://www.postgresql.org/docs/18/sql-createtable.html)의 여러 기록에 의한 기간 포함과 Full의 단일 기록 규칙을 구분합니다.
+
+## 센서 시계열 오프라인 벤치마크
+
+- [TSB-UAD: An End-to-End Benchmark Suite for Univariate Time-Series Anomaly Detection (PVLDB, 2022)](https://www.vldb.org/pvldb/vol15/p1697-paparrizos.pdf) · [공개 저장소](https://github.com/TheDatumOrg/TSB-UAD): 검증용 시계열과 운영 데이터를 구분하는 참고 자료입니다. 벤치마크 데이터 자체는 번들하지 않습니다.
+- [Precision and Recall for Time Series (Tatbul 외, NeurIPS 2018)](https://papers.neurips.cc/paper_files/paper/2018/hash/8f468c873a32bb0619eaeb2050ba45d1-Abstract.html): 점 단위 지표와 구간 평가지표를 구분하는 참고 자료입니다. 현재 [검증 스크립트](sensor-benchmark.md)는 간단한 구간 겹침을 사용하며 논문의 전체 지표는 구현하지 않습니다.

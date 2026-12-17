@@ -30,6 +30,8 @@
 > 이 플러그인은 **PostgreSQL 17**을 대상으로 합니다. 교정 유효 기간은 `btree_gist` 제외 제약과 작업 검증 트리거로 확인합니다. 작업 전체를 포괄하는 성적서 한 건이 필요합니다. 정적 통제 `T01`은 알려진 PG 18 전용 구문과 제거된 파라미터를 검사합니다. [PG 17 전환 매트릭스](docs/pg17-adaptation.md)
 
 
+센서 이상 탐지 비교는 `npm run benchmark:sensor`로 재현할 수 있습니다. [시험 데이터와 지표 설명](docs/sensor-benchmark.md)
+
 ## 출하 전에 거래처와 같은 뜻으로 읽히는지 확인하기
 
 [오프라인 실습 HTML 받기](https://github.com/Technoetic/EPCIS-CBV/releases/download/v0.6.0/epcis-cbv-v0.6.0.html) · [CBV 사용법과 한계](docs/cbv.md) · [합성 예제](kits/full/examples/cbv)
