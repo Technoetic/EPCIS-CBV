@@ -81,13 +81,27 @@ function checkParity() {
       || !readme.includes('docs/cbv.md') || !readme.includes('어휘 ' + catalog.total + '개')
       || !readme.includes('epcis-cbv-v' + pkg.version + '.html') ||
       [epcis, cbv, skill].some(s => !s.includes('# ' + title + '\n'))) errors.push('CBV entry point or skill drift');
-  const repo = 'https://github.com/Technoetic/epcis';
+  const repoPath = 'Technoetic/EPCIS-CBV';
+  const repo = 'https://github.com/' + repoPath;
   if ([agy.displayName, codex.interface.displayName, codexMkt.interface.displayName].some(label => label !== title) ||
       !readme.startsWith('# ' + title + '\n') || !readText('docs/art/hero.svg').includes('>EPCIS &amp; CBV</text>')) {
     errors.push('Expected the exact EPCIS & CBV display name');
   }
   if ([agy, claude, codex].some(host => host.repository !== repo || host.homepage !== repo)) {
     errors.push('Plugin repository or homepage drift');
+  }
+  const migration = readText('docs/rename.md');
+  const clone = `git clone --branch v${pkg.version} ${repo}.git\ncd ${path.posix.basename(repoPath)}`;
+  const steps = readme.replace(/\r\n/g, '\n').match(/^git clone .+\n.*$/gm) || [];
+  if (!steps.length || steps.some(step => step !== clone) ||
+      !migration.includes('git remote set-url origin ' + repo + '.git')) {
+    errors.push('Clone directory or origin URL differs from the GitHub repository');
+  }
+  for (const doc of [readme, migration]) {
+    if (!doc.includes(`codex plugin marketplace add ${repoPath}@v${pkg.version}`) ||
+        !doc.includes('claude plugin marketplace add ' + repoPath)) {
+      errors.push('Marketplace source differs from the GitHub repository');
+    }
   }
   if ([codexMkt, claudeMkt].some(market => market.name !== 'epcis-local' || market.plugins.length !== 1)
       || require('./install-host.cjs').selector !== 'epcis@epcis-local') {
@@ -104,7 +118,7 @@ function checkParity() {
   if ([agy.logo, claude.icon, codex.interface.logo, codex.interface.composerIcon].some(p => p?.replace(/^\.\//, '') !== logo)
       || !fs.existsSync(path.join(ROOT, logo))) errors.push('Missing shared host icon');
   const releaseBadge = readText('docs/art/badge-release.svg');
-  if (!releaseBadge.includes('v' + pkg.version) || !readme.includes('releases/tag/v' + pkg.version)) {
+  if (!releaseBadge.includes('v' + pkg.version) || !readme.includes(repo + '/releases/tag/v' + pkg.version)) {
     errors.push('Release badge and README release URL must match the manifests');
   }
   const checks = readText('scripts/verify-postgres.cjs') + '\n' + readText('scripts/verify-scenarios.cjs') + '\n' + readText('scripts/verify-epcis.cjs');
