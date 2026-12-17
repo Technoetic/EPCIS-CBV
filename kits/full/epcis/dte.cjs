@@ -1,0 +1,439 @@
+'use strict';
+
+// Lightweight offline UNTP Digital Traceability Event (DTE) / W3C VC adapter.
+// Wraps unmodified EPCIS 2.0 events in a VC-shaped envelope and provides
+// deterministic structural verification, hash-URI masking for connectivity
+// proofs, and salted SHA-256 field commitments. No URL, context, DID document
+// or key is fetched; signatures are never reported as verified offline.
+const { createHash, randomBytes, timingSafeEqual } = require('node:crypto');
+const { isDeepStrictEqual } = require('node:util');
+const {
+  PINNED, CANONICAL, check, ProfileError, object, instant, uri, context,
+} = require('./profile.cjs');
+const { validateDocument, validateEvent, envelope } = require('./validate.cjs');
+
+const CREDENTIAL_CONTEXT = 'https://www.w3.org/ns/credentials/v2';
+const UNTP_CONTEXT = 'https://vocabulary.uncefact.org/untp/0.8.0/context/';
+const UNTP_CONTEXT_PATTERN = /^https:\/\/vocabulary\.uncefact\.org\/untp\/[^/?#]+\/context\/$/;
+const HASH_PREFIX = 'urn:gs1:vc:sha256:';
+const HASH_TAG = 'gs1-vc-connectivity-v1';
+
+function sha256Hex(text) {
+  return createHash('sha256').update(text).digest('hex');
+}
+
+function uriCheck(value, path) {
+  check(typeof value === 'string' && value.length > 0 && URL.canParse(value), path,
+    'expected an absolute URI', 'InvalidInput');
+  uri(value, path);
+}
+
+function issuerObject(issuer, issuerName) {
+  if (typeof issuer === 'string') {
+    check(typeof issuerName === 'string' && issuerName.trim().length > 0, 'issuerName',
+      'supply issuer name with issuer DID', 'InvalidInput');
+    const id = issuer;
+    uriCheck(id, 'issuer');
+    check(/^did:[a-z0-9]+:.+/i.test(id), 'issuer', 'issuer id must be a W3C DID', 'InvalidInput');
+    return { type: ['CredentialIssuer'], id, name: issuerName.trim() };
+  }
+  const obj = object(issuer, 'issuer');
+  check(typeof obj.id === 'string' && /^did:[a-z0-9]+:.+/i.test(obj.id), 'issuer.id',
+    'issuer id must be a W3C DID', 'InvalidInput');
+  uriCheck(obj.id, 'issuer.id');
+  check(typeof obj.name === 'string' && obj.name.trim().length > 0, 'issuer.name',
+    'issuer needs a name', 'InvalidInput');
+  const copy = structuredClone(obj);
+  if (!Array.isArray(copy.type)) copy.type = ['CredentialIssuer'];
+  return copy;
+}
+
+function wrapDte(documents, options = {}) {
+  check(Array.isArray(documents) && documents.length > 0, 'documents',
+    'supply at least one EPCIS document', 'InvalidInput');
+  const events = [];
+  const prefixes = new Map();
+  const epcisContexts = new Set();
+  for (const doc of documents) {
+    const list = validateDocument(doc, true);
+    const ctx = Array.isArray(doc['@context']) ? doc['@context'] : [doc['@context']];
+    epcisContexts.add(ctx[0]);
+    for (const [k, v] of Object.entries(context(doc['@context']))) {
+      check(!prefixes.has(k) || prefixes.get(k) === v, '@context',
+        'conflicting extension prefix', 'Conflict');
+      prefixes.set(k, v);
+    }
+    events.push(...list);
+  }
+  check(epcisContexts.size === 1, '@context',
+    'use one EPCIS context URL across the wrapped documents', 'Conflict');
+  check(events.length <= 1000, 'credentialSubject', 'profile event limit exceeded', 'TooLarge');
+  const id = options.id;
+  uriCheck(id, 'id');
+  const issuer = issuerObject(options.issuer, options.issuerName);
+  const untpContext = options.untpContext || UNTP_CONTEXT;
+  check(typeof untpContext === 'string' && UNTP_CONTEXT_PATTERN.test(untpContext), 'untpContext',
+    'expected a pinned UNTP context URL', 'InvalidInput');
+  const contexts = [CREDENTIAL_CONTEXT, untpContext, [...epcisContexts][0]];
+  if (prefixes.size) contexts.push(Object.fromEntries(prefixes));
+  const credential = {
+    '@context': contexts,
+    type: ['DigitalTraceabilityEvent', 'VerifiableCredential'],
+    id,
+    issuer,
+    credentialSubject: events.map(e => structuredClone(e)),
+  };
+  if (options.name !== undefined) {
+    check(typeof options.name === 'string' && options.name.length > 0, 'name',
+      'expected a non-empty credential name', 'InvalidInput');
+    credential.name = options.name;
+  }
+  let from = null, until = null;
+  if (options.validFrom !== undefined) {
+    const t = instant(options.validFrom, 'validFrom'); from = t;
+    credential.validFrom = options.validFrom;
+  }
+  if (options.validUntil !== undefined) {
+    const t = instant(options.validUntil, 'validUntil'); until = t;
+    check(from === null || until >= from, 'validUntil', 'validUntil precedes validFrom', 'InvalidInput');
+    credential.validUntil = options.validUntil;
+  }
+  if (options.proof !== undefined) {
+    check(options.proof !== null && typeof options.proof === 'object' && !Array.isArray(options.proof),
+      'proof', 'expected a proof object', 'InvalidInput');
+    credential.proof = structuredClone(options.proof);
+  }
+  return credential;
+}
+
+function credentialContext(credential) {
+  const ctx = credential['@context'];
+  check(Array.isArray(ctx) && ctx.length >= 3, '@context',
+    'expected [W3C VC v2, UNTP context, GS1 EPCIS context]', 'InvalidInput');
+  check(ctx[0] === CREDENTIAL_CONTEXT, '@context[0]',
+    'first credential context must be the W3C VC v2 context', 'InvalidInput');
+  check(typeof ctx[1] === 'string' && UNTP_CONTEXT_PATTERN.test(ctx[1]), '@context[1]',
+    'second credential context must be a UNTP context URL', 'InvalidInput');
+  const idx = ctx.findIndex((x, i) => i >= 2 && x === PINNED || i >= 2 && x === CANONICAL);
+  check(idx >= 2, '@context', 'an EPCIS 2.0.1 context is required', 'InvalidInput');
+  const extras = ctx.slice(2);
+  let ext = {};
+  for (let i = 0; i < extras.length; i++) {
+    const item = extras[i];
+    if (typeof item === 'string') {
+      check(item === PINNED || item === CANONICAL, '@context',
+        'unexpected extra context URL', 'InvalidInput');
+    } else {
+      check(item !== null && typeof item === 'object' && !Array.isArray(item), '@context',
+        'expected an extension context object', 'InvalidInput');
+      check(i === extras.length - 1, '@context', 'extension context must be last', 'InvalidInput');
+      const normalized = context([extras[0], item]);
+      ext = normalized;
+    }
+  }
+  if (!Object.keys(ext).length) context([ctx[idx]]);
+  return { epcisContext: ctx[idx], ext };
+}
+
+function verifyDte(credential, options = {}) {
+  const errors = [], warnings = [];
+  const err = (code, path, message) => errors.push({ code, path, message });
+  const warn = (code, path, message) => warnings.push({ code, path, message });
+  let ctxInfo = null;
+  let events = [];
+  let sourceComparison = null;
+  try {
+    object(credential, 'credential');
+    if (!Array.isArray(credential.type) || !credential.type.includes('DigitalTraceabilityEvent') ||
+        !credential.type.includes('VerifiableCredential')) {
+      err('TYPE', 'type', 'expected DigitalTraceabilityEvent and VerifiableCredential types');
+    }
+    try { uriCheck(credential.id, 'id'); }
+    catch (e) { err('ID', 'id', e.reason || e.message); }
+    try { ctxInfo = credentialContext(credential); }
+    catch (e) { err('CONTEXT', e.path || '@context', e.reason || e.message); }
+    const issuer = credential.issuer;
+    if (!issuer || typeof issuer !== 'object' || Array.isArray(issuer)) {
+      err('ISSUER', 'issuer', 'issuer must be a CredentialIssuer object');
+    } else {
+      if (typeof issuer.id !== 'string' || !/^did:[a-z0-9]+:.+/i.test(issuer.id)) {
+        err('ISSUER_ID', 'issuer.id', 'issuer.id must be a W3C DID');
+      } else {
+        try { uriCheck(issuer.id, 'issuer.id'); }
+        catch (e) { err('ISSUER_ID', 'issuer.id', e.reason || e.message); }
+      }
+      if (typeof issuer.name !== 'string' || !issuer.name.trim()) {
+        err('ISSUER_NAME', 'issuer.name', 'issuer.name is required');
+      }
+      if (issuer.type !== undefined &&
+          (!Array.isArray(issuer.type) || !issuer.type.includes('CredentialIssuer'))) {
+        err('ISSUER_TYPE', 'issuer.type', 'issuer.type must include CredentialIssuer');
+      }
+    }
+    let from = null, until = null;
+    if (credential.validFrom !== undefined) {
+      try { from = instant(credential.validFrom, 'validFrom'); }
+      catch (e) { err('VALID_FROM', 'validFrom', e.reason || e.message); }
+    }
+    if (credential.validUntil !== undefined) {
+      try { until = instant(credential.validUntil, 'validUntil'); }
+      catch (e) { err('VALID_UNTIL', 'validUntil', e.reason || e.message); }
+    }
+    if (from !== null && until !== null && until < from) {
+      err('VALIDITY_ORDER', 'validUntil', 'validUntil precedes validFrom');
+    }
+    if (!Array.isArray(credential.credentialSubject) || credential.credentialSubject.length === 0) {
+      err('SUBJECT', 'credentialSubject', 'credentialSubject must be a non-empty event array');
+    } else if (credential.credentialSubject.length > 1000) {
+      err('SUBJECT', 'credentialSubject', 'profile event limit exceeded');
+    } else if (ctxInfo) {
+      credential.credentialSubject.forEach((event, i) => {
+        try {
+          validateEvent(event, ctxInfo.ext, 'credentialSubject[' + i + ']');
+          events.push(event);
+        } catch (e) {
+          err(e.code || 'EPCIS_PROFILE', e.path || 'credentialSubject[' + i + ']', e.reason || e.message);
+        }
+      });
+    }
+    if (options.documents !== undefined || options.sourceDocuments !== undefined) {
+      const sources = options.documents ?? options.sourceDocuments;
+      const sourceEvents = [];
+      try {
+        for (const doc of sources) sourceEvents.push(...validateDocument(doc, true));
+        const remaining = [...sourceEvents];
+        let matched = 0, modified = 0, extra = 0;
+        for (const event of (Array.isArray(credential.credentialSubject) ? credential.credentialSubject : [])) {
+          const index = remaining.findIndex(src => src.eventID === event.eventID);
+          if (index === -1) { extra++; err('EVENT_EXTRA', 'credentialSubject', 'subject event is absent from the source documents'); continue; }
+          if (isDeepStrictEqual(remaining[index], event)) { matched++; remaining.splice(index, 1); }
+          else { modified++; err('EVENT_MODIFIED', 'credentialSubject', 'subject event differs from the source event'); }
+        }
+        if (modified || extra) err('SOURCE_MISMATCH', 'credentialSubject', 'credential events do not match the original EPCIS events');
+        else if (remaining.length) warn('SOURCE_SUBSET', 'credentialSubject', 'some source events are not included in the credential');
+        sourceComparison = { matched, modified, extra, sourceCount: sourceEvents.length };
+      } catch (e) {
+        err(e.code || 'SOURCE', e.path || 'documents', e.reason || e.message);
+      }
+    }
+    const proofPresent = credential.proof !== undefined;
+    if (proofPresent) {
+      warn('PROOF_NOT_VERIFIED', 'proof', 'offline structural verification does not validate signatures; supply a local verifier outside this adapter');
+    } else {
+      warn('UNSIGNED_ENVELOPE', 'credentialSubject', 'credential has no proof; authenticity is not established');
+    }
+  } catch (e) {
+    if (e instanceof ProfileError) err(e.code || 'INVALID_CREDENTIAL', e.path || 'credential', e.reason || e.message);
+    else throw e;
+  }
+  const valid = errors.length === 0;
+  const proofPresent = credential && typeof credential === 'object' && credential.proof !== undefined;
+  return {
+    profile: 'epcis/dte/0.8-offline', valid, ok: valid, errors, warnings,
+    events: valid ? events.map(e => structuredClone(e)) : [],
+    subjectCount: Array.isArray(credential?.credentialSubject) ? credential.credentialSubject.length : 0,
+    issuer: credential?.issuer ?? null,
+    id: credential?.id ?? null,
+    proof: { present: proofPresent, verified: false },
+    authenticated: false,
+    reviewRequired: !valid || proofPresent,
+    ...(sourceComparison ? { sourceComparison } : {}),
+  };
+}
+
+function extractEvents(credential) {
+  const report = verifyDte(credential);
+  check(report.valid, 'credential', report.errors[0]?.message || 'invalid DigitalTraceabilityEvent credential', 'InvalidInput');
+  return report.events;
+}
+
+// ---------------------------------------------------------------------------
+// Hash URI masking (GS1 VC white paper style connectivity projection)
+// ---------------------------------------------------------------------------
+
+function hashUri(value, { tag = HASH_TAG } = {}) {
+  check(typeof value === 'string' && value.length > 0, 'identifier', 'expected a non-empty URI', 'InvalidInput');
+  return HASH_PREFIX + sha256Hex(tag + '\n' + value);
+}
+
+function collectInputEvents(input) {
+  const items = Array.isArray(input) ? input : [input];
+  const events = [];
+  for (const item of items) {
+    if (item && typeof item === 'object' &&
+        (item.type === 'EPCISDocument' || item.type === 'EPCISQueryDocument') && item.epcisBody) {
+      events.push(...validateDocument(item, true));
+    } else if (item && typeof item === 'object' && item.credentialSubject) {
+      events.push(...extractEvents(item));
+    } else if (item && typeof item === 'object') {
+      events.push(item);
+    }
+  }
+  return events;
+}
+
+function maskEvents(input, options = {}) {
+  const events = collectInputEvents(input);
+  const partyMap = options.partyMap && typeof options.partyMap === 'object' ? options.partyMap : {};
+  const tag = options.tag || HASH_TAG;
+  const warnings = [], stats = { events: 0, hashedValues: 0, mappedParties: 0, unmappedParties: 0 };
+  const hash = value => { stats.hashedValues++; return hashUri(value, { tag }); };
+  function party(value, eventID, field) {
+    if (Object.hasOwn(partyMap, value)) {
+      stats.mappedParties++;
+      return partyMap[value];
+    }
+    stats.unmappedParties++;
+    warnings.push({ code: 'UNMAPPED_PARTY', eventID, field });
+    return hash(value);
+  }
+  function maskEvent(original) {
+    const ev = structuredClone(original);
+    const eventID = ev.eventID;
+    for (const field of ['epcList', 'childEPCs', 'inputEPCList', 'outputEPCList']) {
+      if (Array.isArray(ev[field])) ev[field] = ev[field].map(v => hash(v));
+    }
+    if (typeof ev.parentID === 'string') ev.parentID = hash(ev.parentID);
+    for (const field of ['quantityList', 'childQuantityList', 'inputQuantityList', 'outputQuantityList']) {
+      if (Array.isArray(ev[field])) ev[field] = ev[field].map(q => ({ ...q, epcClass: hash(q.epcClass) }));
+    }
+    for (const field of ['readPoint', 'bizLocation']) {
+      if (ev[field] && typeof ev[field].id === 'string') {
+        ev[field] = { ...ev[field], id: party(ev[field].id, eventID, field + '.id') };
+      }
+    }
+    for (const [field, key] of [['sourceList', 'source'], ['destinationList', 'destination']]) {
+      if (Array.isArray(ev[field])) {
+        ev[field] = ev[field].map(row => ({ ...row, [key]: party(row[key], eventID, field + '.' + key) }));
+      }
+    }
+    if (Array.isArray(ev.bizTransactionList)) {
+      ev.bizTransactionList = ev.bizTransactionList.map(row => ({
+        ...row, bizTransaction: hash(row.bizTransaction),
+      }));
+    }
+    if (Array.isArray(ev.sensorElementList)) {
+      ev.sensorElementList = ev.sensorElementList.map(element => {
+        const copy = structuredClone(element);
+        if (copy.sensorMetadata && typeof copy.sensorMetadata.deviceID === 'string') {
+          copy.sensorMetadata.deviceID = hash(copy.sensorMetadata.deviceID);
+        }
+        if (Array.isArray(copy.sensorReport)) {
+          copy.sensorReport = copy.sensorReport.map(r => typeof r.deviceID === 'string'
+            ? { ...r, deviceID: hash(r.deviceID) } : r);
+        }
+        return copy;
+      });
+    }
+    stats.events++;
+    return ev;
+  }
+  const masked = events.map(maskEvent);
+  const result = {
+    schema: 'epcis/dte-mask/1.0', hashTag: tag,
+    events: masked, warnings, summary: stats,
+  };
+  if (options.includeOriginal !== true) delete result.includeOriginal;
+  return result;
+}
+
+function collectIdentifiers(input) {
+  const events = collectInputEvents(input);
+  const values = new Set();
+  const add = v => { if (typeof v === 'string' && v) values.add(v); };
+  for (const ev of events) {
+    for (const field of ['epcList', 'childEPCs', 'inputEPCList', 'outputEPCList']) {
+      for (const v of ev[field] || []) add(v);
+    }
+    add(ev.parentID);
+    for (const field of ['quantityList', 'childQuantityList', 'inputQuantityList', 'outputQuantityList']) {
+      for (const q of ev[field] || []) add(q.epcClass);
+    }
+    for (const field of ['readPoint', 'bizLocation']) if (ev[field]?.id) add(ev[field].id);
+    for (const [field, key] of [['sourceList', 'source'], ['destinationList', 'destination']]) {
+      for (const row of ev[field] || []) add(row[key]);
+    }
+    for (const row of ev.bizTransactionList || []) add(row.bizTransaction);
+    for (const element of ev.sensorElementList || []) {
+      if (element.sensorMetadata?.deviceID) add(element.sensorMetadata.deviceID);
+      for (const r of element.sensorReport || []) add(r.deviceID);
+    }
+  }
+  return [...values].sort();
+}
+
+function collectHashOccurrences(events) {
+  const found = new Map();
+  const walk = (value, path, eventID) => {
+    if (typeof value === 'string') {
+      if (value.startsWith(HASH_PREFIX)) {
+        if (!found.has(value)) found.set(value, { eventIDs: new Set(), fields: new Set() });
+        const slot = found.get(value);
+        if (eventID) slot.eventIDs.add(eventID);
+        slot.fields.add(path);
+      }
+      return;
+    }
+    if (Array.isArray(value)) { value.forEach((v, i) => walk(v, path + '[' + i + ']', eventID)); return; }
+    if (value && typeof value === 'object') {
+      const id = typeof value.eventID === 'string' ? value.eventID : eventID;
+      for (const [k, v] of Object.entries(value)) walk(v, path ? path + '.' + k : k, id);
+    }
+  };
+  events.forEach((ev, i) => walk(ev, 'events[' + i + ']', ev?.eventID));
+  return found;
+}
+
+function verifyConnectivity(maskedInput, candidates, options = {}) {
+  const events = Array.isArray(maskedInput?.events) ? maskedInput.events
+    : Array.isArray(maskedInput) ? maskedInput : collectInputEvents(maskedInput);
+  const tag = options.tag || (maskedInput?.hashTag ?? HASH_TAG);
+  const found = collectHashOccurrences(events);
+  const list = Array.isArray(candidates) ? candidates : collectIdentifiers(candidates);
+  const matches = [], unmatched = [];
+  for (const candidate of [...new Set(list)]) {
+    const h = hashUri(candidate, { tag });
+    if (found.has(h)) {
+      const slot = found.get(h);
+      matches.push({ uri: candidate, eventIDs: [...slot.eventIDs].sort(), fields: [...slot.fields].sort() });
+    } else unmatched.push(candidate);
+  }
+  return { schema: 'epcis/dte-connectivity/1.0', linked: matches.length > 0, ok: matches.length > 0,
+    candidates: new Set(list).size, matches, unmatched };
+}
+
+// ---------------------------------------------------------------------------
+// Salted SHA-256 field commitment helper (selective disclosure groundwork)
+// ---------------------------------------------------------------------------
+
+function canonicalJson(value) {
+  if (value === null || typeof value !== 'object') {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) return '[' + value.map(canonicalJson).join(',') + ']';
+  const keys = Object.keys(value).filter(k => value[k] !== undefined).sort();
+  return '{' + keys.map(k => JSON.stringify(k) + ':' + canonicalJson(value[k])).join(',') + '}';
+}
+
+function commitValue(value, options = {}) {
+  const tag = options.tag || 'epcis-commit-v1';
+  const salt = options.salt === undefined ? randomBytes(16).toString('hex') : options.salt;
+  check(typeof salt === 'string' && salt.length >= 8, 'salt', 'salt must be at least 8 characters', 'InvalidInput');
+  const digest = sha256Hex(tag + '\n' + salt + '\n' + canonicalJson(value));
+  return { schema: 'epcis/commitment/1', algorithm: 'sha256', tag, salt, digest };
+}
+
+function verifyCommitment(value, commitment) {
+  if (!commitment || typeof commitment !== 'object' || commitment.algorithm !== 'sha256' ||
+      typeof commitment.tag !== 'string' || typeof commitment.salt !== 'string' ||
+      !/^[0-9a-f]{64}$/.test(commitment.digest)) return false;
+  const expected = sha256Hex(commitment.tag + '\n' + commitment.salt + '\n' + canonicalJson(value));
+  return timingSafeEqual(Buffer.from(expected, 'hex'), Buffer.from(commitment.digest, 'hex'));
+}
+
+module.exports = {
+  CREDENTIAL_CONTEXT, UNTP_CONTEXT, HASH_PREFIX, HASH_TAG,
+  wrapDte, verifyDte, extractEvents, credentialContext,
+  hashUri, maskEvents, collectIdentifiers, verifyConnectivity,
+  canonicalJson, commitValue, verifyCommitment,
+};

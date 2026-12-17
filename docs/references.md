@@ -31,6 +31,23 @@ EPCIS & CBV 플러그인의 스키마, SQL 함수, 24개 통제 항목(`T01`–`
 - **ISO 13485 & FDA 21 CFR Part 11** — Medical Device Traceability, ALCOA+ Data Integrity, Electronic Signatures (§11.50)
 - **EU Battery Regulation (EU) 2023/1542** — Digital Battery Passport & Long-term Retention Context
 
+## v0.6.0 식별자 변환·바이템포럴 폴딩·공개 투영·오프라인 계약
+
+아래 표는 v0.6.0에서 추가한 오프라인 도구의 공개 근거와 적용 범위를 구분합니다. 무거운 외부 인프라(ZK 증명기, 영속 Knowledge Graph, 트리플스토어, 외부 서비스)는 가짜 구현 없이 연구·로드맵 항목으로만 남겼습니다.
+
+| 공개 근거 | 적용·검증 |
+|---|---|
+| [GS1 TDS 2.3](https://ref.gs1.org/standards/tds/2.3.0/) · [GS1 Digital Link 표준](https://ref.gs1.org/standards/digital-link/) · [openepcis-epc-digitallink-translator](https://github.com/openepcis/openepcis-epc-digitallink-translator) | SGTIN·LGTIN·SSCC·SGLN·PGLN·GRAI·GIAI·GSRN·GSRNP·GDTI·CPI·SGCN·GINC·GSIN·ITIP·UPUI 16개 스킴의 URN ↔ Digital Link 규칙, GS1 체크디지트, 자리수와 퍼센트 인코딩을 [자체 구현](../kits/full/epcis/digitallink.cjs)으로 옮겼습니다. 공개 시험 벡터 16종으로 왕복을 확인했습니다. GCP 길이는 GS1 등기 목록을 내려받지 않고 호출자가 명시합니다. |
+| [UNTP Digital Traceability Events 0.8.0](https://untp.unece.org/docs/specification/traceability-event/) | W3C VC v2·UNTP·GS1 EPCIS 2.0.1 컨텍스트 순서, `[DigitalTraceabilityEvent, VerifiableCredential]` 유형, `credentialSubject` 배열, `issuer` 형식을 [경량 봉투 어댑터](../kits/full/epcis/dte.cjs)에 반영했습니다. 원본 사건은 수정하지 않으며 오프라인 구조 검증만 합니다. 서명 검증은 로컬 키 검증기의 후속 경계로 둡니다. |
+| [GS1 Verifiable Credentials and end-to-end traceability (Draft v0.4, 2022)](https://ref.gs1.org/docs/2022/GS1-WhitePaper-VerifiableCredentials-EPCIS-end-to-end-traceability) | 객체 URI를 해시 URI로 치환하고 당사자·장소 GLN을 DID 매핑 또는 해시로 바꾸는 마스킹 투영과 평문 지식 기반 연결성 확인을 구현했습니다. 해시는 도메인 분리 태그를 포함하며 사전 추측 가능성과 DID 해석 경계는 [EPCIS 안내](epcis.md)에 명시했습니다. |
+| [jchen7222/supply-chain-event-platform (manifest)](https://github.com/jchen7222/supply-chain-event-platform) | `event_time`과 `record_time`을 분리한 append-only 원장, `event_id`를 재사용하는 `ErrorDeclaration` 정정, 특정 `as_of` 시점의 결정론적 `fold_state` 관점을 [시점 폴딩 구현](../kits/full/epcis/fold.cjs)과 고정 시험에 반영했습니다. 기존 PostgreSQL 스키마는 변경하지 않았습니다. |
+| [OreProof (arXiv:2609.00340)](https://arxiv.org/abs/2609.00340) | 민감 속성은 오프체인에 두고 커밋먼트·메타데이터·검증 참조만 공유하며, 불확실성을 별도 상태로 표면화하는 원칙을 반영했습니다. v0.6.0 코어는 솔트드 SHA-256 커밋먼트 도우미(`commitValue`/`verifyCommitment`)까지이며 Groth16 기반 ZK 술어 증명은 구현하지 않았습니다. |
+| [Building Digital Product Passports: EPCIS 2.0 Meets Knowledge Graphs (IEEE RFID 2025)](https://doi.org/10.1109/RFID64926.2025.11015538) | GS1 키 기반 Knowledge Graph와 DPP 이력 조회의 동기로 삼았습니다. 영속 Knowledge Graph 투영은 호출 시 계산을 피하기 위한 로드맵 항목으로 두고, v0.6.0에서는 로컬 trace·동시 출현 계약만 제공합니다. |
+| [AgriTrust (Frontiers in Sustainable Food Systems, 2026)](https://www.frontiersin.org/journals/sustainable-food-systems/articles/10.3389/fsufs.2026.2003270/full) | 입력·출력 계보, 검증 불가와 실패의 구분, 데이터 계약·VC·질량수지 원칙을 참고해 계약 결과에 `reviewRequired`·`fail-closed`·`UNMAPPED_RESOURCE` 같은 보류 상태를 명시했습니다. SHACL/ODRL 저장소는 포함하지 않았습니다. |
+| [Oliot EPCIS (SoftwareX 23, 2023)](https://doi.org/10.1016/j.softx.2023.101477) | 스키마가 유연한 EPCIS 2.0 확장 필드에 대한 문서형 DB 선택의 비교 근거로 인용했습니다. v0.6.0은 MongoDB 의존성을 추가하지 않고 PostgreSQL 17 JSONB + GIN 구조를 유지합니다. |
+| [openepcis-dpp-ready](https://github.com/openepcis/openepcis-dpp-ready) · [saturnis-io/ephemeris](https://github.com/saturnis-io/ephemeris) | DPP 어휘 정렬과 PostgreSQL JSONB + `ltree` 계층의 참고 구현으로 기록했습니다. 런타임 온톨로지 다운로드나 확장 의존 `ltree`는 추가하지 않았습니다(무확장 Lite·24개 통제 유지). |
+| BioQ `/cooccur`, `/pubchem_preferred`, `/variant` · AstroQ `/anomaly/lightcurve` | 외부 서비스 호출 없이 로컬 데이터·표준 규칙만으로 계산하는 오프라인 계약 `lotCooccurrence`, `identifierRetirementChain`, `queryWindowDisclosure`, `sensorTraceAnomaly`의 설계 이름입니다. 결과는 통계·제안이며 인과·오염·물리적 부적합 판정이 아닙니다. |
+
 ## v0.5.0 표준 어휘와 거래처 대조
 
 | 공개 근거 | 적용과 검증 |

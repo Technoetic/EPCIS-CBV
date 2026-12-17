@@ -9,6 +9,8 @@ const { trace } = require('./trace.cjs');
 const { eventHash } = require('./hash.cjs');
 const { database } = require('./postgres.cjs');
 const { envelope } = require('./validate.cjs');
+const { foldState } = require('./fold.cjs');
+const { queryWindowDisclosure, disclosureForLocalQuery } = require('./contracts.cjs');
 
 const HELP = [
   'EPCIS & CBV • GS1 EPCIS 2.0 • JSON to stdout',
@@ -16,8 +18,13 @@ const HELP = [
   '  epcis demo [--out new.html]',
   '  epcis validate --file document.json [--file another.json] [--target 1.2 | --cbv compliant|compatible]',
   '  epcis hash --file document.json [--index 0]',
-  '  epcis trace --root URI [--at instant] (--file document.json ... | DB)',
-  '  epcis query [--where query.json] [--effective] (--file document.json ... | DB)',
+  '  epcis trace --root URI [--at instant] [--as-of-record-time instant] [--disclosure] (--file document.json ... | DB)',
+  '  epcis query [--where query.json] [--effective] [--disclosure] (--file document.json ... | DB)',
+  '  epcis fold --file document.json ... [--at instant] [--as-of-record-time instant]',
+  '  epcis dl translate --value IDENTIFIER --to dl|urn [--gcp-length N] [--gcp-prefix P=L]',
+  '  epcis dl validate --value IDENTIFIER [--gcp-length N]',
+  '  epcis dte wrap|verify|mask|prove [--help]',
+  '  epcis contracts lotCooccurrence|identifierRetirementChain|queryWindowDisclosure|sensorTraceAnomaly',
   '  epcis capture --file document.json [--policy rollback|proceed] [--cbv compliant|compatible] DB',
   '  epcis serve [--port 0] [--cbv compliant|compatible] DB',
   'DB = --db postgresql://user@127.0.0.1:port/database --plant ID [--pg-bin directory]',
@@ -28,7 +35,8 @@ const HELP = [
 
 const flags = {
   demo: ['out'], validate: ['file', 'target', 'cbv'], hash: ['file', 'index'],
-  trace: ['file', 'root', 'at'], query: ['file', 'where', 'effective'],
+  trace: ['file', 'root', 'at', 'as-of-record-time', 'disclosure'],
+  query: ['file', 'where', 'effective', 'disclosure'],
   capture: ['file', 'policy', 'cbv'], serve: ['port', 'cbv'],
 };
 const dbOptions = ['db', 'plant', 'pg-bin'];
@@ -43,7 +51,7 @@ function options(command, args) {
     const arg = args[i];
     const key = arg.slice(2);
     check(arg.startsWith('--') && accepts.includes(key) && !(key in opts), 'epcis', 'invalid or repeated option');
-    if (key === 'effective' || key === 'json') opts[key] = true;
+    if (key === 'effective' || key === 'json' || key === 'disclosure') opts[key] = true;
     else {
       const value = args[++i];
       check(value && !value.startsWith('--'), key, 'value required');
@@ -94,6 +102,9 @@ async function run(argv) {
   if (argv[0] === 'cbv') return require('./cbv/cli.cjs').run(argv.slice(1));
   if (!argv.length || argv.includes('--help') || argv.includes('-h')) return console.log(HELP);
   const [command, ...args] = argv;
+  if (['dl', 'fold', 'dte', 'contracts'].includes(command)) {
+    return require('./extras.cjs').runExtra(command, args);
+  }
   const { opts, files } = options(command, args);
   if (command === 'demo') {
     if (!opts.out) return output(example());
@@ -137,13 +148,54 @@ async function run(argv) {
   if (command === 'query') {
     let where = opts.where ? readJSON(opts.where) : {};
     if (where?.name && where.query && Object.keys(where).length === 2) where = where.query;
-    if (db) return output(await db.query(where, opts.effective));
+    if (db) {
+      if (!opts.disclosure) return output(await db.query(where, opts.effective));
+      compile(where);
+      const base = Object.fromEntries(Object.entries(where).filter(([k]) =>
+        !/^(order|eventCountLimit|maxEventCount)/.test(k)));
+      const rawDoc = await db.query(base, opts.effective);
+      const matched = rawDoc.epcisBody.queryResults.resultsBody.eventList;
+      const resultEvents = compile(where)(matched);
+      const doc = { ...rawDoc, epcisBody: { queryResults: { queryName: rawDoc.epcisBody.queryResults.queryName,
+        resultsBody: { eventList: resultEvents } } } };
+      const ignoredBySql = Object.keys(base).filter(k =>
+        /^(EQ_persistentDisposition_|EQ_(bizTransaction|source|destination)_|(GE|LT)_errorDeclaration_Time)/.test(k));
+      doc.disclosure = disclosureForLocalQuery(where, matched, resultEvents, {
+        effective: !!opts.effective, appliedBy: 'cli+sql', sqlScanLimit: 10000, ignoredBySql,
+      });
+      return output(doc);
+    }
     const h = history(docs);
     check(!opts.effective || !h.unresolved.length, 'correctiveEventIDs', 'include missing corrective events for the effective view');
-    return output(queryDocument(h.context, compile(where)(opts.effective ? h.effective : h.raw)));
+    const events = opts.effective ? h.effective : h.raw;
+    const resultEvents = compile(where)(events);
+    const doc = queryDocument(h.context, resultEvents);
+    if (opts.disclosure) doc.disclosure = disclosureForLocalQuery(where, events, resultEvents,
+      { effective: !!opts.effective });
+    return output(doc);
   }
-  const h = history(db ? [await db.query({})] : docs);
-  if (command === 'trace') return output(trace(h, opts.root, opts.at));
+  const inputDocs = db ? [await db.query({})] : docs;
+  let h = history(inputDocs);
+  if (command === 'trace') {
+    const asOfRecord = opts['as-of-record-time'];
+    if (asOfRecord !== undefined) h = foldState(inputDocs, { eventTime: opts.at, recordTime: asOfRecord });
+    const result = trace(h, opts.root, opts.at);
+    if (opts.disclosure) {
+      result.disclosure = queryWindowDisclosure({
+        filtersApplied: [
+          { param: 'root', value: opts.root },
+          ...(opts.at !== undefined ? [{ param: 'at', value: opts.at }] : []),
+          ...(asOfRecord !== undefined ? [{ param: 'as_of_record_time', value: asOfRecord }] : []),
+        ],
+        order: null,
+        eventWindow: opts.at !== undefined ? { at: opts.at } : null,
+        recordWindow: asOfRecord !== undefined ? { at: asOfRecord } : null,
+        effective: true, limits: {}, truncated: false, appliedBy: 'cli',
+        warnings: h.unresolved?.length ? [{ code: 'UNRESOLVED_CORRECTIONS', eventIDs: h.unresolved }] : [],
+      });
+    }
+    return output(result);
+  }
   const result = { profile: 'pg-traceability/epcis/2.0', valid: true, documents: docs.length,
     assertionsAndDeclarations: h.raw.length, effective: h.effective.length, replayed: h.replayed,
     absentOriginals: h.absentOriginals, unresolvedCorrections: h.unresolved,
@@ -162,4 +214,4 @@ function report(error) {
 }
 
 if (require.main === module) run(process.argv.slice(2)).catch(report);
-module.exports = { run, report, example, legacyRisks, commands: Object.freeze(['cbv', ...Object.keys(flags)]) };
+module.exports = { run, report, example, legacyRisks, commands: Object.freeze(['cbv', 'dl', 'fold', 'dte', 'contracts', ...Object.keys(flags)]) };

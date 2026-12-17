@@ -80,6 +80,8 @@ node scripts/epcis.cjs cbv normalize --file kits/full/examples/cbv/route.json --
 
 변환한 문서 전체를 표준 출력으로 받습니다. 결과를 보관할 때는 원본과 다른 새 파일을 선택하세요. 출력에는 원본의 식별자와 사설 필드도 들어갑니다. `lookup`은 세 표기를 모두 읽지만, JSON 검사는 유형별 URN을 `LegacyUrn`으로 보고합니다. `normalize`에 정확한 필드와 일치하는 URN을 주면 축약값 또는 웹 URI로 바꿉니다. 전체 XML 문서나 구판 EPCIS 문서를 이전하는 기능은 없습니다.
 
+구형 EPC URN, CBV 1.2.2 용어, `ErrorDeclaration` 정정 사건 ID에서 현행 Digital Link·CBV 2.0 용어·대체 사건으로 가는 제안 체인은 `node scripts/epcis.cjs contracts identifierRetirementChain --identifier <URN> | --term-group <group> --term <value> | --event-id <ID>`로 확인합니다. 결과는 `mapped`/`ambiguous`/`unmapped`/`fail-closed` 상태와 근거이며 자동 적용하지 않습니다.
+
 변환 범위는 위 표의 어휘 필드입니다. `action`, 단위, 수량, 일련번호, 사건 ID, 문서·거래·당사자 식별자, 확장 속성을 어휘로 바꾸지 않습니다. JSON의 공백과 숫자 표시는 달라질 수 있습니다. 결과에 CBV 검사를 다시 실행하고 보존본과 비교하세요. 이미 수집한 같은 사건 ID를 다른 표기로 다시 넣으면 저장소의 내용 충돌 검사에 걸릴 수 있습니다.
 
 `x_partner:unloading`처럼 밑줄이 있는 접두사는 URI 스킴으로 쓸 수 없습니다. 업무 어휘는 `CurieRequiresWeb`으로 보류합니다. 컨텍스트에 `"x_partner": "https://example.org/work/"`가 선언돼 있다면 `--to web`이 `https://example.org/work/unloading`으로 명시적으로 확장합니다. 사설 주소를 임의의 축약값으로 되돌리지는 않습니다. 표준 이름공간을 사설 접두사로 가리켜도 사설 어휘가 되지 않습니다.

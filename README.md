@@ -1,7 +1,7 @@
 # EPCIS & CBV
 
 <div align="center">
-  <a href="https://github.com/Technoetic/EPCIS-CBV/releases/tag/v0.5.0"><img src="docs/art/badge-release.svg" alt="릴리스 v0.5.0"></a>
+  <a href="https://github.com/Technoetic/EPCIS-CBV/releases/tag/v0.6.0"><img src="docs/art/badge-release.svg" alt="릴리스 v0.6.0"></a>
   <a href="docs/pg17-adaptation.md"><img src="docs/art/badge-pg17.svg" alt="PostgreSQL 17 네이티브"></a>
   <a href="docs/controls.md"><img src="docs/art/badge-controls.svg" alt="24개 정적 통제 항목"></a>
   <a href="#profiles"><img src="docs/art/badge-profiles.svg" alt="Full 14개 및 Lite 3개 핵심 테이블 프로파일"></a>
@@ -20,7 +20,7 @@
 | 다섯 가지 사건 수집·조회, 출하와 정정 이력 재현 | [epcis](skills/epcis/SKILL.md) | `node scripts/epcis.cjs demo` |
 | 제조 이력 데이터베이스 24개 통제 점검 | [traceability](skills/traceability/SKILL.md) | `node scripts/epcis.cjs check --project kits/full --profile full` |
 
-**EPCIS & CBV v0.5.0**의 저장소는 [Technoetic/EPCIS-CBV](https://github.com/Technoetic/EPCIS-CBV)입니다. Antigravity CLI, Claude Code, Codex의 설치 ID와 CLI 명령은 `epcis`입니다. v0.4.0의 DB 구조를 유지합니다. [설치와 이전 안내](docs/rename.md)에서 이전 버전별 절차를 확인하세요.
+**EPCIS & CBV v0.6.0**의 저장소는 [Technoetic/EPCIS-CBV](https://github.com/Technoetic/EPCIS-CBV)입니다. Antigravity CLI, Claude Code, Codex의 설치 ID와 CLI 명령은 `epcis`입니다. v0.5.0의 DB 구조와 기존 CLI 출력을 유지합니다. [설치와 이전 안내](docs/rename.md)에서 이전 버전별 절차를 확인하세요. v0.6.0 변경 내역은 [릴리스 안내](docs/releases/v0.6.0.md)와 [검증 근거](docs/references.md)에 있습니다.
 
 <p align="center">
   <img src="docs/art/kpi-overview.svg" alt="정적 통제 24건, Full 핵심 14개/Lite 핵심 3개 프로파일, 확장 라이브 DB 검증 45개 시나리오, 외부 npm 의존성 0개 요약 지표">
@@ -32,12 +32,12 @@
 
 ## 출하 전에 거래처와 같은 뜻으로 읽히는지 확인하기
 
-[오프라인 실습 HTML 받기](https://github.com/Technoetic/EPCIS-CBV/releases/download/v0.5.0/epcis-cbv-v0.5.0.html) · [CBV 사용법과 한계](docs/cbv.md) · [합성 예제](kits/full/examples/cbv)
+[오프라인 실습 HTML 받기](https://github.com/Technoetic/EPCIS-CBV/releases/download/v0.6.0/epcis-cbv-v0.6.0.html) · [CBV 사용법과 한계](docs/cbv.md) · [합성 예제](kits/full/examples/cbv)
 
 예를 들어 `shipping`은 업무 단계이고 `in_transit`은 상태입니다. 두 값을 바꾸거나, 온도에 질량 단위 `KGM`을 쓰거나, 물건에 당사자 식별자를 쓰면 어느 필드에 문제가 있는지 알려 줍니다. 사전에 없는 사설 상태는 발신 검사에서 보류하고 수신 검사에서 경고합니다.
 
 ```sh
-git clone --branch v0.5.0 https://github.com/Technoetic/EPCIS-CBV.git
+git clone --branch v0.6.0 https://github.com/Technoetic/EPCIS-CBV.git
 cd EPCIS-CBV
 node scripts/epcis.cjs cbv lookup shipping
 node scripts/epcis.cjs cbv validate --file kits/full/examples/cbv/route.json
@@ -57,7 +57,7 @@ node scripts/epcis.cjs demo
 node scripts/epcis.cjs demo --out r7.html
 ```
 
-Node.js 22.16 이상에서 동작합니다. `npm run epcis -- demo`로도 실행할 수 있습니다. `epcis` 명령을 PATH에 등록하려면 [CLI 설치](docs/rename.md#cli)를 참고하세요. `--out`에는 새 파일명을 지정하세요. `r7.html`을 열어 **해체 기록 지연**과 **출하 도크 정정**을 선택하면 같은 원료의 출하 후보와 그 근거가 어떻게 바뀌는지 볼 수 있습니다. [오프라인 실습 파일 받기](https://github.com/Technoetic/EPCIS-CBV/releases/download/v0.5.0/epcis-r7-v0.5.0.html)
+Node.js 22.16 이상에서 동작합니다. `npm run epcis -- demo`로도 실행할 수 있습니다. `epcis` 명령을 PATH에 등록하려면 [CLI 설치](docs/rename.md#cli)를 참고하세요. `--out`에는 새 파일명을 지정하세요. `r7.html`을 열어 **해체 기록 지연**과 **출하 도크 정정**을 선택하면 같은 원료의 출하 후보와 그 근거가 어떻게 바뀌는지 볼 수 있습니다. [오프라인 실습 파일 받기](https://github.com/Technoetic/EPCIS-CBV/releases/download/v0.6.0/epcis-r7-v0.6.0.html)
 
 | 이력 | 결과 | 확인할 근거 |
 |---|---|---|
@@ -75,6 +75,25 @@ node scripts/epcis.cjs hash --file kits/full/examples/epcis/r7.json --index 5
 ```
 
 Full은 다섯 유형을 `trace.capture_epcis`로 수집하고 `trace.query_epcis`로 조회합니다. 선택한 사건을 내부 자재에 연결할 때만 별도 매핑이 필요합니다. `epcis serve`는 인증이 필요한 단일 공장용 로컬 실습 API입니다. 지원 범위는 [시나리오별 검증표](docs/epcis.md#scope)를 확인하세요.
+
+## v0.6.0 선택적 확장: 식별자 · 바이템포럴 · DTE · 오프라인 계약
+
+기존 다섯 사건·CBV 검사·PostgreSQL 구조를 바꾸지 않고 다음 로컬 도구를 추가했습니다. 모두 Node.js 22.16 이상에서 외부 npm 의존성과 네트워크 없이 동작합니다.
+
+| 하려는 일 | 실행 |
+|---|---|
+| EPC URN ↔ GS1 Digital Link 양방향 변환·체크디지트 검증 (16개 스킴) | `node scripts/epcis.cjs dl translate --value <URN> --to dl`, `node scripts/epcis.cjs dl validate --value <DL> --gcp-length 7` |
+| 발생 시각·기록 시각 기준 시점 상태 재구성 | `node scripts/epcis.cjs fold --file r7.json --file r7-correction.json --as-of-record-time 2026-12-16T09:06:00Z` |
+| UNTP DTE/W3C VC 봉투로 감싸기·오프라인 검증·해시 마스킹 | `node scripts/epcis.cjs dte wrap|verify|mask|prove ...` |
+| BioQ/AstroQ 오프라인 계약 4종 | `node scripts/epcis.cjs contracts lotCooccurrence|identifierRetirementChain|queryWindowDisclosure|sensorTraceAnomaly ...` |
+| 조회·추적 응답의 필터·창·절단 메타 | `node scripts/epcis.cjs query ... --disclosure`, `node scripts/epcis.cjs trace ... --disclosure` |
+
+- `fold`는 `eventTime`(발생)과 `recordTime`(저장소가 알게 된 시각)을 분리합니다. 기록 시각이 없는 원본은 기록 시점 기준 폴딩에서 추정하지 않고 `unknownRecordTime`으로 보류하며, `ErrorDeclaration`은 `declarationTime`과 `recordTime`이 모두 `as_of` 이하일 때만 적용합니다. `trace --as-of-record-time`은 같은 폴딩 결과를 사용합니다.
+- `dte`는 원본 EPCIS 이벤트를 수정하지 않고 `credentialSubject` 배열로 감쌉니다. 오프라인 서명 검증은 하지 않으며 서명이 있으면 `PROOF_NOT_VERIFIED`로 보류합니다. `dte mask`는 객체 URI를 도메인 분리 SHA-256 해시 URI로 바꾸고 당사자·장소 GLN은 로컬 매핑 또는 해시로 대체합니다. 커밋먼트 도우미 `commitValue`/`verifyCommitment`도 함께 제공합니다.
+- `lotCooccurrence`는 같은 변환·집계 묶음 안의 원료·설비·당사자 동시 출현과 희귀 조합·혼입 신호를 집계합니다. 동시 출현은 인과·오염 증명이 아니며 0건을 안전으로 해석하지 않습니다.
+- `identifierRetirementChain`은 구형 EPC URN, CBV 1.2.2 용어, `ErrorDeclaration` 정정 사건 ID에서 현행 Digital Link·CBV 2.0 용어·대체 사건으로 가는 제안 체인을 근거와 상태(`mapped`/`ambiguous`/`unmapped`/`fail-closed`)로 반환하며 자동 적용하지 않습니다.
+- `sensorTraceAnomaly`는 `sensorElementList` 시계열의 슬라이딩 창을 k-NN 거리(유클리드 또는 DTW)로 점수화합니다. 표본이 부족하면 점수를 추정하지 않고 `insufficient: true`로 반환하며, 결과는 물리적 부적합 판정이 아닙니다.
+- Groth16/NARK ZK 증명기, 외부 트리플스토어·문서형 DB, 외부 DID·서명 검증은 구현하지 않았고 [참고문헌](docs/references.md)에 연구·로드맵 근거로만 정리했습니다. GCP 길이는 외부 등기 조회 없이 호출자가 `--gcp-length` 또는 `--gcp-prefix`/`--gcp-table`로 제공합니다.
 
 ## 기존 MES 계보와 재전송
 
@@ -104,7 +123,7 @@ Lite에서도 `FIN-300`과 20단계 제한을 제거했습니다. 출하 이력�
 저장소를 이미 받았다면 해당 폴더에서 시작합니다. 플러그인과 대상 애플리케이션은 서로 다른 폴더에 두세요.
 
 ```sh
-git clone --branch v0.5.0 https://github.com/Technoetic/EPCIS-CBV.git
+git clone --branch v0.6.0 https://github.com/Technoetic/EPCIS-CBV.git
 cd EPCIS-CBV
 ```
 
@@ -134,7 +153,7 @@ node scripts/install.cjs --host claude --project "../my-mes-db" --scaffold --pro
 **Codex (`codex`)**
 
 ```sh
-codex plugin marketplace add Technoetic/EPCIS-CBV@v0.5.0
+codex plugin marketplace add Technoetic/EPCIS-CBV@v0.6.0
 codex plugin add epcis@epcis-local
 ```
 
@@ -329,6 +348,7 @@ EPCIS-CBV/                         ← 저장소 루트
 │   ├── cbv.md                     ← 어휘 사전·발신과 수신·승인된 대응표
 │   ├── epcis.md                   ← EPCIS 스킬·CLI·DB 이전·로컬 HTTP 사용법
 │   ├── pg17-adaptation.md         ← MD file
+│   ├── releases/                  ← 버전별 릴리스 안내
 │   ├── references.md              ← 표준과 구현에 사용한 근거
 │   ├── rename.md                  ← 이전 설치 ID와 CLI 전환
 │   └── upgrade-0.2.md             ← 설치·이전·사례별 SQL과 경계 조건
@@ -362,6 +382,7 @@ EPCIS-CBV/                         ← 저장소 루트
 │   ├── controls.test.cjs          ← CJS file
 │   ├── cbv.test.cjs               ← 어휘·식별자·센서·정정·대응표 회귀 검사
 │   ├── epcis.test.cjs             ← EPCIS 이력 재생과 부정 입력 검사
+│   ├── v060.test.cjs              ← v0.6.0 Digital Link·폴딩·DTE·계약 시험
 │   ├── epcis-hashes.json          ← 독립 구현과 비교한 CBV 해시 값
 │   ├── requirements.txt           ← 확장 검증용 Python 의존성
 │   └── test_edge_worker.py        ← PY file
