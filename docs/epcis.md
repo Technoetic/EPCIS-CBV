@@ -249,6 +249,59 @@ ni:///sha-256;a33fa24f9f5ede15322e6434ede5f851689c1c7522dfc536f6d84656bbdfe009?v
 
 `hash`는 보조 검사입니다. 캡처가 모든 입력의 해시를 자동 검증하지 않습니다. 오류 선언에는 원 사건 ID를 사용합니다. 지원 범위는 [해시 코드](../kits/full/epcis/hash.cjs)와 [기존 비교값 14개](../test/epcis-hashes.json), [출하·역할·3축 비교값 3개](../test/cbv.test.cjs)를 기준으로 합니다. 측정량 72개와 성분 14개를 지원합니다. `exception` 등 해시 입력 순서 밖의 필드, 임의의 TDS 변환, 전자서명, 사용자 정의 컨텍스트와 모든 XML 표현을 처리하지 않습니다.
 
+### v0.6.0 식별자 변환, 바이템포럴 폴딩, DTE와 오프라인 계약
+
+기존 명령과 출력 키·종료 코드는 그대로입니다. 아래 기능은 새 하위 명령이나 `--disclosure`·`--as-of-record-time` 같은 선택적 플래그로만 추가됩니다.
+
+#### EPC URN ↔ GS1 Digital Link
+
+```sh
+node scripts/epcis.cjs dl translate --value urn:epc:id:sgtin:234567890.1123.9999 --to dl
+node scripts/epcis.cjs dl translate --value https://id.gs1.org/00/012345666638689852 --to urn --gcp-length 6
+node scripts/epcis.cjs dl validate --value https://id.gs1.org/414/1234567890111/254/1111 --gcp-length 10
+node scripts/epcis.cjs dl schemes
+```
+
+SGTIN, LGTIN, SSCC, SGLN, PGLN, GRAI, GIAI, GSRN, GSRNP, GDTI, CPI, SGCN, GINC, GSIN, ITIP, UPUI 16개 스킴을 지원합니다. 체크디지트와 길이를 검증하고, `id.gs1.org` 정규 주소의 경로 밖 주소는 `UnsupportedDomain`으로 거부합니다. URN에는 체크디지트가 없으므로 URN→Digital Link에서 계산하고, Digital Link→URN에서는 검증합니다. GS1 Company Prefix 길이는 등기 조회 없이 `--gcp-length`, 반복 `--gcp-prefix <prefix>=<length>`, 또는 `--gcp-table <json>`으로 명시해야 합니다. 없으면 `GcpLengthRequired`(종료 코드 2)로 보류합니다. 사설 도메인·GCP 등기 조회·태그(TDS binary) 변환은 다루지 않습니다.
+
+#### 바이템포럴 시점 폴딩 `fold_state(as_of)`
+
+```sh
+node scripts/epcis.cjs fold --file kits/full/examples/epcis/r7.json --at 2026-12-16T13:10:00+09:00
+node scripts/epcis.cjs fold --file base.json --file fix.json --as-of-record-time 2026-12-16T09:06:00Z
+node scripts/epcis.cjs trace --file base.json --file fix.json --root <URI> --as-of-record-time 2026-12-16T09:06:00Z
+```
+
+`eventTime`(세상에서 발생한 시각, 상한 포함)과 `recordTime`(저장소가 알게 된 시각)을 분리해 재구성합니다. 기록 시각 기준 폴딩에서 `recordTime`이 없는 원본은 추정하지 않고 제외하며 `unknownRecordTime`에 남깁니다. `ErrorDeclaration`은 `declarationTime`과 `recordTime`(있을 때)이 모두 `as_of` 이하일 때만 적용합니다. 원본 누락은 `absentOriginals`, 대체 사건 미도착·누락은 `unresolvedCorrections`와 사유로 표시하고, 순환 정정은 거부합니다. `fold` 결과의 `stateDigest`는 유효 사건 ID 목록의 SHA-256으로 결정론적 대조에 쓸 수 있습니다. 기존 `trace --at`의 발생 시각 기준 의미는 바뀌지 않습니다. SQL 스키마·함수는 v0.5.0과 같으며, DB 이력은 기존 `GE_recordTime`/`LT_recordTime` 조회와 DB에서 읽은 `recordTime`을 가진 사건으로 같은 폴딩을 적용합니다.
+
+#### UNTP DTE / W3C VC 경량 봉투와 마스킹·커밋먼트
+
+```sh
+node scripts/epcis.cjs dte wrap --file kits/full/examples/epcis/r7.json \
+  --id https://example.org/credentials/dte-r7 --issuer did:web:example.org --issuer-name "Example Org"
+node scripts/epcis.cjs dte verify --file credential.json --source kits/full/examples/epcis/r7.json
+node scripts/epcis.cjs dte mask --file kits/full/examples/epcis/r7.json --party-map party-map.json
+node scripts/epcis.cjs dte prove --masked masked.json --original kits/full/examples/epcis/r7.json
+```
+
+`dte wrap`은 원본 EPCIS 2.0 이벤트를 수정하지 않고 `[DigitalTraceabilityEvent, VerifiableCredential]` 봉투의 `credentialSubject` 배열에 넣습니다. 컨텍스트는 W3C VC v2, UNTP 0.8.0, GS1 EPCIS 2.0.1 순서이며 `ext`/`x_name` 확장 컨텍스트도 보존합니다. `dte verify --source`는 원본 사건과 깊은 비교해 변조(`EVENT_MODIFIED`)를 찾습니다. 오프라인에서는 서명을 검증하지 않으므로 `proof`가 있으면 `PROOF_NOT_VERIFIED`로 검토를 보류하고, 서명이 없으면 `UNSIGNED_ENVELOPE` 경고를 냅니다. DID 문서·컨텍스트·키를 내려받지 않습니다.
+
+`dte mask`는 `epcList`·`parentID`·`childEPCs`·`inputEPCList`·`outputEPCList`·수량 클래스·거래 참조·센서 장치 ID를 도메인 분리 `urn:gs1:vc:sha256:<hex>` 해시 URI로 바꾸고, 장소·당사자 GLN은 지정한 `party-map`의 DID로 바꾸거나 매핑이 없으면 해시로 대체하고 `UNMAPPED_PARTY`를 남깁니다. 사건 ID·`eventTime`·`bizStep`은 유지합니다. `dte prove`는 검증자가 가진 평문 식별자의 해시가 마스킹 문서에 있는지 로컬에서 확인합니다. 솔트드 SHA-256 커밋먼트 헬퍼 `commitValue`/`verifyCommitment`는 `kits/full/epcis/dte.cjs`로 제공하며 Groth16 등 ZK 증명기는 구현하지 않았습니다.
+
+#### BioQ · AstroQ 오프라인 계약
+
+```sh
+node scripts/epcis.cjs contracts lotCooccurrence --file kits/full/examples/epcis/r7.json
+node scripts/epcis.cjs contracts identifierRetirementChain --term-group BizStep --term shipping
+node scripts/epcis.cjs contracts sensorTraceAnomaly --file sensor-chain.json --window-size 4 --k 2
+node scripts/epcis.cjs query --file kits/full/examples/epcis/r7.json --where kits/full/examples/epcis/r7-query.json --disclosure
+```
+
+- `lotCooccurrence`: 같은 변환(`transformationID`)·집계 묶음 안의 원료·설비·공급사 동시 출현을 `pairs`로, 희귀 조합·혼입 의심(`MIXED_SUPPLIER`)·미매핑 자원(`UNMAPPED_RESOURCE`)을 `anomalies`로 반환합니다. `reviewRequired`는 항상 `true`이고 동시 출현은 인과·오염 증명이 아닙니다.
+- `identifierRetirementChain`: 구형 EPC URN→Digital Link, CBV 1.2.2 용어→CBV 2.0 웹 URI, `ErrorDeclaration` 정정 사건 ID→대체 사건 체인을 `steps`로 반환합니다. `transforming`처럼 CBV 2.0에서 제거된 용어, 잘못된 어휘군, 미지원 스킴은 `fail-closed`/`unmapped`이며 자동 적용하지 않습니다.
+- `queryWindowDisclosure`: `query --disclosure`와 `trace --disclosure`가 기존 응답 구조를 유지한 채 최상위 `disclosure` 객체를 추가합니다. 적용 필터, 정렬, 시간 창, `eventCountLimit` 절단·생략 수, 경고(`LIMIT_APPLIED` 등)를 기록합니다. 플래그를 생략하면 기존과 바이트 단위로 같은 출력입니다.
+- `sensorTraceAnomaly`: `sensorElementList`의 수치 시계열을 z-score 정규화한 슬라이딩 창으로 k-NN 거리(유클리드/DTW)를 계산합니다. `UNIT_GAP`, `TIME_GAP`, `KNN_DISTANCE` 구간을 점수화하고 표본이 부족하면 `insufficient: true`로 점수를 만들지 않습니다. 통계 신호이며 물리적 부적합 판정이 아닙니다.
+
 <a id="scope"></a>
 
 ## 6. 실측 범위
@@ -264,4 +317,4 @@ ni:///sha-256;a33fa24f9f5ede15322e6434ede5f851689c1c7522dfc536f6d84656bbdfe009?v
 
 [검증 명령](../README.md#commands)과 [표준 근거](references.md)를 참고하세요. `verify-standards.py --download`는 공개 스키마·사전·온톨로지 등 6개만 받아 지문을 확인합니다. 로컬 파일은 보내지 않습니다. `python -m pip install -r test/requirements.txt`로 URI와 날짜 형식 검사 의존성까지 설치하세요. 오프라인 실행은 동일한 파일을 스크립트의 `REFERENCES` 이름대로 저장한 뒤 `--local <폴더>`로 실행합니다.
 
-**운영 전에는** 거래처별 필드 공개 범위, 위임 인증, 전송 암호화, 작업 큐 복구, 동시성·성능·백업 복구를 실제 환경에서 시험해야 합니다. 이 버전은 외부 거래처 전송, WebSocket·웹훅 구독, SOAP, XML 1.2 변환, 마스터데이터 교환과 GS1 적합성 인증을 제공하지 않습니다. 전체 JSON Schema·SHACL 검사와 현장별 필수 데이터 검사는 외부 교환 절차에 포함하세요.
+**운영 전에는** 거래처별 필드 공개 범위, 위임 인증, 전송 암호화, 작업 큐 복구, 동시성·성능·백업 복구를 실제 환경에서 시험해야 합니다. 이 버전은 외부 거래처 전송, WebSocket·웹훅 구독, SOAP, XML 1.2 변환, 마스터데이터 교환과 GS1 적합성 인증을 제공하지 않습니다. 전체 JSON Schema·SHACL 검사와 현장별 필수 데이터 검사는 외부 교환 절차에 포함하세요. v0.6.0의 Digital Link·DTE·계약 도구도 오프라인 로컬 검사이며, 외부 GCP 등기 조회, DID/서명 검증, ZK 선택적 공개(Groth16 등), 영속 Knowledge Graph·외부 트리플스토어·문서형 DB 비교 벤치마크는 포함하지 않습니다. 해당 연구·로드맵 근거는 [참고문헌](references.md)에 정리했습니다.
