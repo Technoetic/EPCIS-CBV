@@ -125,4 +125,22 @@ function eventHash(event, ext = {}) {
   return { eventID, bytes: Buffer.byteLength(s), matches: event.eventID?.startsWith('ni:///sha-256;') ? event.eventID === eventID : null };
 }
 
-module.exports = { eventHash, identity };
+// Key-sorted canonical JSON used for content fingerprints (opt-in
+// contentKeyOrder). This is deliberately separate from eventHash, which
+// canonicalizes CBV vocabulary and identifiers for the GS1 Event Hash ID.
+function canonicalJson(value) {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return '[' + value.map(canonicalJson).join(',') + ']';
+  const keys = Object.keys(value).filter(k => value[k] !== undefined).sort();
+  return '{' + keys.map(k => JSON.stringify(k) + ':' + canonicalJson(value[k])).join(',') + '}';
+}
+
+// SHA-256 of the event content with only eventID removed. Renaming eventID
+// therefore leaves the content key unchanged; any other field changes it.
+function contentKey(event) {
+  check(event && typeof event === 'object' && !Array.isArray(event), 'event', 'expected an event object');
+  const { eventID, ...rest } = event;
+  return createHash('sha256').update(canonicalJson(rest)).digest('hex');
+}
+
+module.exports = { eventHash, identity, canonicalJson, contentKey };

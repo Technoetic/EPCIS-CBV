@@ -18,8 +18,8 @@ const HELP = [
   '  epcis demo [--out new.html]',
   '  epcis validate --file document.json [--file another.json] [--target 1.2 | --cbv compliant|compatible]',
   '  epcis hash --file document.json [--index 0]',
-  '  epcis trace --root URI [--at instant] [--as-of-record-time instant] [--disclosure] (--file document.json ... | DB)',
-  '  epcis query [--where query.json] [--effective] [--disclosure] (--file document.json ... | DB)',
+  '  epcis trace --root URI [--at instant] [--as-of-record-time instant] [--disclosure] [--lead-time] (--file document.json ... | DB)',
+  '  epcis query [--where query.json] [--effective] [--disclosure] [--budget-milestones] (--file document.json ... | DB)',
   '  epcis fold --file document.json ... [--at instant] [--as-of-record-time instant]',
   '  epcis dl translate --value IDENTIFIER --to dl|urn [--gcp-length N] [--gcp-prefix P=L]',
   '  epcis dl validate --value IDENTIFIER [--gcp-length N]',
@@ -35,8 +35,8 @@ const HELP = [
 
 const flags = {
   demo: ['out'], validate: ['file', 'target', 'cbv'], hash: ['file', 'index'],
-  trace: ['file', 'root', 'at', 'as-of-record-time', 'disclosure'],
-  query: ['file', 'where', 'effective', 'disclosure'],
+  trace: ['file', 'root', 'at', 'as-of-record-time', 'disclosure', 'lead-time', 'envelope', 'budget-milestones'],
+  query: ['file', 'where', 'effective', 'disclosure', 'envelope', 'budget-milestones'],
   capture: ['file', 'policy', 'cbv'], serve: ['port', 'cbv'],
 };
 const dbOptions = ['db', 'plant', 'pg-bin'];
@@ -51,7 +51,8 @@ function options(command, args) {
     const arg = args[i];
     const key = arg.slice(2);
     check(arg.startsWith('--') && accepts.includes(key) && !(key in opts), 'epcis', 'invalid or repeated option');
-    if (key === 'effective' || key === 'json' || key === 'disclosure') opts[key] = true;
+    if (key === 'effective' || key === 'json' || key === 'disclosure' || key === 'envelope' ||
+        key === 'budget-milestones' || key === 'lead-time') opts[key] = true;
     else {
       const value = args[++i];
       check(value && !value.startsWith('--'), key, 'value required');
@@ -162,6 +163,8 @@ async function run(argv) {
         /^(EQ_persistentDisposition_|EQ_(bizTransaction|source|destination)_|(GE|LT)_errorDeclaration_Time)/.test(k));
       doc.disclosure = disclosureForLocalQuery(where, matched, resultEvents, {
         effective: !!opts.effective, appliedBy: 'cli+sql', sqlScanLimit: 10000, ignoredBySql,
+        ...(opts.envelope ? { envelope: 'source-advisory' } : {}),
+        ...(opts['budget-milestones'] ? { budgetMilestones: true } : {}),
       });
       return output(doc);
     }
@@ -171,7 +174,9 @@ async function run(argv) {
     const resultEvents = compile(where)(events);
     const doc = queryDocument(h.context, resultEvents);
     if (opts.disclosure) doc.disclosure = disclosureForLocalQuery(where, events, resultEvents,
-      { effective: !!opts.effective });
+      { effective: !!opts.effective,
+        ...(opts.envelope ? { envelope: 'source-advisory' } : {}),
+        ...(opts['budget-milestones'] ? { budgetMilestones: true } : {}) });
     return output(doc);
   }
   const inputDocs = db ? [await db.query({})] : docs;
@@ -179,7 +184,7 @@ async function run(argv) {
   if (command === 'trace') {
     const asOfRecord = opts['as-of-record-time'];
     if (asOfRecord !== undefined) h = foldState(inputDocs, { eventTime: opts.at, recordTime: asOfRecord });
-    const result = trace(h, opts.root, opts.at);
+    const result = trace(h, opts.root, opts.at, { leadTime: opts['lead-time'] === true });
     if (opts.disclosure) {
       result.disclosure = queryWindowDisclosure({
         filtersApplied: [
@@ -192,6 +197,8 @@ async function run(argv) {
         recordWindow: asOfRecord !== undefined ? { at: asOfRecord } : null,
         effective: true, limits: {}, truncated: false, appliedBy: 'cli',
         warnings: h.unresolved?.length ? [{ code: 'UNRESOLVED_CORRECTIONS', eventIDs: h.unresolved }] : [],
+        ...(opts.envelope ? { envelope: 'source-advisory' } : {}),
+        ...(opts['budget-milestones'] ? { budgetMilestones: true } : {}),
       });
     }
     return output(result);

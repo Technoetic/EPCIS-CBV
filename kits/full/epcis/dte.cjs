@@ -22,6 +22,21 @@ function sha256Hex(text) {
   return createHash('sha256').update(text).digest('hex');
 }
 
+const BUDGET_THRESHOLDS = [50, 75, 90, 95];
+
+// Report-only milestone metadata at 50/75/90/95 percent of an existing limit.
+function budgetBlock(limit, used) {
+  if (!Number.isFinite(limit) || limit <= 0 || !Number.isFinite(used) || used < 0) return null;
+  const pct = (used * 100) / limit;
+  const crossed = BUDGET_THRESHOLDS.filter(t => pct >= t);
+  const next = BUDGET_THRESHOLDS.find(t => pct < t) ?? null;
+  return { limit, used, ratio: Number((used / limit).toFixed(6)), crossed, next };
+}
+
+function envelopeWanted(options) {
+  return options && (options.envelope === true || options.envelope === 'source-advisory');
+}
+
 function uriCheck(value, path) {
   check(typeof value === 'string' && value.length > 0 && URL.canParse(value), path,
     'expected an absolute URI', 'InvalidInput');
@@ -102,6 +117,10 @@ function wrapDte(documents, options = {}) {
     check(options.proof !== null && typeof options.proof === 'object' && !Array.isArray(options.proof),
       'proof', 'expected a proof object', 'InvalidInput');
     credential.proof = structuredClone(options.proof);
+  }
+  if (options.budgetMilestones === true) {
+    const budget = budgetBlock(1000, events.length);
+    if (budget) credential.budget = budget;
   }
   return credential;
 }
@@ -228,7 +247,7 @@ function verifyDte(credential, options = {}) {
   }
   const valid = errors.length === 0;
   const proofPresent = credential && typeof credential === 'object' && credential.proof !== undefined;
-  return {
+  const report = {
     profile: 'epcis/dte/0.8-offline', valid, ok: valid, errors, warnings,
     events: valid ? events.map(e => structuredClone(e)) : [],
     subjectCount: Array.isArray(credential?.credentialSubject) ? credential.credentialSubject.length : 0,
@@ -239,6 +258,24 @@ function verifyDte(credential, options = {}) {
     reviewRequired: !valid || proofPresent,
     ...(sourceComparison ? { sourceComparison } : {}),
   };
+  if (options.budgetMilestones === true) {
+    const budget = budgetBlock(1000, report.subjectCount);
+    if (budget) report.budget = budget;
+  }
+  if (envelopeWanted(options)) {
+    const { profile, ok, ...rest } = report;
+    const refs = (Array.isArray(credential?.credentialSubject) ? credential.credentialSubject : [])
+      .map(ev => ({ eventID: ev && typeof ev === 'object' ? ev.eventID ?? null : null,
+        eventTime: ev && typeof ev === 'object' ? ev.eventTime ?? null : null }));
+    return {
+      schema: 'epcis/dte-verify/2.0-source-advisory',
+      source: { count: refs.length, eventRefs: refs },
+      advisory: { kind: 'verification-result', profile, ok, ...rest },
+      summary: { valid: report.valid, errors: report.errors.length, warnings: report.warnings.length,
+        events: report.events.length, digest: 'sha256:' + sha256Hex(canonicalJson(report)) },
+    };
+  }
+  return report;
 }
 
 function extractEvents(credential) {
@@ -334,6 +371,23 @@ function maskEvents(input, options = {}) {
     events: masked, warnings, summary: stats,
   };
   if (options.includeOriginal !== true) delete result.includeOriginal;
+  if (options.budgetMilestones === true) {
+    const budget = budgetBlock(1000, masked.length);
+    if (budget) result.budget = budget;
+  }
+  if (envelopeWanted(options)) {
+    const { schema, summary, budget, ...rest } = result;
+    return {
+      schema: 'epcis/dte-mask/2.0-source-advisory',
+      source: { count: events.length, eventRefs: events.map(ev => ({ eventID: ev.eventID ?? null,
+        eventTime: ev.eventTime ?? null })) },
+      advisory: { kind: 'masked-projection', reviewRequired: warnings.length > 0, ...rest,
+        ...(budget ? { budget } : {}) },
+      summary: { events: stats.events, hashedValues: stats.hashedValues,
+        mappedParties: stats.mappedParties, unmappedParties: stats.unmappedParties,
+        digest: 'sha256:' + sha256Hex(canonicalJson(result)) },
+    };
+  }
   return result;
 }
 
@@ -386,8 +440,9 @@ function collectHashOccurrences(events) {
 
 function verifyConnectivity(maskedInput, candidates, options = {}) {
   const events = Array.isArray(maskedInput?.events) ? maskedInput.events
+    : Array.isArray(maskedInput?.advisory?.events) ? maskedInput.advisory.events
     : Array.isArray(maskedInput) ? maskedInput : collectInputEvents(maskedInput);
-  const tag = options.tag || (maskedInput?.hashTag ?? HASH_TAG);
+  const tag = options.tag || (maskedInput?.hashTag ?? maskedInput?.advisory?.hashTag ?? HASH_TAG);
   const found = collectHashOccurrences(events);
   const list = Array.isArray(candidates) ? candidates : collectIdentifiers(candidates);
   const matches = [], unmatched = [];
@@ -435,5 +490,5 @@ module.exports = {
   CREDENTIAL_CONTEXT, UNTP_CONTEXT, HASH_PREFIX, HASH_TAG,
   wrapDte, verifyDte, extractEvents, credentialContext,
   hashUri, maskEvents, collectIdentifiers, verifyConnectivity,
-  canonicalJson, commitValue, verifyCommitment,
+  canonicalJson, commitValue, verifyCommitment, budgetBlock, BUDGET_THRESHOLDS,
 };

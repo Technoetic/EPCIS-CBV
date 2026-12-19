@@ -31,6 +31,15 @@ EPCIS & CBV 플러그인의 스키마, SQL 함수, 24개 통제 항목(`T01`–`
 - **ISO 13485 & FDA 21 CFR Part 11** — Medical Device Traceability, ALCOA+ Data Integrity, Electronic Signatures (§11.50)
 - **EU Battery Regulation (EU) 2023/1542** — Digital Battery Passport & Long-term Retention Context
 
+## v0.8.0 계보 리드타임·위생 감사·원본/요약 격리·순서 불변성
+
+v0.8.0은 아래 두 공개 자료의 **패턴만** 옵트인(opt-in, 기본 꺼짐) 기능으로 옮겼습니다. 데이터·모델·도구를 내려받거나 실행하지 않으며, 합성 수치는 현장 성능·GS1 인증·제품 적합성 판정이 아닙니다. 두 자료의 핵심 규모(Hydra의 MoE RL 학습·SDK·가상 도구 컨텍스트 압축 자체, via-align의 C++/`mkdssp`/PDB·mmCIF·3D 단백질 정렬과 단백질 전용 상수)는 **범위 밖**으로 남겼습니다.
+
+| 공개 자료 | v0.8.0에 반영한 패턴 | 제외·한계 |
+|---|---|---|
+| [Hydra: Scaling Multi-Agent Reinforcement Learning for Research (Perplexity Frontier Research 기술 리포트 PDF)](https://r2cdn.perplexity.ai/research/perplexity-hydra-1.pdf) · [perplexityai/hydra (Apache-2.0)](https://github.com/perplexityai/hydra) · [`src/step_budget.rs`](https://github.com/perplexityai/hydra/blob/main/src/step_budget.rs) | §3.3 Eq.(4) 병렬 분기의 `max` 임계경로 지연 → `lineageLeadTime`; §4.2·§7.1 누락/인프라 실패와 정책 이탈의 이중 분류·error-as-zero 분모 병기 → `classify`, `hygiene`, `errorAsZero`/`scoreable`; §7.2 정답지 누출 감사와 0점 처리 `clean` 지표 → `leakageAudit`; §3.2·§7.1 원본과 파생 요약의 분리 → `source`/`advisory`/`summary` 봉투; `step_budget.rs` 50/75/90/95% 마일스톤 → `budgetMilestones` 메타데이터 | 321B MoE 비동기 RL 학습·GPU 규모·SPACE 샌드박스·QuickJS Code Mode·피어 보드·대화 압축 자체·미러 차단 목록·호출 시간 선형 모델·예산 소진 시 강제 도구 비활성화는 구현하지 않았습니다. 예산은 보고 메타데이터만 추가하며 절단·종료 코드를 바꾸지 않습니다. |
+| [anthropics/via-align (Apache-2.0)](https://github.com/anthropics/via-align) · [README.md](https://github.com/anthropics/via-align/blob/main/README.md) · [METHODS.md](https://github.com/anthropics/via-align/blob/main/METHODS.md) | “How to read a hit”의 `score`·`z` 두 축 분리와 불일치 경고·3단계 밴드 → `scoreAxes`(로컬 `m(L)` 보간, 표본 부족 시 `unknown`); “Other chains adjust the alignment”의 제3자 경유(`A → C → B`) 약한 링크(`min`) 투표·하락 상한 가드·`--adjust off` → `lotCooccurrence adjust`(기본 꺼짐, 링크 강도 Jaccard); “Reading structures”의 내용 기반 순서 → `contentKeyOrder`; “The table”의 절단 비단조성 → `truncationMonotonicity` 관찰 블록 | C++ 바이너리·`mkdssp` 의존성, PDB/mmCIF 파싱, 3D 단백질 정렬, 단백질 전용 `m(L)` 표(22.2/79.5/145.3/212.0)와 밴드 상수(20/12), 링크 `+3`·상위 32/16 고정값은 이식하지 않았습니다. 합성 12건은 길이 구간이 하나라 `z`·밴드는 보정되지 않은 상태로 남습니다. 2-hop 제안은 인과·오염의 증거가 아닙니다. |
+
 ## v0.6.0 식별자 변환·바이템포럴 폴딩·공개 투영·오프라인 계약
 
 아래 표는 v0.6.0에서 추가한 오프라인 도구의 공개 근거와 적용 범위를 구분합니다. 무거운 외부 인프라(ZK 증명기, 영속 Knowledge Graph, 트리플스토어, 외부 서비스)는 가짜 구현 없이 연구·로드맵 항목으로만 남겼습니다.

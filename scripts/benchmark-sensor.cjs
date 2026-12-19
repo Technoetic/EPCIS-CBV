@@ -2,9 +2,11 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { sensorTraceAnomaly } = require('../kits/full/epcis/contracts.cjs');
+const { canonicalJson } = require('../kits/full/epcis/dte.cjs');
 const { readJSON } = require('../kits/full/epcis/input.cjs');
 
 const template = readJSON(path.join(__dirname, '../kits/full/examples/epcis/cold-chain.json'));
@@ -22,6 +24,7 @@ const ratio = (n, d) => d ? rounded(n / d) : null;
 const overlap = (a, b) => a.start <= b.end && b.start <= a.end;
 const iso = t => new Date(epoch + t * minute).toISOString();
 const at = t => (Date.parse(t) - epoch) / minute;
+const sha256 = text => crypto.createHash('sha256').update(text).digest('hex');
 
 function synthetic(kind, seed) {
   let state = seed;
@@ -68,14 +71,16 @@ function toDocument(points) {
   };
 }
 
-function knn(points, threshold, excludeOverlappingNeighbors) {
-  if (!points.length) return { alerts: [], scored: false, timeGaps: 0 };
-  const result = sensorTraceAnomaly([toDocument(points)], { threshold, excludeOverlappingNeighbors });
+function knn(points, threshold, excludeOverlappingNeighbors, extra = {}) {
+  if (!points.length) return { alerts: [], scored: false, timeGaps: 0, unscoredReason: 'insufficient' };
+  const result = sensorTraceAnomaly([toDocument(points)], { threshold, excludeOverlappingNeighbors, ...extra });
   return {
     alerts: result.anomalies.filter(x => x.reason === 'KNN_DISTANCE')
       .map(x => ({ start: at(x.interval.start), end: at(x.interval.end) })),
     scored: !result.insufficient,
     timeGaps: result.anomalies.filter(x => x.reason === 'TIME_GAP').length,
+    unscoredReason: result.insufficient ? (result.series[0]?.status ?? 'insufficient') : null,
+    ...(extra.scoreAxes ? { scoreAxes: result.scoreAxes ?? null } : {}),
   };
 }
 
@@ -93,7 +98,8 @@ function mad(points, threshold) {
       else { active = { start: t, end: t }; alerts.push(active); }
     } else active = null;
   }
-  return { alerts, scored: points.length > window, timeGaps: null };
+  return { alerts, scored: points.length > window, timeGaps: null,
+    unscoredReason: points.length > window ? null : 'insufficient' };
 }
 
 const methods = {
@@ -101,6 +107,9 @@ const methods = {
   'knn-current-tuned': { thresholds: [1.75, 2, 2.5, 3, 3.5, 4], run: (p, t) => knn(p, t, false) },
   'knn-no-overlap': { thresholds: [1.75, 2, 2.5, 3, 3.5, 4], run: (p, t) => knn(p, t, true) },
   'rolling-median-mad': { thresholds: [2, 2.5, 3, 3.5, 4, 5], run: mad },
+  // Report-only two-axis (score + z) comparison; same threshold and alerts as
+  // knn-current-default. It never changes threshold selection for other methods.
+  'knn-score-z': { thresholds: [2.5], reportOnly: true, run: (p, t) => knn(p, t, false, { scoreAxes: true }) },
 };
 
 function replay(fixture, run, threshold) {
@@ -123,21 +132,42 @@ function replay(fixture, run, threshold) {
 
 function evaluate(fixtures, run, threshold, withReplay = false) {
   let labelCount = 0, caught = 0, falseAlerts = 0, alertCount = 0, scoredShipments = 0;
+  let scoreableLabels = 0, scoreableCaught = 0, scoreableFalseAlerts = 0, scoreableAlertCount = 0;
+  let timeGapWarnings = 0, unscoredShipments = 0, insufficientShipments = 0;
+  let nonTargetShipments = 0, nonTargetFalseAlerts = 0;
   const detections = [];
   const byShipment = fixtures.map(f => {
     const result = run(f.points, threshold);
     const localCaught = f.labels.filter(l => result.alerts.some(a => overlap(a, l))).length;
     const localFalse = result.alerts.filter(a => !f.labels.some(l => overlap(a, l))).length;
+    const unscoredReason = result.scored ? null : (result.unscoredReason ?? 'insufficient');
     labelCount += f.labels.length;
     caught += localCaught;
     falseAlerts += localFalse;
     alertCount += result.alerts.length;
     scoredShipments += Number(result.scored);
+    timeGapWarnings += result.timeGaps || 0;
+    if (!result.scored) {
+      unscoredShipments++;
+      if (unscoredReason === 'insufficient') insufficientShipments++;
+    } else {
+      scoreableLabels += f.labels.length;
+      scoreableCaught += localCaught;
+      scoreableFalseAlerts += localFalse;
+      scoreableAlertCount += result.alerts.length;
+    }
+    if (!f.labels.length) {
+      nonTargetShipments++;
+      nonTargetFalseAlerts += localFalse;
+    }
     const replayResult = withReplay ? replay(f, run, threshold) : undefined;
     if (replayResult) detections.push(...replayResult);
     return {
       id: f.id, kind: f.kind, scored: result.scored, timeGapWarnings: result.timeGaps,
-      labelCount: f.labels.length, caught: localCaught, falseAlerts: localFalse, ...(withReplay ? { replay: replayResult } : {}),
+      unscoredReason,
+      class: !result.scored ? 'data_gap' : (f.labels.length ? 'deviation' : 'none'),
+      labelCount: f.labels.length, caught: localCaught, falseAlerts: localFalse,
+      ...(withReplay ? { replay: replayResult } : {}),
     };
   });
   const delays = detections.map(x => x.delayMinutes).filter(n => n !== null);
@@ -153,6 +183,26 @@ function evaluate(fixtures, run, threshold, withReplay = false) {
         medianDetectionDelayMinutes: median(delays),
       },
     } : {}),
+    // Hydra-style hygiene split: data gaps (missing/infra) are not deviations.
+    hygiene: {
+      missingData: { timeGapWarnings, unscoredShipments, insufficientShipments },
+      deviation: { labels: labelCount, caught, missed: labelCount - caught },
+      nonTarget: { shipments: nonTargetShipments, falseAlerts: nonTargetFalseAlerts },
+    },
+    // Error-as-zero keeps every shipment and label in the denominator; the
+    // scoreable view excludes unscored shipments from both denominators.
+    errorAsZero: {
+      intervalRecall: ratio(caught, labelCount),
+      alertOverlapPrecision: ratio(alertCount - falseAlerts, alertCount),
+      falseAlertsPerShipment: ratio(falseAlerts, fixtures.length),
+      denominatorLabels: labelCount, denominatorShipments: fixtures.length,
+    },
+    scoreable: {
+      intervalRecall: ratio(scoreableCaught, scoreableLabels),
+      alertOverlapPrecision: ratio(scoreableAlertCount - scoreableFalseAlerts, scoreableAlertCount),
+      falseAlertsPerShipment: ratio(scoreableFalseAlerts, scoredShipments),
+      denominatorLabels: scoreableLabels, denominatorShipments: scoredShipments,
+    },
     byShipment,
   };
 }
@@ -191,23 +241,208 @@ function readExternal(file) {
   });
 }
 
-function benchmark(external = []) {
+// ---------------------------------------------------------------------------
+// Leakage / contamination audit for external labeled.json fixtures
+// ---------------------------------------------------------------------------
+
+function pointsFingerprint(points) {
+  return sha256(canonicalJson(points.map(p => ({ t: p.t, value: rounded(p.value) }))));
+}
+function labelFingerprint(labels) {
+  return sha256(canonicalJson(labels.map(l => ({ start: l.start, end: l.end }))));
+}
+function windowFingerprints(points, size = 8) {
+  const out = new Set();
+  if (points.length < size) return out;
+  const norm = points.map(p => ({ t: p.t, value: rounded(p.value) }));
+  for (let i = 0; i + size <= points.length; i++) out.add(sha256(canonicalJson(norm.slice(i, i + size))));
+  return out;
+}
+
+function leakageAudit(external, methodEntryByName) {
+  const synthetic = [...calibration, ...heldout];
+  const synInfo = synthetic.map(f => ({ id: f.id, series: pointsFingerprint(f.points),
+    label: labelFingerprint(f.labels), windows: windowFingerprints(f.points) }));
+  const extInfo = external.map(f => ({ id: f.id, series: pointsFingerprint(f.points),
+    label: labelFingerprint(f.labels), windows: windowFingerprints(f.points) }));
+  const matches = [];
+  const flagged = new Set();
+  const byFlag = {};
+  const addMatch = (fixture, flag, against) => {
+    matches.push({ fixture, flag, against });
+    flagged.add(fixture);
+    byFlag[flag] = (byFlag[flag] || 0) + 1;
+  };
+  for (let i = 0; i < extInfo.length; i++) {
+    const e = extInfo[i];
+    const synDup = synInfo.find(s => s.series === e.series);
+    if (synDup) addMatch(e.id, 'EXACT_DUPLICATE_SYNTHETIC', synDup.id);
+    else {
+      const synWin = synInfo.find(s => [...e.windows].some(w => s.windows.has(w)));
+      if (synWin) addMatch(e.id, 'PREFIX_OVERLAP_SYNTHETIC', synWin.id);
+    }
+    const extDup = extInfo.slice(0, i).find(o => o.series === e.series);
+    if (extDup) addMatch(e.id, 'DUPLICATE_EXTERNAL', extDup.id);
+    else if (!synDup) {
+      const extWin = extInfo.slice(0, i).find(o => [...e.windows].some(w => o.windows.has(w)));
+      if (extWin) addMatch(e.id, 'SHARED_WINDOW_BETWEEN_FIXTURES', extWin.id);
+    }
+  }
+  const cleanFor = (run, threshold) => {
+    let caught = 0, falseAlerts = 0, alertCount = 0, labelCount = 0;
+    for (const f of external) {
+      labelCount += f.labels.length;
+      if (flagged.has(f.id)) continue; // kept in denominator, scored zero
+      const result = run(f.points, threshold);
+      caught += f.labels.filter(l => result.alerts.some(a => overlap(a, l))).length;
+      const localFalse = result.alerts.filter(a => !f.labels.some(l => overlap(a, l))).length;
+      falseAlerts += localFalse;
+      alertCount += result.alerts.length;
+    }
+    return {
+      intervalRecall: ratio(caught, labelCount),
+      alertOverlapPrecision: ratio(alertCount - falseAlerts, alertCount),
+      falseAlertsPerShipment: ratio(falseAlerts, external.length),
+      denominatorFixtures: external.length, denominatorLabels: labelCount,
+    };
+  };
+  const cleanByMethod = {};
+  for (const [name, entry] of Object.entries(methodEntryByName)) {
+    cleanByMethod[name] = cleanFor(entry.run, entry.threshold);
+  }
+  const clean = cleanByMethod['knn-current-default'] ?? cleanByMethod[Object.keys(cleanByMethod)[0]] ?? null;
   return {
+    schema: 'epcis/sensor-leakage-audit/1.0',
+    externalFixtures: external.length,
+    flaggedFixtures: flagged.size,
+    flaggedRate: ratio(flagged.size, external.length),
+    byFlag, matches, clean, cleanByMethod,
+    note: 'Deterministic hygiene signal, not a security boundary; changing one value evades it. Flagged fixtures remain in denominators and score zero in clean metrics.',
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Two-axis (score + z) observation block (via-align pattern, report only)
+// ---------------------------------------------------------------------------
+
+function scoreAxesObservation(external) {
+  let calibrationSamples = 0;
+  const buckets = new Set();
+  for (const f of calibration) {
+    const r = sensorTraceAnomaly([toDocument(f.points)], { threshold: 2.5, scoreAxes: true });
+    const ax = r.series[0]?.axes;
+    if (ax) { calibrationSamples += ax.scoredWindows || 0; buckets.add(ax.L); }
+  }
+  let disagreementCases = 0, compared = 0, fixtures = 0;
+  for (const f of [...heldout, ...external]) {
+    const r = sensorTraceAnomaly([toDocument(f.points)], { threshold: 2.5, scoreAxes: true });
+    fixtures++;
+    if (r.scoreAxes?.disagreement) disagreementCases++;
+    compared += r.scoreAxes?.compared || 0;
+  }
+  return {
+    schema: 'epcis/sensor-score-axes-observation/1.0',
+    method: 'knn-score-z', threshold: 2.5, fixtures,
+    disagreementCases, compared,
+    calibrationSamples, lengthBuckets: buckets.size,
+    calibrated: false, uncalibrated: true,
+    note: 'Synthetic fixtures share one series length, so local m(L) calibration (>=20 samples across >=2 lengths) is not met; z and score bands stay uncalibrated.',
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Truncation non-monotonicity sweep (observation only, not a gate)
+// ---------------------------------------------------------------------------
+
+function alertIntervals(points, options) {
+  const r = sensorTraceAnomaly([toDocument(points)], options);
+  return r.anomalies.filter(x => x.reason === 'KNN_DISTANCE')
+    .map(x => at(x.interval.start) + ':' + at(x.interval.end)).sort();
+}
+
+function truncationMonotonicity(external) {
+  const fixtures = [...heldout, ...external];
+  const counts = { checks: 0, nonMonotone: 0, byParameter: {} };
+  const cases = [];
+  const record = (fixture, parameter, from, to, before, after) => {
+    counts.checks++;
+    if (!counts.byParameter[parameter]) counts.byParameter[parameter] = { checks: 0, nonMonotone: 0 };
+    counts.byParameter[parameter].checks++;
+    const beforeSet = new Set(before);
+    const added = after.filter(x => !beforeSet.has(x));
+    const afterSet = new Set(after);
+    const removed = before.filter(x => !afterSet.has(x));
+    if (!added.length && !removed.length) return;
+    // Non-monotone: a narrower configuration introduces an alert interval that
+    // the wider configuration did not have (for example because the median
+    // normalization changes with the call scope).
+    if (!added.length) return;
+    counts.nonMonotone++;
+    counts.byParameter[parameter].nonMonotone++;
+    if (cases.length < 200) cases.push({ fixture, parameter, from, to,
+      before: before.length, after: after.length,
+      added: added.slice(0, 8), removed: removed.slice(0, 8) });
+  };
+  for (const f of fixtures) {
+    const full = f.points;
+    const fullAlerts = alertIntervals(full, {});
+    const lengths = [full.length, 48, 32, 24, 16]
+      .filter((L, i, arr) => L <= full.length && L >= 4 && (i === 0 || L < arr[i - 1]));
+    let prev = { L: full.length, alerts: fullAlerts };
+    for (const L of lengths.slice(1)) {
+      const cur = alertIntervals(full.slice(0, L), {});
+      record(f.id, 'prefixLength', prev.L, L, prev.alerts, cur);
+      prev = { L, alerts: cur };
+    }
+    const byK = [1, 2, 3].map(k => ({ k, alerts: alertIntervals(full, { k }) }));
+    for (let i = 1; i < byK.length; i++) {
+      record(f.id, 'k', byK[i - 1].k, byK[i].k, byK[i - 1].alerts, byK[i].alerts);
+    }
+    const byWindow = [2, 3, 4].map(w => ({ w, alerts: alertIntervals(full, { windowSize: w }) }));
+    for (let i = 1; i < byWindow.length; i++) {
+      record(f.id, 'windowSize', byWindow[i - 1].w, byWindow[i].w, byWindow[i - 1].alerts, byWindow[i].alerts);
+    }
+    record(f.id, 'step', 1, 2, alertIntervals(full, { step: 1 }), alertIntervals(full, { step: 2 }));
+    record(f.id, 'excludeOverlappingNeighbors', false, true,
+      alertIntervals(full, { excludeOverlappingNeighbors: false }),
+      alertIntervals(full, { excludeOverlappingNeighbors: true }));
+  }
+  return {
+    schema: 'epcis/sensor-truncation-monotonicity/1.0',
+    sweep: { k: [1, 2, 3], windowSize: [2, 3, 4], step: [1, 2],
+      prefixLengths: ['full', 48, 32, 24, 16], excludeOverlappingNeighbors: [false, true] },
+    counts, nonMonotoneCases: cases,
+    note: 'Observation only. Median normalization depends on the call scope (window, root, k, step), so a partial window is not a prefix of the full-window result. Default detection values are unchanged.',
+  };
+}
+
+function benchmark(external = []) {
+  const entries = Object.entries(methods);
+  const built = {};
+  for (const [name, method] of entries) {
+    const best = choose(calibration, method);
+    built[name] = { run: method.run, threshold: best.threshold, value: {
+      threshold: best.threshold,
+      calibration: best.m,
+      syntheticHoldout: evaluate(heldout, method.run, best.threshold, true),
+      ...(external.length ? { externalHoldout: evaluate(external, method.run, best.threshold, true) } : {}),
+    } };
+  }
+  const result = {
     schema: 'epcis/sensor-benchmark/1.0',
     units: { time: 'minutes', syntheticTemperature: 'CEL' },
     calibrationShipments: calibration.map(f => f.id),
     holdoutShipments: heldout.map(f => f.id),
     note: 'Relative anomaly alerts are not physical product or regulatory determinations.',
-    methods: Object.fromEntries(Object.entries(methods).map(([name, method]) => {
-      const best = choose(calibration, method);
-      return [name, {
-        threshold: best.threshold,
-        calibration: best.m,
-        syntheticHoldout: evaluate(heldout, method.run, best.threshold, true),
-        ...(external.length ? { externalHoldout: evaluate(external, method.run, best.threshold, true) } : {}),
-      }];
-    })),
+    methods: Object.fromEntries(entries.map(([name]) => [name, built[name].value])),
   };
+  if (external.length) {
+    result.leakageAudit = leakageAudit(external, Object.fromEntries(entries.map(([name]) =>
+      [name, { run: built[name].run, threshold: built[name].threshold }])));
+  }
+  result.scoreAxes = scoreAxesObservation(external);
+  result.truncationMonotonicity = truncationMonotonicity(external);
+  return result;
 }
 
 if (require.main === module) {
@@ -224,4 +459,5 @@ if (require.main === module) {
     process.exitCode = 1;
   }
 }
-module.exports = { benchmark, evaluate, knn, mad, readExternal, replay, synthetic, toDocument };
+module.exports = { benchmark, evaluate, knn, mad, readExternal, replay, synthetic, toDocument,
+  leakageAudit, truncationMonotonicity, scoreAxesObservation };

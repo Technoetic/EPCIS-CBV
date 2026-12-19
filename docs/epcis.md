@@ -302,6 +302,30 @@ node scripts/epcis.cjs query --file kits/full/examples/epcis/r7.json --where kit
 - `queryWindowDisclosure`: `query --disclosure`와 `trace --disclosure`가 기존 응답 구조를 유지한 채 최상위 `disclosure` 객체를 추가합니다. 적용 필터, 정렬, 시간 창, `eventCountLimit` 절단·생략 수, 경고(`LIMIT_APPLIED` 등)를 기록합니다. 플래그를 생략하면 기존과 바이트 단위로 같은 출력입니다.
 - `sensorTraceAnomaly`: `sensorElementList`의 수치 시계열을 z-score 정규화한 슬라이딩 창으로 k-NN 거리(유클리드/DTW)를 계산합니다. `UNIT_GAP`, `TIME_GAP`, `KNN_DISTANCE` 구간을 점수화하고 표본이 부족하면 `insufficient: true`로 점수를 만들지 않습니다. 통계 신호이며 물리적 부적합 판정이 아닙니다.
 
+#### v0.8.0 옵트인 계약: 리드타임·위생·봉투·두 축 점수·2-hop 조정·순서 불변성
+
+기존 명령·기본 출력·종료 코드는 그대로입니다. 아래 기능은 모두 opt-in 플래그를 준 경우에만 추가됩니다.
+
+```sh
+node scripts/epcis.cjs trace --file r7.json --root <URI> --lead-time
+node scripts/epcis.cjs contracts lineageLeadTime --file lead.json --root <URI> [--as-of-record-time instant]
+node scripts/epcis.cjs contracts sensorTraceAnomaly --file sensor.json --classify --score-axes \
+  [--score-band-high 20 --score-band-medium 12 --calibration samples.json] --envelope
+node scripts/epcis.cjs contracts lotCooccurrence --file r7.json --adjust [--adjust-max-rank-drop 1]
+node scripts/epcis.cjs fold --file r7.json --content-key-order
+node scripts/epcis.cjs query --file r7.json --where q.json --disclosure --budget-milestones --envelope
+node scripts/epcis.cjs dte verify --file cred.json --source r7.json --envelope --budget-milestones
+```
+
+- **`lineageLeadTime` / `trace --lead-time`**: 변환 그룹(`process:`/`event:`)의 기간은 그룹 내 사건의 `[최초 eventTime, 최종 eventTime]`이며 사건이 하나뿐인 변환은 기간 0입니다. 루트 자원에서 출발한 병렬 분기는 `max`, 직렬 구간은 합으로 누적해 `schema: epcis/lineage-lead-time/1.0` 결과(`root`, `complete`, `leadTimeMinutes`, `criticalPath[]`, `parallel{branches,slowestBranch}`, `missing[]`)를 냅니다. 시점 폴딩에서 보이지 않는 사건(`NOT_YET_RECORDED`·`UNKNOWN_RECORD_TIME`·`absentOriginals`·`unresolvedDetails`)이나 미해결 정정이 있으면 기간을 0이나 추정값으로 채우지 않고 `complete:false`, `leadTimeMinutes:null`로 닫습니다(명시적 `--at`으로 제외된 `AFTER_EVENT_TIME`은 누락으로 보지 않음). 이 값은 기록된 사건 시각의 차이이며 물리적 경과 시간의 계측이 아닙니다.
+- **`classify`**: `sensorTraceAnomaly`의 각 이상 항목에 사유 문자열을 바꾸지 않고 `class`만 파생합니다(`TIME_GAP`·`UNIT_GAP`·미채점 `data_gap`, `KNN_DISTANCE` `deviation`). `classification`에 건수 요약이 붙습니다.
+- **`envelope: "source-advisory"` (`--envelope`)**: 네 계약과 `dte mask`/`dte verify` 결과를 `schema`(예: `epcis/sensor-trace-anomaly/2.0-source-advisory`), `source`(원본 사건 참조 또는 입력), `advisory`(파생 통계·검증 결과·제안), `summary`(건수와 `sha256:` 지문) 봉투로 분리합니다. 원본 사건은 재작성하지 않으며 `dte verify --source`의 `EVENT_MODIFIED` 탐지는 봉투에서도 `advisory.errors`에 그대로 나타납니다.
+- **`budgetMilestones`**: `queryWindowDisclosure`의 `disclosure`와 `dte wrap`/`verify`에 기존 한도 대비 사용량(`{limit, used, ratio, crossed, next}`)을 50/75/90/95% 경계 포함으로 보고합니다. 교차 시 `BUDGET_MILESTONE_50` 같은 경고를 남기지만 반환 건수·절단·종료 코드는 바꾸지 않으며 상태를 저장하지 않습니다.
+- **`scoreAxes` (`--score-axes`)**: `score`는 기존 `kth/median(kth)`이며, `z=(S−m(L))/(0.5·m(L))`는 같은 호출의 채점 창 또는 `calibration` 입력에 `(L, kthDistance)` 표본이 20건 이상·길이 구간 2개 이상일 때만 구간 중앙값 선형 보간으로 계산합니다. 조건을 못 채우면 `z:null`, `band:"unknown"`, `m:null`로 두고 값을 지어내지 않습니다. `scoreBands {high, medium}`를 명시하고 보정된 경우에만 `score+z` 합으로 3단계 밴드를 매기며, 미설정 시 `uncalibrated`입니다. 순위 불일치는 `scoreAxes.disagreement`와 `rankScore`/`rankZ`로만 보고하며 기본 경보·순서는 바꾸지 않습니다. 단백질 도메인 상수(20/12 등)는 이식하지 않았습니다.
+- **`lotCooccurrence adjust` (`--adjust`)**: 기본 꺼짐. 켜면 기존 동시 출현 쌍을 Jaccard 링크 강도로 보고, `a`·`b` 각각의 상위 `maxNeighbors` 이웃에 함께 들어 있는 제3 자원 `c`를 경유한 `A → C → B` 후보의 경로 강도를 `min(w(a,c), w(c,b))`로 계산해 상위 `maxWays` 경로를 투표합니다. `adj=(1−voteWeight)·base+voteWeight·voteShare`이며 순위 하락이 `maxRankDrop`을 넘거나 점수 하락이 `maxScoreDropRatio·max(base)`를 넘으면 조정을 버리고 기존 값을 씁니다(`guardBlocked`). 기존 `pairs`·`anomalies`는 조정 켜짐/꺼짐에서 동일하고 새 `viaProposals`·`adjust` 블록만 추가됩니다. `TRANSITIVE_CAVEAT`: 2-hop 경유 동시 출현은 후보 순위 제안일 뿐 인과·오염의 증거가 아닙니다.
+- **`contentKeyOrder` (`--content-key-order`)**: `eventID`를 제외한 사건 내용의 정규 JSON SHA-256(`contentKey`)으로 같은 시각의 동률을 정리합니다. `foldState`는 `stateDigest`도 `eventTime`+`contentKey` 목록으로 계산해, 같은 내용에 `eventID`만 새로 발급해도 정렬 순서·점수·구간·사유·`stateDigest`가 유지됩니다. `effectiveEventIDs` 같은 식별자 목록은 실제 `eventID`를 그대로 담습니다.
+- **벤치마크**: `hygiene`·`errorAsZero`/`scoreable`·`leakageAudit`(외부 입력 시)·`scoreAxes` 관찰·`truncationMonotonicity` 블록과 `knn-score-z` 비교 메서드는 [센서 벤치마크 안내](sensor-benchmark.md)에 정리했습니다. 중앙값 정규화가 호출 범위에 의존하므로 부분 창 결과는 전체 창 결과의 접두사가 아니며, 합성 수치는 현장 성능·GS1 인증·제품 적합성 판정이 아닙니다.
+
 <a id="scope"></a>
 
 ## 6. 실측 범위
