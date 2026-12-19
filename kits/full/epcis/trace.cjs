@@ -2,7 +2,8 @@
 
 const { check, uri, term, instant, byTime } = require('./profile.cjs');
 
-const { identity } = require('./hash.cjs');
+const { identity, contentKey } = require('./hash.cjs');
+const { foldState } = require('./fold.cjs');
 
 function sides(ev, name) {
   const serials = ev[name + 'EPCList'] || [];
@@ -188,12 +189,13 @@ function statusTargets(ev) {
   return (ev.epcList || []).concat((ev.quantityList || []).map(q => q.epcClass));
 }
 
-function trace(h, root, at) {
+function trace(h, root, at, options = {}) {
   uri(root, 'root');
   check(!h.unresolved.length, 'correctiveEventIDs', 'include the missing corrective events before a recall');
   const until = at === undefined ? null : instant(at, 'at');
   const alerts = [], aliases = [];
   const ids = projection(aliases, alerts);
+  const originalRoot = root;
   root = ids.key(root);
   const flow = graph(root), chronological = graph(root), outputs = new Set([root]);
   const packing = relations(), associations = relations(), transactions = relations();
@@ -209,7 +211,17 @@ function trace(h, root, at) {
     return ev.bizStep && term('BizStep', ev.bizStep) === 'void_shipping' ? 4 : 3;
   };
   const events = h.effective.filter(e => until === null || instant(e.eventTime) <= until).map(ids.normalize)
-    .sort((a, b) => instant(a.eventTime) === instant(b.eventTime) ? priority(a) - priority(b) || byTime(a, b) : byTime(a, b));
+    .sort((a, b) => {
+      const ta = instant(a.eventTime), tb = instant(b.eventTime);
+      if (ta !== tb) return ta < tb ? -1 : 1;
+      const pr = priority(a) - priority(b);
+      if (pr) return pr;
+      if (options.contentKeyOrder === true) {
+        const ka = contentKey(a), kb = contentKey(b);
+        if (ka !== kb) return ka < kb ? -1 : 1;
+      }
+      return byTime(a, b);
+    });
   // An input in a later part of the same transformation can have contributed
   // to a previously recorded output. Report this as a candidate for review.
   for (const ev of events) if (ev.type === 'TransformationEvent') flow.consume(ev);
@@ -309,13 +321,186 @@ function trace(h, root, at) {
   const scope = encountered.has(root) ? [root, ...result.produced, ...result.outputClasses, ...result.contributingInputs] : [];
   const packaging = packing.entries(scope);
   const relevant = [...scope, ...packaging.map(x => x.parent)];
-  return {
+  const out = {
     root, at: at ?? null, observed: encountered.has(root), reviewRequired: alerts.length > 0,
     counts: { produced: result.produced.length, shipped: shipped.size, received: received.size,
       nonConformant: flags.filter(f => f.set.includes('non_conformant')).length },
     ...result, shipped: [...shipped].sort(), received: [...received].sort(), shipments, receipts, voided, flags,
     packaging, associations: associations.entries(relevant), transactions: transactions.entries(relevant), aliases, alerts,
   };
+  if (options.leadTime === true) out.leadTime = lineageLeadTime(h, originalRoot, { ...options, at });
+  return out;
 }
 
-module.exports = { trace };
+// ---------------------------------------------------------------------------
+// lineageLeadTime (opt-in): critical-path lead time over transformation groups
+// ---------------------------------------------------------------------------
+
+function minBig(a, b) { return a < b ? a : b; }
+function maxBig(a, b) { return a > b ? a : b; }
+function roundMinutes(diff) { return Number((Number(diff) / 60000000).toFixed(6)); }
+
+function lineageLeadTime(input, root, options = {}) {
+  uri(root, 'root');
+  const h = Array.isArray(input) ? foldState(input, options.fold || {}) : input;
+  const until = options.at === undefined || options.at === null ? null : instant(options.at, 'at');
+
+  // Fail closed: any record hidden by the fold (other than a deliberate
+  // event-time cutoff) or unresolved correction leaves the lead time unknown.
+  const missingKeys = new Map();
+  const addMissing = (node, reason) => {
+    const key = String(node) + '\u0000' + reason;
+    if (!missingKeys.has(key)) missingKeys.set(key, { node: node ?? null, reason });
+  };
+  if (h.bitemporal) {
+    for (const item of h.bitemporal.ignored || []) {
+      if (item.reason === 'AFTER_EVENT_TIME') continue;
+      addMissing(item.eventID, item.reason);
+    }
+    for (const item of h.bitemporal.unknownRecordTime || []) addMissing(item.eventID, item.reason);
+    for (const item of h.bitemporal.absentOriginalDetails || []) addMissing(item.eventID, item.reason);
+    for (const item of h.bitemporal.unresolvedDetails || []) addMissing(item.correctiveEventID, item.reason);
+  }
+  for (const id of h.unresolved || []) addMissing(id, 'UNRESOLVED_CORRECTION');
+  const missing = [...missingKeys.values()].sort((a, b) =>
+    compareText(String(a.node ?? ''), String(b.node ?? '')) || compareText(a.reason, b.reason));
+  const incomplete = entries => ({
+    schema: 'epcis/lineage-lead-time/1.0', root, complete: false,
+    leadTimeMinutes: null, criticalPath: [],
+    parallel: { branches: 0, slowestBranch: null }, missing: entries,
+  });
+  if (missing.length) return incomplete(missing);
+
+  const events = (h.effective || []).filter(e => until === null || instant(e.eventTime) <= until);
+  const groups = new Map();
+  for (const ev of events) {
+    if (ev.type !== 'TransformationEvent') continue;
+    const id = ev.transformationID ? 'process:' + ev.transformationID : 'event:' + ev.eventID;
+    if (!groups.has(id)) {
+      groups.set(id, { id, events: [], input: new Set(), output: new Set(), times: [] });
+    }
+    const g = groups.get(id);
+    g.events.push(ev.eventID);
+    g.times.push(instant(ev.eventTime));
+    for (const x of ev.inputEPCList || []) g.input.add(x);
+    for (const q of ev.inputQuantityList || []) g.input.add(q.epcClass);
+    for (const x of ev.outputEPCList || []) g.output.add(x);
+    for (const q of ev.outputQuantityList || []) g.output.add(q.epcClass);
+  }
+  for (const g of groups.values()) {
+    g.events.sort();
+    g.start = g.times.reduce(minBig);
+    g.end = g.times.reduce(maxBig);
+  }
+  const producerOf = new Map(), consumerOf = new Map();
+  const push = (map, key, value) => {
+    if (!map.has(key)) map.set(key, new Set());
+    map.get(key).add(value);
+  };
+  for (const g of groups.values()) {
+    for (const r of g.input) push(consumerOf, r, g.id);
+    for (const r of g.output) push(producerOf, r, g.id);
+  }
+  // Reachable transformation groups from the root resource.
+  const reachable = new Set();
+  const seenResources = new Set([root]);
+  const queue = [root];
+  for (let qi = 0; qi < queue.length; qi++) {
+    for (const gid of consumerOf.get(queue[qi]) || []) {
+      if (reachable.has(gid)) continue;
+      reachable.add(gid);
+      for (const out of groups.get(gid).output) {
+        if (!seenResources.has(out)) { seenResources.add(out); queue.push(out); }
+      }
+    }
+  }
+  if (!reachable.size) return incomplete([{ node: root, reason: 'NO_TRANSFORMATION_PATH' }]);
+  const reachList = [...reachable].sort(compareText).map(id => groups.get(id));
+  // Root availability: earliest start among reachable groups consuming it.
+  const rootConsumers = reachList.filter(g => g.input.has(root));
+  const rootReady = rootConsumers.reduce((t, g) => t === null || g.start < t ? g.start : t, null);
+  if (rootReady === null) return incomplete([{ node: root, reason: 'NO_TRANSFORMATION_PATH' }]);
+  // A resource is ready when the last reachable producer finishes; raw inputs
+  // without a producer are available when the consuming group starts.
+  const readyOf = resource => {
+    if (resource === root) return rootReady;
+    const producers = [...(producerOf.get(resource) || [])].filter(id => reachable.has(id));
+    if (!producers.length) return null;
+    return producers.reduce((t, id) => t === null || groups.get(id).end > t ? groups.get(id).end : t, null);
+  };
+  const criticalInput = g => {
+    let best = null, bestT = null;
+    for (const r of [...g.input].sort(compareText)) {
+      const t = readyOf(r);
+      const at = t === null ? g.start : t;
+      if (best === null || at > bestT) { best = r; bestT = at; }
+    }
+    return { resource: best, ready: bestT === null ? g.start : bestT };
+  };
+  let terminal = null;
+  for (const g of reachList) {
+    if (terminal === null || g.end > terminal.end || (g.end === terminal.end && g.id < terminal.id)) terminal = g;
+  }
+  const leadTimeMinutes = roundMinutes(terminal.end - rootReady);
+  // Critical path chain: follow the slowest producing branch back to the root.
+  const chain = [];
+  const visited = new Set();
+  let current = terminal;
+  while (current && !visited.has(current.id)) {
+    visited.add(current.id);
+    const crit = criticalInput(current);
+    const from = crit.resource;
+    const to = [...current.output].sort(compareText)[0] ?? null;
+    chain.push({ node: current.id, from, to,
+      minutes: roundMinutes(current.end - crit.ready),
+      durationMinutes: roundMinutes(current.end - current.start) });
+    if (from === null) break;
+    const producers = [...(producerOf.get(from) || [])].filter(id => reachable.has(id) && !visited.has(id));
+    if (!producers.length) break;
+    current = producers.map(id => groups.get(id))
+      .sort((a, b) => (a.end > b.end ? -1 : a.end < b.end ? 1 : compareText(a.id, b.id)))[0];
+  }
+  chain.reverse();
+  // Latest downstream finish for each reachable group (memo, cycle-safe).
+  const downstreamEnd = new Map();
+  const finishMemo = new Map();
+  const downstreamOf = g => {
+    if (downstreamEnd.has(g.id)) return downstreamEnd.get(g.id);
+    if (finishMemo.has(g.id)) return finishMemo.get(g.id); // cycle guard
+    finishMemo.set(g.id, g.end);
+    let latest = g.end;
+    for (const out of g.output) {
+      for (const next of consumerOf.get(out) || []) {
+        if (!reachable.has(next)) continue;
+        const ng = groups.get(next);
+        if (ng.id === g.id) continue;
+        const d = downstreamOf(ng);
+        if (d > latest) latest = d;
+      }
+    }
+    downstreamEnd.set(g.id, latest);
+    return latest;
+  };
+  // Parallel branches: the resource consumed by the most reachable groups.
+  let branches = 1, slowestBranch = null, branchResource = null;
+  for (const [resource, consumers] of [...consumerOf].sort((a, b) => compareText(a[0], b[0]))) {
+    const list = [...consumers].filter(id => reachable.has(id));
+    if (list.length > branches) {
+      branches = list.length;
+      branchResource = resource;
+      slowestBranch = list.map(id => groups.get(id))
+        .sort((a, b) => {
+          const da = downstreamOf(a), db = downstreamOf(b);
+          return da > db ? -1 : da < db ? 1 : compareText(a.id, b.id);
+        })[0].id;
+    }
+  }
+  return {
+    schema: 'epcis/lineage-lead-time/1.0', root, complete: true,
+    leadTimeMinutes, criticalPath: chain,
+    parallel: { branches, slowestBranch, ...(branchResource !== null ? { resource: branchResource } : {}) },
+    missing: [],
+  };
+}
+
+module.exports = { trace, lineageLeadTime };

@@ -16,12 +16,25 @@ const { createHash } = require('node:crypto');
 const { isDeepStrictEqual } = require('node:util');
 const { PINNED, check, byTime, context, instant } = require('./profile.cjs');
 const { validateDocument } = require('./validate.cjs');
+const { contentKey } = require('./hash.cjs');
+
+// Opt-in content-key tie-break: same instant is ordered by SHA-256 of the
+// event content (eventID excluded) so reissued UUIDs do not reorder rows.
+function byTimeContent(a, b) {
+  const diff = instant(a.eventTime) - instant(b.eventTime);
+  if (diff < 0n) return -1;
+  if (diff > 0n) return 1;
+  const ka = contentKey(a), kb = contentKey(b);
+  return ka < kb ? -1 : ka > kb ? 1 : a.eventID < b.eventID ? -1 : a.eventID > b.eventID ? 1 :
+    Number(!!a.errorDeclaration) - Number(!!b.errorDeclaration);
+}
 
 function isoOf(value) {
   return value === null || value === undefined ? null : new Date(Number(value / 1000n)).toISOString();
 }
 
 function foldState(documents, options = {}) {
+  const contentKeyOrder = options.contentKeyOrder === true;
   const eventRaw = options.eventTime ?? options.asOfEventTime ?? options.at;
   const recordRaw = options.recordTime ?? options.asOfRecordTime;
   const eventCutoff = eventRaw === undefined || eventRaw === null ? null : instant(eventRaw, 'asOfEventTime');
@@ -151,9 +164,12 @@ function foldState(documents, options = {}) {
   }
   check(ready.length === rows.size, 'correctiveEventIDs', 'cycle in corrections', 'Conflict');
 
-  raw.sort(byTime);
-  effective.sort(byTime);
-  const digest = createHash('sha256').update(effective.map(e => e.eventID).join('\n')).digest('hex');
+  const order = contentKeyOrder ? byTimeContent : byTime;
+  raw.sort(order);
+  effective.sort(order);
+  const digest = createHash('sha256').update(contentKeyOrder
+    ? effective.map(e => instant(e.eventTime).toString() + '\n' + contentKey(e)).join('\n')
+    : effective.map(e => e.eventID).join('\n')).digest('hex');
   const asOf = { eventTime: eventRaw ?? null, recordTime: recordRaw ?? null };
   return {
     raw, effective, replayed, absentOriginals, unresolved: [...unresolved],
@@ -170,6 +186,7 @@ function foldState(documents, options = {}) {
       ignored, unknownRecordTime, unresolvedDetails, absentOriginalDetails,
       effectiveEventIDs: effective.map(e => e.eventID),
       stateDigest: 'sha256:' + digest,
+      ...(contentKeyOrder ? { contentKeyOrder: true } : {}),
     },
   };
 }

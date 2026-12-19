@@ -1,8 +1,8 @@
 # EPCIS & CBV 설치와 이전
 
-v0.7.0 제품명은 [EPCIS & CBV](https://github.com/Technoetic/EPCIS-CBV)입니다. GS1 EPCIS 2.0과 CBV 2.0을 지원하는 Technoetic의 독립 플러그인입니다.
+v0.8.0 제품명은 [EPCIS & CBV](https://github.com/Technoetic/EPCIS-CBV)입니다. GS1 EPCIS 2.0과 CBV 2.0을 지원하는 Technoetic의 독립 플러그인입니다.
 
-**v0.6.0 이하 사용자**는 같은 저장소에서 v0.7.0으로 플러그인을 갱신하세요. 기존 `epcis@epcis-local` ID와 `epcis` 명령은 유지됩니다. 설치 버전을 고정했다면 새 태그를 지정합니다. 새 세션에서 `cbv` 스킬을 선택하거나 새 버전의 루트에서 `node scripts/epcis.cjs cbv demo`를 실행합니다. DB 이전은 필요 없습니다. [일반 사건 검사](epcis.md#scope)와 [선택하는 CBV 검사](cbv.md)의 차이를 확인하세요.
+**v0.6.0 이하 사용자**는 같은 저장소에서 v0.8.0으로 플러그인을 갱신하세요. 기존 `epcis@epcis-local` ID와 `epcis` 명령은 유지됩니다. 설치 버전을 고정했다면 새 태그를 지정합니다. 새 세션에서 `cbv` 스킬을 선택하거나 새 버전의 루트에서 `node scripts/epcis.cjs cbv demo`를 실행합니다. DB 이전은 필요 없습니다. [일반 사건 검사](epcis.md#scope)와 [선택하는 CBV 검사](cbv.md)의 차이를 확인하세요.
 
 **v0.3.1 이전 설치**에서 다음 항목은 v0.4.0에 바뀌었습니다.
 
@@ -30,7 +30,7 @@ git fetch origin --tags
 ### Codex
 
 ```sh
-codex plugin marketplace add Technoetic/EPCIS-CBV@v0.7.0
+codex plugin marketplace add Technoetic/EPCIS-CBV@v0.8.0
 codex plugin add epcis@epcis-local
 codex plugin list
 ```
@@ -49,7 +49,7 @@ claude plugin list
 
 ### Antigravity CLI
 
-새 [ZIP](https://github.com/Technoetic/EPCIS-CBV/releases/download/v0.7.0/epcis-0.7.0.zip)을 풀고 플러그인 루트에서 `agy plugin install .`과 `agy plugin list`를 실행합니다. 이전 ID가 함께 보이면 `agy plugin disable pg-traceability`로 비활성화합니다.
+새 [ZIP](https://github.com/Technoetic/EPCIS-CBV/releases/download/v0.8.0/epcis-0.8.0.zip)을 풀고 플러그인 루트에서 `agy plugin install .`과 `agy plugin list`를 실행합니다. 이전 ID가 함께 보이면 `agy plugin disable pg-traceability`로 비활성화합니다.
 
 <a id="cli"></a>
 

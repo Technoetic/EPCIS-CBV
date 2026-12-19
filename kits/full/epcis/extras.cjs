@@ -14,7 +14,7 @@ const {
 } = require('./dte.cjs');
 const {
   queryWindowDisclosure, disclosureForLocalQuery,
-  lotCooccurrence, identifierRetirementChain, sensorTraceAnomaly,
+  lotCooccurrence, identifierRetirementChain, sensorTraceAnomaly, lineageLeadTime,
 } = require('./contracts.cjs');
 
 function output(value) {
@@ -115,11 +115,12 @@ function runDl(args) {
 
 function runFold(args) {
   const { opts, reps } = parseArgs(args, {
-    values: ['file', 'at', 'as-of-record-time'], bools: ['json'], repeat: ['file'],
+    values: ['file', 'at', 'as-of-record-time'], bools: ['json', 'content-key-order'], repeat: ['file'],
   });
   const files = reps.file || [];
   const docs = readFiles(files).map(x => x.doc);
-  const folded = foldState(docs, { eventTime: opts.at, recordTime: opts['as-of-record-time'] });
+  const folded = foldState(docs, { eventTime: opts.at, recordTime: opts['as-of-record-time'],
+    ...(opts['content-key-order'] ? { contentKeyOrder: true } : {}) });
   output({
     profile: 'epcis/fold-state/1.0',
     asOf: folded.asOf,
@@ -146,7 +147,7 @@ function runDte(args) {
   if (sub === 'wrap') {
     const { opts, reps } = parseArgs(rest, {
       values: ['file', 'id', 'issuer', 'issuer-name', 'valid-from', 'valid-until', 'name', 'untp-context'],
-      bools: ['json'], repeat: ['file'],
+      bools: ['json', 'budget-milestones'], repeat: ['file'],
     });
     check(reps.file && reps.file.length, 'file', 'supply 1..16 EPCIS documents', 'InvalidInput');
     check(opts.id, 'id', 'supply --id <credential URI>', 'InvalidInput');
@@ -157,33 +158,38 @@ function runDte(args) {
       id: opts.id, issuer: opts.issuer, issuerName: opts['issuer-name'],
       name: opts.name, validFrom: opts['valid-from'], validUntil: opts['valid-until'],
       untpContext: opts['untp-context'],
+      ...(opts['budget-milestones'] ? { budgetMilestones: true } : {}),
     });
     output(credential);
     return;
   }
   if (sub === 'verify') {
     const { opts, reps } = parseArgs(rest, {
-      values: ['file', 'source'], bools: ['json'], repeat: ['file', 'source'],
+      values: ['file', 'source'], bools: ['json', 'envelope', 'budget-milestones'], repeat: ['file', 'source'],
     });
     const files = reps.file || [];
     readFiles(files, 1, 1);
     const credential = readJSON(files[0]);
     const sourceDocs = reps.source && reps.source.length ? readFiles(reps.source).map(x => x.doc) : undefined;
-    const report = verifyDte(credential, sourceDocs ? { documents: sourceDocs } : {});
+    const report = verifyDte(credential, { ...(sourceDocs ? { documents: sourceDocs } : {}),
+      ...(opts.envelope ? { envelope: 'source-advisory' } : {}),
+      ...(opts['budget-milestones'] ? { budgetMilestones: true } : {}) });
     output(report);
-    if (!report.valid) process.exitCode = 2;
+    if (!report.valid && !(report.summary && report.summary.valid)) process.exitCode = 2;
     return;
   }
   if (sub === 'mask') {
     const { opts, reps } = parseArgs(rest, {
-      values: ['file', 'party-map'], bools: ['json'], repeat: ['file'],
+      values: ['file', 'party-map'], bools: ['json', 'envelope', 'budget-milestones'], repeat: ['file'],
     });
     const files = reps.file || [];
     const docs = readFiles(files).map(x => x.doc);
     const partyMap = opts['party-map'] ? readJSON(opts['party-map']) : {};
     check(partyMap && typeof partyMap === 'object' && !Array.isArray(partyMap), 'party-map',
       'expected a JSON object mapping identifier URI to DID', 'InvalidInput');
-    output(maskEvents(docs, { partyMap }));
+    output(maskEvents(docs, { partyMap,
+      ...(opts.envelope ? { envelope: 'source-advisory' } : {}),
+      ...(opts['budget-milestones'] ? { budgetMilestones: true } : {}) }));
     return;
   }
   if (sub === 'prove') {
@@ -212,12 +218,31 @@ function numberOpt(opts, key) {
 
 function runContracts(args) {
   check(args.length > 0, 'contracts',
-    'use contracts lotCooccurrence|identifierRetirementChain|queryWindowDisclosure|sensorTraceAnomaly', 'InvalidInput');
+    'use contracts lotCooccurrence|identifierRetirementChain|queryWindowDisclosure|sensorTraceAnomaly|lineageLeadTime', 'InvalidInput');
   const name = args[0], rest = args.slice(1);
+  if (name === 'lineageLeadTime' || name === 'criticalPathLeadTime') {
+    const { opts, reps } = parseArgs(rest, {
+      values: ['file', 'root', 'at', 'as-of-record-time'],
+      bools: ['json', 'content-key-order'], repeat: ['file'],
+    });
+    check(opts.root, 'root', 'supply --root <URI>', 'InvalidInput');
+    const docs = readFiles(reps.file || []).map(x => x.doc);
+    const folded = (opts.at !== undefined || opts['as-of-record-time'] !== undefined)
+      ? foldState(docs, { eventTime: opts.at, recordTime: opts['as-of-record-time'],
+        ...(opts['content-key-order'] ? { contentKeyOrder: true } : {}) })
+      : history(docs);
+    output(lineageLeadTime(folded, opts.root, {
+      ...(opts.at !== undefined && opts['as-of-record-time'] === undefined ? { at: opts.at } : {}),
+      ...(opts['content-key-order'] ? { contentKeyOrder: true } : {}),
+    }));
+    return;
+  }
   if (name === 'lotCooccurrence') {
     const { opts, reps } = parseArgs(rest, {
       values: ['file', 'root', 'ge-event-time', 'lt-event-time', 'min-count', 'rare-threshold',
-        'resources', 'at', 'as-of-record-time'], bools: ['json'], repeat: ['file'],
+        'resources', 'at', 'as-of-record-time', 'adjust-max-neighbors', 'adjust-max-ways',
+        'adjust-max-rank-drop', 'adjust-score-drop-ratio', 'adjust-vote-weight'],
+      bools: ['json', 'adjust', 'content-key-order', 'envelope', 'budget-milestones'], repeat: ['file'],
     });
     const docs = readFiles(reps.file || []).map(x => x.doc);
     const window = (opts['ge-event-time'] || opts['lt-event-time'])
@@ -225,19 +250,35 @@ function runContracts(args) {
     const resources = opts.resources ? opts.resources.split(',').map(s => s.trim()).filter(Boolean) : undefined;
     const minCount = numberOpt(opts, 'min-count');
     const rareThreshold = numberOpt(opts, 'rare-threshold');
+    let adjust;
+    if (opts.adjust) {
+      adjust = { enabled: true };
+      for (const [flag, key] of [['adjust-max-neighbors', 'maxNeighbors'], ['adjust-max-ways', 'maxWays'],
+        ['adjust-max-rank-drop', 'maxRankDrop'], ['adjust-score-drop-ratio', 'maxScoreDropRatio'],
+        ['adjust-vote-weight', 'voteWeight']]) {
+        const v = numberOpt(opts, flag);
+        if (v !== undefined) adjust[key] = v;
+      }
+    }
     const result = lotCooccurrence(docs, {
       root: opts.root, window, resources,
       ...(minCount !== undefined ? { minCount } : {}),
       ...(rareThreshold !== undefined ? { rareThreshold } : {}),
+      ...(adjust !== undefined ? { adjust } : {}),
+      ...(opts['content-key-order'] ? { contentKeyOrder: true } : {}),
+      ...(opts.envelope ? { envelope: 'source-advisory' } : {}),
+      ...(opts['budget-milestones'] ? { budgetMilestones: true } : {}),
       ...((opts.at !== undefined || opts['as-of-record-time'] !== undefined)
-        ? { fold: { eventTime: opts.at, recordTime: opts['as-of-record-time'] } } : {}),
+        ? { fold: { eventTime: opts.at, recordTime: opts['as-of-record-time'],
+          ...(opts['content-key-order'] ? { contentKeyOrder: true } : {}) } } : {}),
     });
     output(result);
     return;
   }
   if (name === 'identifierRetirementChain') {
     const { opts, reps } = parseArgs(rest, {
-      values: ['identifier', 'term-group', 'term', 'event-id', 'file'], bools: ['json'], repeat: ['file'],
+      values: ['identifier', 'term-group', 'term', 'event-id', 'file'],
+      bools: ['json', 'envelope'], repeat: ['file'],
     });
     const input = {};
     if (opts.identifier !== undefined) input.identifier = opts.identifier;
@@ -246,13 +287,15 @@ function runContracts(args) {
     check(Object.keys(input).length > 0, 'contracts',
       'supply --identifier, --term or --event-id', 'InvalidInput');
     const docs = reps.file && reps.file.length ? readFiles(reps.file).map(x => x.doc) : [];
-    const result = identifierRetirementChain(input, { documents: docs });
+    const result = identifierRetirementChain(input, { documents: docs,
+      ...(opts.envelope ? { envelope: 'source-advisory' } : {}) });
     output(result);
     return;
   }
   if (name === 'queryWindowDisclosure') {
     const { opts, reps } = parseArgs(rest, {
-      values: ['file', 'where', 'at', 'as-of-record-time'], bools: ['effective', 'json'], repeat: ['file'],
+      values: ['file', 'where', 'at', 'as-of-record-time'],
+      bools: ['effective', 'json', 'envelope', 'budget-milestones'], repeat: ['file'],
     });
     const docs = readFiles(reps.file || []).map(x => x.doc);
     const where = opts.where ? readJSON(opts.where) : {};
@@ -263,15 +306,18 @@ function runContracts(args) {
     const events = opts.effective ? h.effective : h.raw;
     const resultEvents = compile(where)(events);
     const doc = queryDocument(h.context, resultEvents);
-    doc.disclosure = disclosureForLocalQuery(where, events, resultEvents, { effective: !!opts.effective });
+    doc.disclosure = disclosureForLocalQuery(where, events, resultEvents, { effective: !!opts.effective,
+      ...(opts.envelope ? { envelope: 'source-advisory' } : {}),
+      ...(opts['budget-milestones'] ? { budgetMilestones: true } : {}) });
     output(doc);
     return;
   }
   if (name === 'sensorTraceAnomaly') {
     const { opts, reps } = parseArgs(rest, {
       values: ['file', 'root', 'ge-event-time', 'lt-event-time', 'window-size', 'step', 'k',
-        'distance', 'normalize', 'min-points', 'threshold', 'time-gap-factor', 'at', 'as-of-record-time'],
-      bools: ['json'], repeat: ['file'],
+        'distance', 'normalize', 'min-points', 'threshold', 'time-gap-factor', 'at', 'as-of-record-time',
+        'score-band-high', 'score-band-medium', 'calibration'],
+      bools: ['json', 'classify', 'score-axes', 'content-key-order', 'envelope'], repeat: ['file'],
     });
     const docs = readFiles(reps.file || []).map(x => x.doc);
     const window = (opts['ge-event-time'] || opts['lt-event-time'])
@@ -281,12 +327,24 @@ function runContracts(args) {
       const v = numberOpt(opts, key);
       if (v !== undefined) numeric[key.replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = v;
     }
+    let scoreBands;
+    if (opts['score-band-high'] !== undefined || opts['score-band-medium'] !== undefined) {
+      scoreBands = { high: numberOpt(opts, 'score-band-high'), medium: numberOpt(opts, 'score-band-medium') };
+    }
+    const calibration = opts.calibration ? readJSON(opts.calibration) : undefined;
     const result = sensorTraceAnomaly(docs, {
       root: opts.root, window,
       distance: opts.distance, normalize: opts.normalize,
       ...numeric,
+      ...(opts.classify ? { classify: true } : {}),
+      ...(opts['score-axes'] ? { scoreAxes: true } : {}),
+      ...(scoreBands !== undefined ? { scoreBands } : {}),
+      ...(calibration !== undefined ? { calibration } : {}),
+      ...(opts['content-key-order'] ? { contentKeyOrder: true } : {}),
+      ...(opts.envelope ? { envelope: 'source-advisory' } : {}),
       ...((opts.at !== undefined || opts['as-of-record-time'] !== undefined)
-        ? { fold: { eventTime: opts.at, recordTime: opts['as-of-record-time'] } } : {}),
+        ? { fold: { eventTime: opts.at, recordTime: opts['as-of-record-time'],
+          ...(opts['content-key-order'] ? { contentKeyOrder: true } : {}) } } : {}),
     });
     output(result);
     return;

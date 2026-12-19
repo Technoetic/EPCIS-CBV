@@ -5,10 +5,12 @@
 const { check, instant, term } = require('./profile.cjs');
 const { history } = require('./history.cjs');
 const { foldState } = require('./fold.cjs');
-const { trace } = require('./trace.cjs');
+const { trace, lineageLeadTime } = require('./trace.cjs');
 const { compile } = require('./query.cjs');
 const { lookup, entries, groups } = require('./cbv/catalog.cjs');
 const { inspectIdentifier, toDigitalLink } = require('./digitallink.cjs');
+const { canonicalJson } = require('./dte.cjs');
+const { contentKey } = require('./hash.cjs');
 
 const COOCCURRENCE_CAVEAT =
   'Co-occurrence is not proof of causation or contamination; zero co-occurrences do not establish safety.';
@@ -16,9 +18,42 @@ const RETIREMENT_CAVEAT =
   'Proposed substitution with evidence only; differences between CBV 1.2.2 and 2.0 do not imply automatic conversion.';
 const SENSOR_CAVEAT =
   'Anomaly scores are statistical signals from local sensor reports, not a physical non-conformance determination.';
+const TRANSITIVE_CAVEAT =
+  '2-hop 경유 동시 출현은 공통 로트·시설을 통한 후보 순위 제안일 뿐 인과·오염의 증거가 아니다. (2-hop co-occurrence via a shared lot or facility is a ranking proposal, not proof of causation or contamination.)';
+const BUDGET_THRESHOLDS = [50, 75, 90, 95];
 
 function round6(value) {
   return value === null || value === undefined || !Number.isFinite(value) ? value : Number(value.toFixed(6));
+}
+
+function round4(value) {
+  return value === null || value === undefined || !Number.isFinite(value) ? value : Number(value.toFixed(4));
+}
+
+function sha256Hex(text) {
+  return require('node:crypto').createHash('sha256').update(text).digest('hex');
+}
+
+function digestOf(value) {
+  return 'sha256:' + sha256Hex(canonicalJson(value));
+}
+
+function envelopeWanted(options) {
+  return options && (options.envelope === true || options.envelope === 'source-advisory');
+}
+
+function eventRefs(events) {
+  return (events || []).map(ev => ({ eventID: ev.eventID ?? null, eventTime: ev.eventTime ?? null }));
+}
+
+// Hydra step_budget.rs-style milestones: report only; never changes results or
+// truncation. Boundaries are inclusive (used/limit >= 50%).
+function budgetMilestone(limit, used) {
+  if (!Number.isFinite(limit) || limit <= 0 || !Number.isFinite(used) || used < 0) return null;
+  const pct = (used * 100) / limit;
+  const crossed = BUDGET_THRESHOLDS.filter(t => pct >= t);
+  const next = BUDGET_THRESHOLDS.find(t => pct < t) ?? null;
+  return { limit, used, ratio: round6(used / limit), crossed, next };
 }
 
 function compareText(a, b) {
@@ -112,6 +147,37 @@ function queryWindowDisclosure(input = {}) {
     appliedBy: input.appliedBy || 'cli',
     warnings: (input.warnings || []).map(normalizeFilterEntry),
   };
+  if (input.budgetMilestones) {
+    let budget = null;
+    if (input.budget && Number.isFinite(input.budget.limit)) {
+      budget = budgetMilestone(input.budget.limit, input.budget.used ?? 0);
+    } else if (Number.isFinite(limits.eventCountLimit) && out.returnedCount !== null && out.returnedCount !== undefined) {
+      budget = budgetMilestone(limits.eventCountLimit, out.returnedCount);
+    } else if (Number.isFinite(limits.sqlScanLimit) && out.matchedCount !== null && out.matchedCount !== undefined) {
+      budget = budgetMilestone(limits.sqlScanLimit, out.matchedCount);
+    }
+    if (budget) {
+      out.budget = budget;
+      if (budget.crossed.length) {
+        const last = budget.crossed[budget.crossed.length - 1];
+        out.warnings.push({ code: 'BUDGET_MILESTONE_' + last,
+          message: 'usage crossed a budget milestone', threshold: last,
+          limit: budget.limit, used: budget.used, ratio: budget.ratio });
+      }
+    }
+  }
+  if (input.envelope === true || input.envelope === 'source-advisory') {
+    const { schema, ...rest } = out;
+    return {
+      schema: 'epcis/query-window-disclosure/2.0-source-advisory',
+      source: { count: out.returnedCount ?? out.matchedCount ?? null, contract: schema },
+      advisory: { kind: 'query-metadata',
+        reviewRequired: out.truncated === true || out.warnings.length > 0, ...rest },
+      summary: { filters: out.filtersApplied.length, warnings: out.warnings.length,
+        truncated: out.truncated, matchedCount: out.matchedCount, returnedCount: out.returnedCount,
+        digest: digestOf(out) },
+    };
+  }
   return out;
 }
 
@@ -166,6 +232,9 @@ function queryWindowForQuery(query, counts = {}, options = {}) {
     page: options.page ?? null,
     appliedBy: options.appliedBy || 'cli',
     warnings,
+    ...(options.budgetMilestones ? { budgetMilestones: true } : {}),
+    ...(options.budget ? { budget: options.budget } : {}),
+    ...(options.envelope ? { envelope: options.envelope } : {}),
   });
 }
 
@@ -220,6 +289,31 @@ function lotCooccurrence(documents, options = {}) {
   check(Number.isSafeInteger(minCount) && minCount >= 1, 'minCount', 'expected a positive integer', 'InvalidInput');
   const rareThreshold = options.rareThreshold === undefined ? 1 : Number(options.rareThreshold);
   check(Number.isSafeInteger(rareThreshold) && rareThreshold >= 0, 'rareThreshold', 'expected a non-negative integer', 'InvalidInput');
+  const contentKeyOrder = options.contentKeyOrder === true;
+  const adjustRaw = options.adjust;
+  const adjustEnabled = adjustRaw === true || (adjustRaw !== null && typeof adjustRaw === 'object' && adjustRaw.enabled === true);
+  const adjustConfig = adjustEnabled ? {
+    maxNeighbors: 16, maxWays: 16, maxRankDrop: 1, maxScoreDropRatio: 0.1, voteWeight: 0.2,
+    ...(typeof adjustRaw === 'object' ? adjustRaw : {}),
+  } : null;
+  if (adjustConfig) {
+    check(Number.isSafeInteger(adjustConfig.maxNeighbors) && adjustConfig.maxNeighbors >= 1, 'adjust.maxNeighbors', 'expected a positive integer', 'InvalidInput');
+    check(Number.isSafeInteger(adjustConfig.maxWays) && adjustConfig.maxWays >= 1, 'adjust.maxWays', 'expected a positive integer', 'InvalidInput');
+    check(Number.isSafeInteger(adjustConfig.maxRankDrop) && adjustConfig.maxRankDrop >= 0, 'adjust.maxRankDrop', 'expected a non-negative integer', 'InvalidInput');
+    check(Number.isFinite(adjustConfig.maxScoreDropRatio) && adjustConfig.maxScoreDropRatio >= 0 && adjustConfig.maxScoreDropRatio <= 1,
+      'adjust.maxScoreDropRatio', 'expected a number between 0 and 1', 'InvalidInput');
+    check(Number.isFinite(adjustConfig.voteWeight) && adjustConfig.voteWeight >= 0 && adjustConfig.voteWeight <= 1,
+      'adjust.voteWeight', 'expected a number between 0 and 1', 'InvalidInput');
+  }
+  const eventKeyById = new Map();
+  if (contentKeyOrder) {
+    for (const ev of h.effective || []) eventKeyById.set(ev.eventID, contentKey(ev));
+    for (const ev of events) if (!eventKeyById.has(ev.eventID)) eventKeyById.set(ev.eventID, contentKey(ev));
+  }
+  const tailKey = ids => {
+    if (!contentKeyOrder) return '';
+    return (ids || []).map(id => eventKeyById.get(id) || '').sort().join('\u0000');
+  };
 
   const warnings = [];
   const contexts = new Map(); // id -> { resources: Map(key->{type,id}), events:Set, suppliersByRole: Map(role->Map(id->Set eventIDs)) }
@@ -323,7 +417,8 @@ function lotCooccurrence(documents, options = {}) {
   }).sort((x, y) =>
     y.cooccurCount - x.cooccurCount || y.lotCount - x.lotCount ||
     compareText(x.a.type, y.a.type) || compareText(x.a.id, y.a.id) ||
-    compareText(x.b.type, y.b.type) || compareText(x.b.id, y.b.id));
+    compareText(x.b.type, y.b.type) || compareText(x.b.id, y.b.id) ||
+    (contentKeyOrder ? compareText(tailKey(x.eventIDs), tailKey(y.eventIDs)) : 0));
 
   const anomalies = [];
   for (const pair of pairList) {
@@ -378,9 +473,10 @@ function lotCooccurrence(documents, options = {}) {
     compareText(x.pair?.a?.type || '', y.pair?.a?.type || '') ||
     compareText(x.pair?.a?.id || '', y.pair?.a?.id || '') ||
     compareText(x.pair?.b?.type || '', y.pair?.b?.type || '') ||
-    compareText(x.pair?.b?.id || '', y.pair?.b?.id || ''));
+    compareText(x.pair?.b?.id || '', y.pair?.b?.id || '') ||
+    (contentKeyOrder ? compareText(tailKey(x.evidenceEventIDs), tailKey(y.evidenceEventIDs)) : 0));
 
-  return {
+  const base = {
     schema: 'epcis/lot-cooccurrence/1.0',
     reviewRequired: true,
     caveat: COOCCURRENCE_CAVEAT,
@@ -398,8 +494,147 @@ function lotCooccurrence(documents, options = {}) {
       truncated: false,
       appliedBy: 'cli',
       warnings: h.unresolved?.length ? [{ code: 'UNRESOLVED_CORRECTIONS', eventIDs: h.unresolved }] : [],
+      ...(options.budgetMilestones ? { budgetMilestones: true } : {}),
+      ...(options.budget ? { budget: options.budget } : {}),
     }),
   };
+
+  if (adjustEnabled) {
+    // Third-resource (A -> C -> B) cross adjustment. Link strength is the
+    // Jaccard overlap of the two resources' context sets (not lift, which is
+    // unbounded). Only proposals are added; pairs and anomalies are unchanged.
+    const keyOf = r => r.type + '\u0000' + r.id;
+    const infoByKey = new Map();
+    const link = new Map(); // "keyA\u0001keyB" -> weight (keys sorted)
+    for (const p of pairList) {
+      const ka = keyOf(p.a), kb = keyOf(p.b);
+      infoByKey.set(ka, p.a);
+      infoByKey.set(kb, p.b);
+    }
+    for (const p of pairList) {
+      const ka = keyOf(p.a), kb = keyOf(p.b);
+      const ca = resourceContexts.get(ka) || new Set();
+      const cb = resourceContexts.get(kb) || new Set();
+      const inter = p.lotCount;
+      const union = ca.size + cb.size - inter;
+      if (!union) continue;
+      const w = inter / union;
+      if (w <= 0) continue;
+      const lk = ka < kb ? ka + '\u0001' + kb : kb + '\u0001' + ka;
+      if (!link.has(lk) || w > link.get(lk)) link.set(lk, w);
+    }
+    const neighbors = new Map();
+    for (const [lk, w] of link) {
+      const [ka, kb] = lk.split('\u0001');
+      if (!neighbors.has(ka)) neighbors.set(ka, []);
+      if (!neighbors.has(kb)) neighbors.set(kb, []);
+      neighbors.get(ka).push([kb, w]);
+      neighbors.get(kb).push([ka, w]);
+    }
+    const top = new Map();
+    for (const [k, list] of neighbors) {
+      list.sort((x, y) => y[1] - x[1] || compareText(x[0], y[0]));
+      top.set(k, new Map(list.slice(0, adjustConfig.maxNeighbors)));
+    }
+    // Candidate pairs sharing a common neighbour c that is in the top list of both.
+    const candidates = new Map();
+    for (const ka of [...top.keys()].sort(compareText)) {
+      for (const c of top.get(ka).keys()) {
+        for (const kb of top.get(c).keys()) {
+          if (kb === ka || kb === c) continue;
+          if (!top.get(kb) || !top.get(kb).has(c)) continue;
+          const [x, y] = ka < kb ? [ka, kb] : [kb, ka];
+          const ck = x + '\u0001' + y;
+          if (!candidates.has(ck)) candidates.set(ck, { x, y, vias: new Map() });
+          const way = Math.min(link.get(ka < c ? ka + '\u0001' + c : c + '\u0001' + ka),
+            link.get(kb < c ? kb + '\u0001' + c : c + '\u0001' + kb));
+          if (!(way > 0)) continue;
+          const slot = candidates.get(ck);
+          if (!slot.vias.has(c) || way > slot.vias.get(c)) slot.vias.set(c, way);
+        }
+      }
+    }
+    const direct = new Map();
+    for (const p of pairList) {
+      const ka = keyOf(p.a), kb = keyOf(p.b);
+      direct.set(ka + '\u0001' + kb, p);
+    }
+    const list = [...candidates.values()].map(slot => {
+      const vias = [...slot.vias].map(([c, way]) => ({ c, way }))
+        .sort((p, q) => q.way - p.way || compareText(p.c, q.c)).slice(0, adjustConfig.maxWays);
+      const sumWay = vias.reduce((n, v) => n + v.way, 0);
+      const pair = direct.get(slot.x + '\u0001' + slot.y) || null;
+      const baseSupport = pair ? pair.support : 0;
+      return { x: slot.x, y: slot.y, vias, sumWay, pair, baseSupport };
+    });
+    const totalWay = list.reduce((n, item) => n + item.sumWay, 0);
+    let maxBase = 0;
+    for (const item of list) if (item.baseSupport > maxBase) maxBase = item.baseSupport;
+    for (const item of list) {
+      item.voteShare = totalWay > 0 ? item.sumWay / totalWay : 0;
+      item.adjustedRaw = (1 - adjustConfig.voteWeight) * item.baseSupport + adjustConfig.voteWeight * item.voteShare;
+    }
+    const byBase = [...list].sort((p, q) => q.baseSupport - p.baseSupport || compareText(p.x, q.x) || compareText(p.y, q.y));
+    const byAdj = [...list].sort((p, q) => q.adjustedRaw - p.adjustedRaw || compareText(p.x, q.x) || compareText(p.y, q.y));
+    const baseRank = new Map(), adjRank = new Map();
+    byBase.forEach((item, i) => baseRank.set(item, i + 1));
+    byAdj.forEach((item, i) => adjRank.set(item, i + 1));
+    let adoptedCount = 0, guardBlocked = 0;
+    const proposals = list.map(item => {
+      let guard = null;
+      let finalAdjusted = item.adjustedRaw;
+      const drop = adjRank.get(item) - baseRank.get(item);
+      if (drop > adjustConfig.maxRankDrop) {
+        guard = { type: 'RANK_DROP', baseRank: baseRank.get(item), adjustedRank: adjRank.get(item) };
+      } else if (item.adjustedRaw < item.baseSupport - adjustConfig.maxScoreDropRatio * maxBase) {
+        guard = { type: 'SCORE_DROP', baseSupport: round6(item.baseSupport),
+          adjusted: round6(item.adjustedRaw),
+          floor: round6(item.baseSupport - adjustConfig.maxScoreDropRatio * maxBase) };
+      }
+      if (guard) { finalAdjusted = item.baseSupport; guardBlocked++; }
+      else adoptedCount++;
+      const a = infoByKey.get(item.x), b = infoByKey.get(item.y);
+      const match = item.x < item.y ? [a, b] : [b, a];
+      return {
+        a: { type: match[0].type, id: match[0].id },
+        b: { type: match[1].type, id: match[1].id },
+        base: { support: round6(item.baseSupport),
+          lift: item.pair ? item.pair.lift : null,
+          cooccurCount: item.pair ? item.pair.cooccurCount : 0,
+          lotCount: item.pair ? item.pair.lotCount : 0 },
+        adjusted: round6(finalAdjusted),
+        voteShare: round6(item.voteShare),
+        via: item.vias.map(v => ({ c: { type: infoByKey.get(v.c).type, id: infoByKey.get(v.c).id },
+          weakLink: round6(v.way) })),
+        guard,
+      };
+    }).sort((p, q) => q.adjusted - p.adjusted ||
+      compareText(p.a.type, q.a.type) || compareText(p.a.id, q.a.id) ||
+      compareText(p.b.type, q.b.type) || compareText(p.b.id, q.b.id));
+    base.viaProposals = proposals;
+    base.adjust = {
+      enabled: true, linkStrength: 'jaccard',
+      applied: adoptedCount || false, guardBlocked, candidates: list.length,
+      maxNeighbors: adjustConfig.maxNeighbors, maxWays: adjustConfig.maxWays,
+      maxRankDrop: adjustConfig.maxRankDrop, maxScoreDropRatio: adjustConfig.maxScoreDropRatio,
+      voteWeight: adjustConfig.voteWeight,
+    };
+    base.transitiveCaveat = TRANSITIVE_CAVEAT;
+  }
+
+  if (envelopeWanted(options)) {
+    const { schema, disclosure, ...rest } = base;
+    return {
+      schema: 'epcis/lot-cooccurrence/2.0-source-advisory',
+      source: { count: events.length, eventRefs: eventRefs(events) },
+      advisory: { kind: 'statistical-signal', reviewRequired: true, ...rest },
+      summary: { events: base.stats.events, contexts: base.stats.contexts,
+        resources: base.stats.resources, pairs: base.stats.pairs,
+        anomalies: base.anomalies.length, digest: digestOf(base) },
+      disclosure,
+    };
+  }
+  return base;
 }
 
 // ---------------------------------------------------------------------------
@@ -619,7 +854,7 @@ function identifierRetirementChain(input = {}, options = {}) {
     ? statuses.reduce((a, b) => rank[b] > rank[a] ? b : a, 'mapped')
     : (terminal && terminal.present ? 'mapped' : 'unmapped');
   if (!hasInput || (!steps.length && !terminal)) reviewRequired = true;
-  return {
+  const base = {
     schema: 'epcis/identifier-retirement-chain/1.0',
     steps,
     terminal,
@@ -627,6 +862,18 @@ function identifierRetirementChain(input = {}, options = {}) {
     reviewRequired,
     caveat: RETIREMENT_CAVEAT,
   };
+  if (envelopeWanted(options)) {
+    const sourceInput = Object.fromEntries(Object.entries(input).filter(([k]) => k !== 'documents'));
+    return {
+      schema: 'epcis/identifier-retirement-chain/2.0-source-advisory',
+      source: { count: Object.keys(sourceInput).length, input: structuredClone(sourceInput),
+        documents: Array.isArray(options.documents || input.documents) ? (options.documents || input.documents).length : 0 },
+      advisory: { kind: 'candidate-proposal', steps: base.steps, terminal: base.terminal,
+        status: base.status, reviewRequired: base.reviewRequired, caveat: base.caveat },
+      summary: { steps: steps.length, status, reviewRequired, digest: digestOf(base) },
+    };
+  }
+  return base;
 }
 
 // ---------------------------------------------------------------------------
@@ -680,11 +927,20 @@ function sensorTraceAnomaly(documents, options = {}) {
   const normalize = options.normalize || 'zscore';
   const threshold = options.threshold === undefined ? 2.5 : Number(options.threshold);
   const timeGapFactor = options.timeGapFactor === undefined ? 3 : Number(options.timeGapFactor);
+  const classify = options.classify === true;
+  const scoreAxes = options.scoreAxes === true;
+  const contentKeyOrder = options.contentKeyOrder === true;
+  const scoreBands = options.scoreBands;
   check(Number.isSafeInteger(windowSize) && windowSize >= 2, 'windowSize', 'expected an integer >= 2', 'InvalidInput');
   check(Number.isSafeInteger(step) && step >= 1, 'step', 'expected an integer >= 1', 'InvalidInput');
   check(Number.isSafeInteger(k) && k >= 1, 'k', 'expected an integer >= 1', 'InvalidInput');
   check(['euclidean', 'dtw'].includes(distanceName), 'distance', 'expected euclidean or dtw', 'InvalidInput');
   check(['zscore', 'none'].includes(normalize), 'normalize', 'expected zscore or none', 'InvalidInput');
+  if (scoreAxes && scoreBands !== undefined) {
+    check(scoreBands !== null && typeof scoreBands === 'object' && !Array.isArray(scoreBands) &&
+      Number.isFinite(scoreBands.high) && Number.isFinite(scoreBands.medium) &&
+      scoreBands.high >= scoreBands.medium, 'scoreBands', 'expected { high, medium } with high >= medium', 'InvalidInput');
+  }
   const minPoints = options.minPoints === undefined ? windowSize + k : Number(options.minPoints);
   check(Number.isSafeInteger(minPoints) && minPoints >= windowSize + k, 'minPoints',
     'expected minPoints >= windowSize + k', 'InvalidInput');
@@ -698,6 +954,11 @@ function sensorTraceAnomaly(documents, options = {}) {
   if (options.root) {
     const scope = rootScope(h, options.root);
     events = events.filter(ev => eventIdentifiers(ev).some(id => scope.has(id)));
+  }
+  const eventKeyById = new Map();
+  if (contentKeyOrder) {
+    for (const ev of h.effective || []) eventKeyById.set(ev.eventID, contentKey(ev));
+    for (const ev of events) if (!eventKeyById.has(ev.eventID)) eventKeyById.set(ev.eventID, contentKey(ev));
   }
 
   const rawGroups = new Map(); // base key -> { type, component, deviceID, reports: [] }
@@ -727,6 +988,8 @@ function sensorTraceAnomaly(documents, options = {}) {
   }
 
   const anomalies = [];
+  const knnSpans = new Map();
+  const axesData = [];
   const unitGapKeys = new Set();
   for (const [baseKey, group] of rawGroups) {
     const uoms = [...new Set(group.reports.map(r => r.uom ?? ''))].sort();
@@ -740,6 +1003,7 @@ function sensorTraceAnomaly(documents, options = {}) {
         score: null, kthDistance: null, nearestEventIDs: [],
         reason: 'UNIT_GAP',
         evidenceEventIDs: [...new Set(sortedReports.map(r => r.eventID))].sort(),
+        ...(classify ? { class: 'data_gap' } : {}),
       });
     }
   }
@@ -766,9 +1030,12 @@ function sensorTraceAnomaly(documents, options = {}) {
       deviceID: series.deviceID,
     };
     const points = [...series.points].sort((a, b) => a.t < b.t ? -1 : a.t > b.t ? 1 :
-      compareText(a.eventID, b.eventID) || a.sensorElementIndex - b.sensorElementIndex ||
+      (contentKeyOrder ? compareText(eventKeyById.get(a.eventID) || '', eventKeyById.get(b.eventID) || '') || compareText(a.eventID, b.eventID) : compareText(a.eventID, b.eventID)) ||
+      a.sensorElementIndex - b.sensorElementIndex ||
       a.sensorReportIndex - b.sensorReportIndex);
     let status = 'ok';
+    let windowCount = 0;
+    let windowInfo = [];
     const times = new Set();
     for (const p of points) {
       if (times.has(p.t.toString())) { status = 'unordered'; break; }
@@ -795,6 +1062,7 @@ function sensorTraceAnomaly(documents, options = {}) {
               score: round6(diff / med), kthDistance: null, nearestEventIDs: [],
               reason: 'TIME_GAP',
               evidenceEventIDs: [...new Set([points[i - 1].eventID, points[i].eventID])].sort(),
+              ...(classify ? { class: 'data_gap' } : {}),
             });
           }
         }
@@ -818,6 +1086,7 @@ function sensorTraceAnomaly(documents, options = {}) {
       if (windows.length < k + 1) {
         status = 'insufficient';
       } else {
+        windowCount = windows.length;
         const scoredWindows = [];
         for (let i = 0; i < windows.length; i++) {
           const dists = [];
@@ -834,6 +1103,8 @@ function sensorTraceAnomaly(documents, options = {}) {
         }
         scored = scoredWindows.length > 0;
         if (!scored) status = 'insufficient';
+        windowInfo = scoredWindows.map(item => ({ i: item.i, kth: item.kth,
+          score: median(scoredWindows.map(x => x.kth)) > 0 ? item.kth / median(scoredWindows.map(x => x.kth)) : item.kth }));
         const med = median(scoredWindows.map(item => item.kth));
         const flagged = [];
         for (const { i, kth, neighbors } of scoredWindows) {
@@ -862,12 +1133,15 @@ function sensorTraceAnomaly(documents, options = {}) {
           } else merged.push({ ...item });
         }
         for (const item of merged) {
-          anomalies.push({
+          const anomaly = {
             key, interval: { start: item.startT, end: item.endT },
             score: item.score, kthDistance: item.kthDistance,
             nearestEventIDs: item.nearestEventIDs,
             reason: 'KNN_DISTANCE', evidenceEventIDs: item.evidenceEventIDs,
-          });
+            ...(classify ? { class: 'deviation' } : {}),
+          };
+          anomalies.push(anomaly);
+          knnSpans.set(anomaly, { startIdx: item.startIdx, endIdx: item.endIdx });
         }
       }
     }
@@ -881,24 +1155,162 @@ function sensorTraceAnomaly(documents, options = {}) {
       status,
       scored: status === 'ok' && gapAllowed && scored,
       ...(status === 'insufficient' ? { insufficient: true } : {}),
+      ...(classify ? { class: status === 'ok' && scored ? 'scored' : 'data_gap' } : {}),
     });
+    axesData.push({ key, L: points.length, windows: windowCount, windowInfo, status, scored: status === 'ok' && gapAllowed && scored });
   }
 
-  anomalies.sort((x, y) =>
-    compareText(x.key.type || '', y.key.type || '') ||
-    compareText(x.key.component || '', y.key.component || '') ||
-    compareText(x.reason, y.reason) ||
-    compareText(x.interval.start, y.interval.start) ||
-    compareText(x.interval.end, y.interval.end));
+  const tailKey = ids => (ids || []).map(id => eventKeyById.get(id) || '').sort().join('\u0000');
+  anomalies.sort((x, y) => {
+    let r = compareText(x.key.type || '', y.key.type || '') ||
+      compareText(x.key.component || '', y.key.component || '');
+    if (contentKeyOrder) {
+      const ux = Array.isArray(x.key.uom) ? x.key.uom.map(u => u || '').join(',') : (x.key.uom ?? '');
+      const uy = Array.isArray(y.key.uom) ? y.key.uom.map(u => u || '').join(',') : (y.key.uom ?? '');
+      r = r || compareText(ux, uy) || compareText(x.key.deviceID || '', y.key.deviceID || '');
+    }
+    r = r || compareText(x.reason, y.reason) ||
+      compareText(x.interval.start, y.interval.start) ||
+      compareText(x.interval.end, y.interval.end);
+    if (contentKeyOrder) r = r || compareText(tailKey(x.evidenceEventIDs), tailKey(y.evidenceEventIDs));
+    return r;
+  });
+
+  // Opt-in score + z axes (via-align pattern, report-only). m(L) is estimated
+  // only from at least 20 local (length, kthDistance) samples across at least
+  // two distinct series lengths; otherwise z stays null (fail closed).
+  let scoreAxesSummary = null;
+  let axesCalibrated = false;
+  let calibrationSampleCount = 0;
+  if (scoreAxes) {
+    const samples = [];
+    for (const d of axesData) for (const w of d.windowInfo) samples.push({ L: d.L, kth: w.kth });
+    for (const item of (Array.isArray(options.calibration) ? options.calibration : [])) {
+      const L = Number(Array.isArray(item) ? item[0] : (item?.L ?? item?.length));
+      const kth = Number(Array.isArray(item) ? item[1] : (item?.kthDistance ?? item?.kth));
+      if (Number.isSafeInteger(L) && L > 0 && Number.isFinite(kth)) samples.push({ L, kth });
+    }
+    calibrationSampleCount = samples.length;
+    const buckets = new Map();
+    for (const s of samples) {
+      if (!buckets.has(s.L)) buckets.set(s.L, []);
+      buckets.get(s.L).push(s.kth);
+    }
+    const table = samples.length >= 20 && buckets.size >= 2
+      ? [...buckets].map(([L, ks]) => [L, median(ks)]).sort((a, b) => a[0] - b[0]) : null;
+    axesCalibrated = table !== null;
+    const mLen = L => {
+      if (!table) return null;
+      if (L <= table[0][0]) return table[0][1];
+      if (L >= table[table.length - 1][0]) return table[table.length - 1][1];
+      for (let i = 1; i < table.length; i++) {
+        if (L <= table[i][0]) {
+          const [L0, m0] = table[i - 1], [L1, m1] = table[i];
+          return m0 + (m1 - m0) * (L - L0) / (L1 - L0);
+        }
+      }
+      return null;
+    };
+    const sameKey = (a, b) => (a.type || '') === (b.type || '') &&
+      (a.component ?? null) === (b.component ?? null) &&
+      JSON.stringify(a.uom ?? null) === JSON.stringify(b.uom ?? null) &&
+      (a.deviceID ?? null) === (b.deviceID ?? null);
+    const all = [];
+    axesData.forEach((d, si) => {
+      for (const w of d.windowInfo) {
+        const m = mLen(d.L);
+        const z = m === null || m === 0 ? null : (w.kth - m) / (0.5 * m);
+        all.push({ si, i: w.i, score: w.score, kth: w.kth, z });
+      }
+    });
+    const allZ = all.length > 0 && all.every(w => w.z !== null);
+    const idOf = w => w.si + ':' + w.i;
+    let disagreement = false, compared = 0;
+    let top1Score = null, top1Z = null, top1ScoreRank = null, top1ZRank = null;
+    let scoreRanks = new Map(), zRanks = new Map();
+    if (allZ) {
+      const byScore = [...all].sort((a, b) => b.score - a.score || a.si - b.si || a.i - b.i);
+      const byZ = [...all].sort((a, b) => b.z - a.z || a.si - b.si || a.i - b.i);
+      top1Score = idOf(byScore[0]);
+      top1Z = idOf(byZ[0]);
+      top1ScoreRank = byScore.findIndex(w => idOf(w) === top1Z) + 1;
+      top1ZRank = byZ.findIndex(w => idOf(w) === top1Score) + 1;
+      const topKScore = new Set(byScore.slice(0, k).map(idOf));
+      const topKZ = new Set(byZ.slice(0, k).map(idOf));
+      disagreement = top1Score !== top1Z ||
+        [...topKScore].some(x => !topKZ.has(x)) || [...topKZ].some(x => !topKScore.has(x));
+      scoreRanks = new Map(byScore.map((w, i) => [idOf(w), i + 1]));
+      zRanks = new Map(byZ.map((w, i) => [idOf(w), i + 1]));
+      compared = all.length;
+    }
+    const bandFor = (scoreValue, z) => {
+      if (!table || z === null) return 'unknown';
+      if (!scoreBands) return 'uncalibrated';
+      const sum = scoreValue + z;
+      return sum >= scoreBands.high ? 'high' : sum >= scoreBands.medium ? 'medium' : 'low';
+    };
+    for (const d of axesData) {
+      const m = mLen(d.L);
+      const series = seriesOut.find(s => sameKey(s.key, d.key));
+      if (series) {
+        series.axes = { L: d.L, windows: d.windows, scoredWindows: d.windowInfo.length,
+          m: m === null ? null : round6(m), calibrated: table !== null,
+          band: table === null ? 'unknown' : (scoreBands ? 'per-anomaly' : 'uncalibrated') };
+      }
+    }
+    for (const a of anomalies) {
+      if (a.reason !== 'KNN_DISTANCE') continue;
+      const d = axesData.find(x => sameKey(x.key, a.key));
+      const L = d ? d.L : null;
+      const m = L === null ? null : mLen(L);
+      const z = m === null || m === 0 ? null : round6((a.kthDistance - m) / (0.5 * m));
+      const axes = { score: a.score, S: a.kthDistance, L,
+        m: m === null ? null : round6(m), z, band: bandFor(a.score, z) };
+      if (allZ && d) {
+        const span = knnSpans.get(a) || { startIdx: -1, endIdx: -1 };
+        let best = null;
+        for (const w of d.windowInfo) {
+          if (w.i < span.startIdx || w.i > span.endIdx) continue;
+          if (!best || w.score > best.score) best = w;
+        }
+        if (best) {
+          const si = axesData.indexOf(d);
+          axes.rankScore = scoreRanks.get(si + ':' + best.i) ?? null;
+          axes.rankZ = zRanks.get(si + ':' + best.i) ?? null;
+        }
+      }
+      a.axes = axes;
+    }
+    scoreAxesSummary = { disagreement, compared, top1Score, top1Z, top1ScoreRank, top1ZRank,
+      calibrated: table !== null, calibrationSamples: calibrationSampleCount,
+      lengthBuckets: buckets.size, bands: scoreBands ?? null };
+  }
+
+  let classification = null;
+  if (classify) {
+    classification = {
+      dataGap: anomalies.filter(a => a.class === 'data_gap').length,
+      deviation: anomalies.filter(a => a.class === 'deviation').length,
+      series: {
+        scored: seriesOut.filter(s => s.class === 'scored').length,
+        dataGap: seriesOut.filter(s => s.class === 'data_gap').length,
+      },
+    };
+  }
 
   const anyScored = seriesOut.some(s => s.scored);
-  return {
+  const base = {
     schema: 'epcis/sensor-trace-anomaly/1.0',
     caveat: SENSOR_CAVEAT,
     insufficient: !anyScored,
-    parameters: { windowSize, step, k, distance: distanceName, normalize, minPoints, threshold, timeGapFactor },
+    parameters: { windowSize, step, k, distance: distanceName, normalize, minPoints, threshold, timeGapFactor,
+      ...(scoreAxes ? { scoreAxes: { enabled: true, L: 'series.points.length',
+        calibrationSamples: calibrationSampleCount, calibrated: axesCalibrated,
+        scoreBands: scoreBands ?? null } } : {}) },
     series: seriesOut,
     anomalies,
+    ...(classification ? { classification } : {}),
+    ...(scoreAxesSummary ? { scoreAxes: scoreAxesSummary } : {}),
     disclosure: queryWindowDisclosure({
       filtersApplied: [
         ...(options.root ? [{ param: 'root', value: options.root }] : []),
@@ -911,6 +1323,18 @@ function sensorTraceAnomaly(documents, options = {}) {
       warnings: h.unresolved?.length ? [{ code: 'UNRESOLVED_CORRECTIONS', eventIDs: h.unresolved }] : [],
     }),
   };
+  if (envelopeWanted(options)) {
+    const { schema, disclosure, ...rest } = base;
+    return {
+      schema: 'epcis/sensor-trace-anomaly/2.0-source-advisory',
+      source: { count: events.length, eventRefs: eventRefs(events) },
+      advisory: { kind: 'statistical-signal', reviewRequired: base.anomalies.length > 0 || base.insufficient, ...rest },
+      summary: { events: events.length, series: base.series.length,
+        anomalies: base.anomalies.length, digest: digestOf(base) },
+      disclosure,
+    };
+  }
+  return base;
 }
 
 module.exports = {
@@ -920,8 +1344,11 @@ module.exports = {
   lotCooccurrence,
   identifierRetirementChain,
   sensorTraceAnomaly,
+  lineageLeadTime,
   normalizeWindow,
   COOCCURRENCE_CAVEAT,
   RETIREMENT_CAVEAT,
   SENSOR_CAVEAT,
+  TRANSITIVE_CAVEAT,
+  BUDGET_THRESHOLDS,
 };
