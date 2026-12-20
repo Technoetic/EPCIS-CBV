@@ -18,7 +18,7 @@ const HELP = [
   '  epcis demo [--out new.html]',
   '  epcis validate --file document.json [--file another.json] [--target 1.2 | --cbv compliant|compatible]',
   '  epcis hash --file document.json [--index 0]',
-  '  epcis trace --root URI [--at instant] [--as-of-record-time instant] [--disclosure] [--lead-time] (--file document.json ... | DB)',
+  '  epcis trace --root URI [--at instant] [--as-of-record-time instant] [--disclosure] [--single-parent] [--lead-time] (--file document.json ... | DB)',
   '  epcis query [--where query.json] [--effective] [--disclosure] [--budget-milestones] (--file document.json ... | DB)',
   '  epcis fold --file document.json ... [--at instant] [--as-of-record-time instant]',
   '  epcis dl translate --value IDENTIFIER --to dl|urn [--gcp-length N] [--gcp-prefix P=L]',
@@ -35,7 +35,7 @@ const HELP = [
 
 const flags = {
   demo: ['out'], validate: ['file', 'target', 'cbv'], hash: ['file', 'index'],
-  trace: ['file', 'root', 'at', 'as-of-record-time', 'disclosure', 'lead-time', 'envelope', 'budget-milestones'],
+  trace: ['file', 'root', 'at', 'as-of-record-time', 'disclosure', 'single-parent', 'lead-time', 'envelope', 'budget-milestones'],
   query: ['file', 'where', 'effective', 'disclosure', 'envelope', 'budget-milestones'],
   capture: ['file', 'policy', 'cbv'], serve: ['port', 'cbv'],
 };
@@ -52,7 +52,7 @@ function options(command, args) {
     const key = arg.slice(2);
     check(arg.startsWith('--') && accepts.includes(key) && !(key in opts), 'epcis', 'invalid or repeated option');
     if (key === 'effective' || key === 'json' || key === 'disclosure' || key === 'envelope' ||
-        key === 'budget-milestones' || key === 'lead-time') opts[key] = true;
+        key === 'budget-milestones' || key === 'lead-time' || key === 'single-parent') opts[key] = true;
     else {
       const value = args[++i];
       check(value && !value.startsWith('--'), key, 'value required');
@@ -184,7 +184,8 @@ async function run(argv) {
   if (command === 'trace') {
     const asOfRecord = opts['as-of-record-time'];
     if (asOfRecord !== undefined) h = foldState(inputDocs, { eventTime: opts.at, recordTime: asOfRecord });
-    const result = trace(h, opts.root, opts.at, { leadTime: opts['lead-time'] === true });
+    const result = trace(h, opts.root, opts.at, { leadTime: opts['lead-time'] === true,
+      singleParent: opts['single-parent'] === true, disclosure: opts.disclosure === true });
     if (opts.disclosure) {
       result.disclosure = queryWindowDisclosure({
         filtersApplied: [
@@ -196,7 +197,8 @@ async function run(argv) {
         eventWindow: opts.at !== undefined ? { at: opts.at } : null,
         recordWindow: asOfRecord !== undefined ? { at: asOfRecord } : null,
         effective: true, limits: {}, truncated: false, appliedBy: 'cli',
-        warnings: h.unresolved?.length ? [{ code: 'UNRESOLVED_CORRECTIONS', eventIDs: h.unresolved }] : [],
+        warnings: result.alerts.filter(a => ['UNKNOWN_RECORD_TIME', 'PACKING_PARENT_CONFLICT', 'PACKING_CYCLE'].includes(a.reason))
+          .map(({ reason, ...details }) => ({ code: reason, ...details })),
         ...(opts.envelope ? { envelope: 'source-advisory' } : {}),
         ...(opts['budget-milestones'] ? { budgetMilestones: true } : {}),
       });

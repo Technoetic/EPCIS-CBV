@@ -3,7 +3,7 @@
 const { check, uri, term, instant, byTime } = require('./profile.cjs');
 
 const { identity, contentKey } = require('./hash.cjs');
-const { foldState } = require('./fold.cjs');
+const { foldState, excludedAtCutoff } = require('./fold.cjs');
 
 function sides(ev, name) {
   const serials = ev[name + 'EPCList'] || [];
@@ -103,27 +103,32 @@ function balance(g) {
 // Only explicit ADD/DELETE alters membership. Objects can be observed in
 // containers without sufficient evidence of their actual time of packing.
 function relations() {
-  const map = new Map(), parents = new Map();
+  const map = new Map(), parents = new Map(), active = new Map();
   function apply(parent, action, children, eventID, clear, alerts) {
     if (action === 'OBSERVE') return;
     if (!map.has(parent)) map.set(parent, new Map());
     const members = map.get(parent);
     if (clear) {
       if (!members.size) alerts.push({ eventID, reason: 'UNMATCHED_DELETE_ALL' });
+      for (const id of members.keys()) active.get(id).delete(parent);
       members.clear();
     }
     for (const id of children) {
       if (!parents.has(id)) parents.set(id, new Set());
       parents.get(id).add(parent);
-      if (action === 'ADD') members.set(id, eventID);
-      else if (!members.delete(id)) alerts.push({ eventID, reason: 'UNMATCHED_DELETE', id });
+      if (action === 'ADD') {
+        members.set(id, eventID);
+        if (!active.has(id)) active.set(id, new Set());
+        active.get(id).add(parent);
+      } else if (members.delete(id)) active.get(id).delete(parent);
+      else alerts.push({ eventID, reason: 'UNMATCHED_DELETE', id });
     }
   }
   function contents(id) {
     const seen = new Map([[id, null]]);
     const queue = [id];
     for (const from of queue) {
-      for (const [child, cause] of map.get(from) || []) {
+      for (const [child, cause] of [...(map.get(from) || [])].sort(([a], [b]) => compareText(a, b))) {
         if (seen.has(child)) continue;
         seen.set(child, { from, cause });
         queue.push(child);
@@ -139,7 +144,41 @@ function relations() {
     return [...map].filter(([id]) => relevant.has(id)).sort(([a], [b]) => compareText(a, b))
       .map(([parent, children]) => ({ parent, members: [...children.keys()].sort() }));
   }
-  return { apply, contents, entries };
+  // Snapshot the ancestor graph once per scan. Parents can be unscanned.
+  // Count paths over a DAG without materializing exponentially many routes.
+  function explain(items, observed) {
+    const nodes = new Set(items), edges = [], conflicts = [], pending = new Map();
+    for (const child of nodes) {
+      const live = [...(active.get(child) || [])].sort();
+      if (live.length > 1) conflicts.push({ child, parents: live });
+      pending.set(child, live.length);
+      for (const parent of live) {
+        nodes.add(parent);
+        edges.push({ parent, child, eventID: map.get(parent).get(child) });
+      }
+    }
+    const ready = [...nodes].filter(id => pending.get(id) === 0);
+    const paths = new Map();
+    for (const id of ready) {
+      const n = (paths.get(id) || 0) + Number(observed.has(id));
+      paths.set(id, n);
+      for (const child of map.get(id)?.keys() || []) {
+        if (!nodes.has(child)) continue;
+        // Saturate before losing precision. Never report a rounded path count.
+        paths.set(child, Math.min(Number.MAX_SAFE_INTEGER + 1, (paths.get(child) || 0) + n));
+        pending.set(child, pending.get(child) - 1);
+        if (!pending.get(child)) ready.push(child);
+      }
+    }
+    return {
+      cyclic: ready.length !== nodes.size,
+      conflicts: conflicts.sort((a, b) => compareText(a.child, b.child)),
+      edges: edges.sort((a, b) => compareText(a.child, b.child) || compareText(a.parent, b.parent)),
+      routes: items.map(id => ({ id, scannedPaths: pending.get(id) || !Number.isSafeInteger(paths.get(id))
+        ? null : paths.get(id) })),
+    };
+  }
+  return { apply, contents, entries, explain };
 }
 
 // Canonicalize supported EPC URNs for the application projection only.
@@ -187,6 +226,82 @@ function evidence(nodes, target) {
 function statusTargets(ev) {
   if (ev.type === 'TransformationEvent') return sides(ev, 'output').all;
   return (ev.epcList || []).concat((ev.quantityList || []).map(q => q.epcClass));
+}
+
+// Review only evidence touching this root, a contributing transformation,
+// or a container holding a related object at the event in question.
+// The diagnostic pass never mutates the effective packing graph.
+function recordReview(h, until, scope, events, transformations) {
+  const absent = h.absentOriginals;
+  const hidden = h.asOf?.recordTime ? h.bitemporal.ignored.filter(x => x.reason !== 'AFTER_EVENT_TIME') : [];
+  if (!absent.length && !hidden.length) return { alerts: [], history: h, unknown: 0, later: 0 };
+  const known = new Set(scope), ids = projection([], []);
+  const groupEvents = new Set(transformations.flatMap(group => group.events));
+  const groups = new Set(events.filter(e => e.transformationID && groupEvents.has(e.eventID)).map(e => e.transformationID));
+  const declarations = new Map(h.raw.filter(e => e.errorDeclaration).map(e => [e.eventID, e]));
+  const wanted = new Set([...absent, ...hidden.map(x => x.eventID)]);
+  const checks = [], related = new Map();
+  for (const id of wanted) {
+    const source = declarations.get(id) || excludedAtCutoff(h, id);
+    if (!source) {
+      // A rehydrated fold has no private index. Retain a conservative warning.
+      related.set(id, null);
+      continue;
+    }
+    const time = instant(source.eventTime);
+    if (until === null || time <= until) checks.push({ id, time, event: ids.normalize(source) });
+  }
+  // Tie order matches the main trace. A missing clear inspects membership
+  // after same-time ADDs and before same-time removals.
+  const priority = e => e.action === 'ADD' ? 1 : e.action === 'DELETE' ? 2 : 3;
+  checks.sort((a, b) => a.time === b.time ? priority(a.event) - priority(b.event) : a.time < b.time ? -1 : 1);
+  const packs = events.filter(e => e.type === 'AggregationEvent' && e.action !== 'OBSERVE');
+  const active = relations();
+  let index = 0;
+  for (const { id, time, event: e } of checks) {
+    while (index < packs.length) {
+      const pack = packs[index], t = instant(pack.eventTime);
+      if (t > time || (t === time && priority(pack) >= priority(e))) break;
+      const children = pack.childEPCs || [];
+      active.apply(pack.parentID, pack.action, children, pack.eventID,
+        pack.action === 'DELETE' && !children.length && !pack.childQuantityList?.length, []);
+      index++;
+    }
+    const targets = [...statusTargets(e), ...sides(e, 'input').all, ...(e.childEPCs || []),
+      ...(e.childQuantityList || []).map(q => q.epcClass)];
+    // A named unrelated child does not affect a previous shipment on the same pallet.
+    if (e.parentID && (!targets.length || known.has(e.parentID))) targets.push(e.parentID);
+    if (groups.has(e.transformationID) || targets.some(x =>
+      known.has(x) || [...active.contents(x).keys()].some(child => known.has(child)))) related.set(id, e);
+  }
+  const alerts = [], counts = new Map();
+  const missing = absent.filter(id => related.has(id));
+  if (missing.length) alerts.push({ reason: 'MISSING_ORIGINALS', ids: missing });
+  const ignored = hidden.filter(x => related.has(x.eventID) && !declarations.has(x.eventID));
+  const unknown = ignored.filter(x => x.reason === 'UNKNOWN_RECORD_TIME');
+  for (const { eventID } of unknown) {
+    const e = related.get(eventID);
+    const impacts = new Set();
+    if (e) {
+      if (e.type === 'TransformationEvent') impacts.add('lineage');
+      if (e.type === 'AggregationEvent' && e.action !== 'OBSERVE') impacts.add('packing');
+      if (e.type === 'AssociationEvent') impacts.add('associations');
+      if (e.type === 'TransactionEvent') impacts.add('transactions');
+      if (e.persistentDisposition) impacts.add('disposition');
+      const step = e.bizStep && term('BizStep', e.bizStep);
+      if (step === 'shipping' || step === 'void_shipping') impacts.add('shipping');
+      if (step === 'receiving') impacts.add('receiving');
+    }
+    if (!impacts.size) impacts.add(e ? 'observation' : 'scope_unavailable');
+    for (const impact of impacts) counts.set(impact, (counts.get(impact) || 0) + 1);
+  }
+  for (const impact of [...counts.keys()].sort()) {
+    alerts.push({ reason: 'UNKNOWN_RECORD_TIME', impact, count: counts.get(impact) });
+  }
+  const history = { ...h, absentOriginals: missing };
+  if (h.bitemporal) history.bitemporal = { ...h.bitemporal, ignored, unknownRecordTime: unknown,
+    absentOriginalDetails: h.bitemporal.absentOriginalDetails.filter(x => related.has(x.eventID)) };
+  return { alerts, history, unknown: unknown.length, later: ignored.filter(x => x.reason === 'NOT_YET_RECORDED').length };
 }
 
 function trace(h, root, at, options = {}) {
@@ -292,7 +407,7 @@ function trace(h, root, at, options = {}) {
     const direct = scanned.filter(affectedAtScan).sort();
     const inferred = new Map();
     const observed = new Set(scanned);
-    for (const container of scanned) {
+    for (const container of [...scanned].sort()) {
       const nodes = packing.contents(container);
       if (nodes.size === 1 && !flow.reached.has(container) && container.startsWith('https://id.gs1.org/00/')) {
         alerts.push({ eventID, reason: 'NO_KNOWN_CONTENTS', id: container });
@@ -307,6 +422,14 @@ function trace(h, root, at, options = {}) {
     if (!affected.length && !lots.length) continue;
     const scan = { eventID, eventTime, readPoint: ev.readPoint?.id ?? null,
       scanned, direct, inferred: [...inferred.values()], affected, lots };
+    const support = packing.explain(affected, observed);
+    if (support.cyclic) alerts.push({ eventID, reason: 'PACKING_CYCLE' });
+    if (options.singleParent === true && support.conflicts.length) {
+      alerts.push({ eventID, reason: 'PACKING_PARENT_CONFLICT', count: support.conflicts.length });
+    }
+    if (options.disclosure === true || options.packingEvidence === true || support.cyclic || support.conflicts.length) {
+      scan.packingEvidence = support;
+    }
     if (step === 'shipping') outbound.set(eventID, scan);
     else receipts.push(scan);
   }
@@ -316,11 +439,12 @@ function trace(h, root, at, options = {}) {
   const flags = [...status].filter(([id, ds]) => flow.reached.has(id) && ds.size)
     .map(([id, ds]) => ({ id, set: [...ds.keys()].sort(), events: [...new Set(ds.values())] }));
   if (!encountered.has(root)) alerts.push({ reason: 'ROOT_NOT_OBSERVED' });
-  if (h.absentOriginals.length) alerts.push({ reason: 'MISSING_ORIGINALS', ids: h.absentOriginals });
   const result = flow.summary();
   const scope = encountered.has(root) ? [root, ...result.produced, ...result.outputClasses, ...result.contributingInputs] : [];
   const packaging = packing.entries(scope);
   const relevant = [...scope, ...packaging.map(x => x.parent)];
+  const review = recordReview(h, until, [root, ...scope], events, result.transformations);
+  alerts.push(...review.alerts);
   const out = {
     root, at: at ?? null, observed: encountered.has(root), reviewRequired: alerts.length > 0,
     counts: { produced: result.produced.length, shipped: shipped.size, received: received.size,
@@ -328,7 +452,19 @@ function trace(h, root, at, options = {}) {
     ...result, shipped: [...shipped].sort(), received: [...received].sort(), shipments, receipts, voided, flags,
     packaging, associations: associations.entries(relevant), transactions: transactions.entries(relevant), aliases, alerts,
   };
-  if (options.leadTime === true) out.leadTime = lineageLeadTime(h, originalRoot, { ...options, at });
+  if (options.disclosure === true) {
+    out.evidencePolicy = { schema: 'epcis/trace-review/1.0', singleParent: options.singleParent === true,
+      recordWindow: h.asOf?.recordTime ? { at: h.asOf.recordTime, unknown: review.unknown, later: review.later } : null };
+  }
+  if (options.leadTime === true) {
+    out.leadTime = lineageLeadTime(review.history, originalRoot, { ...options, at });
+    if (h.asOf?.recordTime) {
+      // The lower-level fold diagnostic keeps IDs for local reconciliation.
+      // The trace surface discloses a reason only, even with --lead-time.
+      const reasons = new Set(out.leadTime.missing.map(m => m.reason));
+      out.leadTime.missing = [...reasons].sort().map(reason => ({ node: null, reason }));
+    }
+  }
   return out;
 }
 

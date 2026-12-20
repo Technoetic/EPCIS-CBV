@@ -1,5 +1,10 @@
 'use strict';
 
+// Index records needed to scope a record-time warning in memory only.
+// A serialized fold must never contain excluded event bodies.
+const excludedRecords = new WeakMap();
+function excludedAtCutoff(state, id) { return excludedRecords.get(state)?.get(id); }
+
 // Bitemporal point-in-time folding for EPCIS 2.0 histories.
 //
 // Two independent axes are evaluated deterministically:
@@ -171,7 +176,7 @@ function foldState(documents, options = {}) {
     ? effective.map(e => instant(e.eventTime).toString() + '\n' + contentKey(e)).join('\n')
     : effective.map(e => e.eventID).join('\n')).digest('hex');
   const asOf = { eventTime: eventRaw ?? null, recordTime: recordRaw ?? null };
-  return {
+  const state = {
     raw, effective, replayed, absentOriginals, unresolved: [...unresolved],
     context: prefixes.size ? [PINNED, Object.fromEntries(prefixes)] : [PINNED],
     asOf,
@@ -189,6 +194,14 @@ function foldState(documents, options = {}) {
       ...(contentKeyOrder ? { contentKeyOrder: true } : {}),
     },
   };
+  if (recordCutoff !== null) {
+    const excluded = new Map();
+    for (const item of ignored) {
+      if (item.reason !== 'AFTER_EVENT_TIME') excluded.set(item.eventID, rows.get(item.eventID).data);
+    }
+    excludedRecords.set(state, excluded);
+  }
+  return state;
 }
 
-module.exports = { foldState, fold_state: foldState };
+module.exports = { foldState, fold_state: foldState, excludedAtCutoff };

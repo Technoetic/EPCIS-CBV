@@ -9,7 +9,7 @@
       "name": "epcis",
       "source": "./",
       "description": "EPCIS & CBV validates GS1 EPCIS 2.0 events against 180 CBV terms, replays shipments and corrections, and audits 24 PostgreSQL 17 traceability controls. Includes Full and Lite kits.",
-      "version": "0.8.0"
+      "version": "0.9.0"
     }
   ]
 }
