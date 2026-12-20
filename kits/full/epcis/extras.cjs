@@ -16,6 +16,7 @@ const {
   queryWindowDisclosure, disclosureForLocalQuery,
   lotCooccurrence, identifierRetirementChain, sensorTraceAnomaly, lineageLeadTime,
 } = require('./contracts.cjs');
+const { runConformance, validationReceipt, blastRadius } = require('./assurance.cjs');
 
 function output(value) {
   console.log(JSON.stringify(value, null, 2));
@@ -218,8 +219,38 @@ function numberOpt(opts, key) {
 
 function runContracts(args) {
   check(args.length > 0, 'contracts',
-    'use contracts lotCooccurrence|identifierRetirementChain|queryWindowDisclosure|sensorTraceAnomaly|lineageLeadTime', 'InvalidInput');
+    'use contracts lotCooccurrence|identifierRetirementChain|queryWindowDisclosure|sensorTraceAnomaly|lineageLeadTime|conformanceSuite|validationReceipt|blastRadius', 'InvalidInput');
   const name = args[0], rest = args.slice(1);
+  if (name === 'conformanceSuite') {
+    parseArgs(rest, { bools: ['json'] });
+    const result = runConformance();
+    output(result);
+    if (!result.baseValid || result.passed !== result.cases) process.exitCode = 2;
+    return;
+  }
+  if (name === 'validationReceipt') {
+    const { opts, reps } = parseArgs(rest, {
+      values: ['file', 'profile'], bools: ['json', 'mask'], repeat: ['file'],
+    });
+    const docs = readFiles(reps.file || []).map(x => x.doc);
+    const result = validationReceipt(docs, opts.profile || 'compliant',
+      { ...(opts.mask ? { mask: true } : {}) });
+    output(result);
+    if (!result.valid) process.exitCode = 2;
+    return;
+  }
+  if (name === 'blastRadius') {
+    const { opts, reps } = parseArgs(rest, {
+      values: ['file', 'root', 'budget', 'exclude'], bools: ['json'], repeat: ['file', 'exclude'],
+    });
+    check(opts.root, 'root', 'supply --root <URI>', 'InvalidInput');
+    const docs = readFiles(reps.file || []).map(x => x.doc);
+    const budget = numberOpt(opts, 'budget');
+    output(blastRadius(docs, { root: opts.root,
+      ...(budget !== undefined ? { budget } : {}),
+      ...(reps.exclude?.length ? { exclude: reps.exclude } : {}) }));
+    return;
+  }
   if (name === 'lineageLeadTime' || name === 'criticalPathLeadTime') {
     const { opts, reps } = parseArgs(rest, {
       values: ['file', 'root', 'at', 'as-of-record-time'],

@@ -138,3 +138,14 @@ v0.8.0은 아래 두 공개 자료의 **패턴만** 옵트인(opt-in, 기본 꺼
 | [QUDT Units](https://github.com/qudt/qudt-public-repo/blob/843d71a798ea18b13fbee69ce8d47da8363b6c8c/src/main/rdf/vocab/unit/VOCAB_QUDT-UNITS-ALL.ttl) · [전압 예시](https://qudt.org/vocab/unit/V.html) | UN 코드별 차원 벡터를 대조합니다. 차원이 같아도 용도가 확인되지 않은 조합은 검토 대상으로 남깁니다. |
 
 단위 자료 출처는 QUDT.org의 QUDT Units입니다. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 및 [제공자 고지](https://github.com/qudt/qudt-public-repo/blob/843d71a798ea18b13fbee69ce8d47da8363b6c8c/LICENSING.md)에 따라 코드와 차원 벡터 일부를 선택해 [로컬 표](../kits/full/epcis/cbv/unit-table.json)로 재구성했습니다. 조합 선정과 판정 규칙은 이 프로젝트에서 작성했습니다. [검증 스크립트](../scripts/verify-unit-table.py)는 두 파일의 커밋과 SHA-256을 고정합니다.
+
+<a id="evidence-v0100"></a>
+## v0.10.0 옵트인 보증 계약
+
+다음 표는 [회귀 시험](../test/v100.test.cjs)의 설계 근거입니다. 외부 프로젝트를 런타임 의존성으로 설치하지 않으며, 블로그의 절감 수치는 재현 자료가 없어 근거로 사용하지 않습니다.
+
+| 참고 자료 | 이번에 적용한 내용 |
+|---|---|
+| [ASTRA spec](https://github.com/astra-project/astra-spec) | invalid 케이스가 정확히 하나의 규칙만 위반하고 기대 (오류 코드, JSON Pointer) 쌍을 선언하는 적합성 스위트 설계를 패턴으로 재구현했습니다. 스키마 자체는 가져오지 않았습니다. |
+| [Anthropic FlashProve](https://www.anthropic.com/research/progress-on-flashprove) | 규칙셋 커밋과 선택적 공개 패턴만 축소 적용했습니다. zk 증명기는 포함하지 않으며, 영수증은 SHA-256 해시 커밋입니다. 증명이 보장하지 않는 범위(규칙 준수와 현실 이동의 구분)를 영수증에 명시합니다. |
+| [SpannerCG](https://github.com/cloudspannerecosystem/spannercg) | census식 사전 제외, 정확도 티어링, 출력 예산 패턴을 로컬 그래프 탐색에 적용했습니다. Spanner 서비스는 도입하지 않았습니다. |
