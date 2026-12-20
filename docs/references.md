@@ -108,3 +108,33 @@ v0.8.0은 아래 두 공개 자료의 **패턴만** 옵트인(opt-in, 기본 꺼
 
 - [TSB-UAD: An End-to-End Benchmark Suite for Univariate Time-Series Anomaly Detection (PVLDB, 2022)](https://www.vldb.org/pvldb/vol15/p1697-paparrizos.pdf) · [공개 저장소](https://github.com/TheDatumOrg/TSB-UAD): 검증용 시계열과 운영 데이터를 구분하는 참고 자료입니다. 벤치마크 데이터 자체는 번들하지 않습니다.
 - [Precision and Recall for Time Series (Tatbul 외, NeurIPS 2018)](https://papers.neurips.cc/paper_files/paper/2018/hash/8f468c873a32bb0619eaeb2050ba45d1-Abstract.html): 점 단위 지표와 구간 평가지표를 구분하는 참고 자료입니다. 현재 [검증 스크립트](sensor-benchmark.md)는 간단한 구간 겹침을 사용하며 논문의 전체 지표는 구현하지 않습니다.
+
+<a id="evidence-v090"></a>
+## v0.9.0 출하 근거와 센서 검증
+
+다음 표는 [회귀 시험](../test/v090.test.cjs)의 설계 근거입니다. 논문의 실험 수치를 이 제품의 성능으로 사용하지 않습니다. 외부 프로젝트를 런타임 의존성으로 설치하지 않습니다.
+
+| 참고 자료 | 이번에 적용한 내용 |
+|---|---|
+| [Why not?](https://doi.org/10.1145/1559845.1559901) | 시점 조회에서 누락된 원본 근거를 역으로 확인해 저장 시각 미상과 지연 도착을 구분합니다. |
+| [Implementation feedback of the IVOA Provenance data model](https://arxiv.org/abs/2007.08615) | 조회 규칙 버전과 시점, 연결에 사용한 사건을 분리합니다. IVOA 형식 전체를 구현하지 않습니다. |
+| [Object traceability graph: Applying temporal graph traversals for efficient object traceability](https://doi.org/10.1016/j.eswa.2020.113287) | 추가와 해체를 시각 순으로 반영하고 출하·입고 순간의 활성 포장 관계를 보존합니다. |
+| [Processing Uncertain RFID Data in Traceability Supply Chains](https://doi.org/10.1155/2014/535690) | 직접 관측, 추론, 경쟁하는 포장 관계를 구분합니다. 현장 확률은 계산하지 않습니다. |
+| [Probabilistic Cross-Identification in Crowded Fields as an Assignment Problem](https://arxiv.org/abs/1609.03065) · [DOI](https://doi.org/10.3847/0004-6256/152/4/86) | 직속 부모 후보가 동시에 여럿인 경우를 표시합니다. 확률 최적화나 자동 선택을 적용하지 않습니다. |
+| [Studies in Astronomical Time Series Analysis. VI. Bayesian Block Representations](https://arxiv.org/abs/1207.5578) · [DOI](https://doi.org/10.1088/0004-637X/764/2/167) | 연속 구간별 분석의 비교 배경입니다. 이번 경계는 중앙 간격의 배수로 정하며 Bayesian Blocks 알고리즘은 실행하지 않습니다. |
+| [Distortions in Periodicity Analysis of Blazars II: The Impact of Gaps](https://arxiv.org/abs/2510.19610) · [DOI](https://doi.org/10.1093/mnras/staf1842) | 센서 값은 유지하고 기록 간격만 바꾸는 대조 시험을 구성했습니다. |
+| [Comparison and evaluation of ontologies for units of measurement](https://doi.org/10.3233/SW-180310) | 단위 코드의 존재, 물리적 차원 일치, 검토한 조합을 별도로 다룹니다. |
+| [OpenLineage](https://github.com/OpenLineage/OpenLineage) · [상태와 심각도](https://github.com/OpenLineage/OpenLineage/blob/96a9e54ebd0b3fc9f2a2a0b2753afbae7c028211/spec/facets/DataQualityAssertionsDatasetFacet.json#L25-L78) | 수량 계산과 검토 사유를 별개로 표시합니다. |
+| [PUG](https://github.com/IITDBGroup/PUG) · [두 단계를 거치는 누락 질의](https://github.com/IITDBGroup/PUG/blob/3e0e8c83c16b7a4fb1fa00af73240f9394c97d06/examples/datalogAndProvGraphs/ProvGame_whynot_2hop_c_a.dl#L1-L1) · [기능 범위](https://github.com/IITDBGroup/PUG/blob/3e0e8c83c16b7a4fb1fa00af73240f9394c97d06/readme.md#L25-L31) | 포장·해체·출하의 중간 근거가 가려진 사례를 합성 입력으로 재현합니다. |
+| [OpenTraceability](https://github.com/ift-gftc/opentraceability) · [상위 포장과 시간 경계](https://github.com/ift-gftc/opentraceability/blob/daa21bacb0618b08035210d629422d6a6fcf9916/CSharp/OpenTraceability/Queries/EPCISTraceabilityResolver.cs#L278-L311) · [단위 코드 사전](https://github.com/ift-gftc/opentraceability/blob/daa21bacb0618b08035210d629422d6a6fcf9916/CSharp/OpenTraceability/Utility/UOMs.cs#L20-L69) | 포장의 유효 시점과 여러 의미로 쓰이는 B38을 시험합니다. 미확인 조합은 보류합니다. |
+| [Graphlib](https://github.com/dagrejs/graphlib) · [부모 순환 검사](https://github.com/dagrejs/graphlib/blob/416cd813645e5171ec2202e2b4eca255032b1d0f/lib/graph.ts#L290-L322) · [순환 탐색](https://github.com/dagrejs/graphlib/blob/416cd813645e5171ec2202e2b4eca255032b1d0f/lib/alg/find-cycles.ts#L1-L24) | 상위 포장의 순환을 검토 사유로 기록하고 후보 연결을 보존합니다. |
+| [Lightkurve](https://github.com/lightkurve/lightkurve) · [중앙 간격과 구간 분리](https://github.com/lightkurve/lightkurve/blob/f762d52b09f0e928b691e4a5700dcb849fcbcb27/src/lightkurve/lightcurve.py#L1019-L1039) | 관측 간격이 큰 시점을 기준으로 구간을 나누고 공백 양쪽의 비교 이웃을 분리합니다. |
+| [BioQ](https://bioq.bio/docs) · [공개 API 명세](https://bioq.bio/static/openapi.json) | `/whereis`가 확인한 범위를 구분하는 방식에서 착안해 조회 결과에 근거 누락 사유를 표시합니다. 공개 명세를 참고했습니다. |
+| [AstroQ](https://astroq.ai3discovery.com/docs#cli) | `/xmatch`에서 입력 개수와 후보 개수가 다를 수 있다는 관찰을 제품 수와 포장 경로 수의 분리에 적용했습니다. |
+| [GS1 EPCIS 2.0.1](https://ref.gs1.org/standards/epcis/2.0.1/#page=105) · [센서 단위](https://ref.gs1.org/standards/epcis/2.0.1/#page=71) | 수집과 저장 시각을 구별하고 센서 측정 유형과 단위의 일관성을 검사합니다. |
+| [GS1 EPCIS & CBV Implementation Guideline](https://ref.gs1.org/guidelines/epcis-cbv/2.0.0/#page=46) | 포장에서 물건의 이동을 추론할 때 해체 근거를 확인합니다. 한 개의 직속 부모만 허용하는 정책은 현장 선택 사항입니다. |
+| [GS1 CBV 2.0.0](https://ref.gs1.org/standards/cbv/2.0.0/#page=56) | 56~61쪽의 측정 유형과 예시 단위를 기준으로 로컬 조합을 검토했습니다. |
+| [UN/CEFACT Recommendation 20](https://service.unece.org/trade/uncefact/vocabulary/rec20/) · [UnitUnity에 보관된 목록](https://github.com/mgh128/UnitUnity/blob/63d7988bc6bb5ad6734680f5bda560865769929b/rec20.jsonld) | 2022년 2월 1일자 사본으로 단위 코드의 존재와 상태를 확인합니다. 최신 전체 목록에 대한 판정은 제공하지 않습니다. |
+| [QUDT Units](https://github.com/qudt/qudt-public-repo/blob/843d71a798ea18b13fbee69ce8d47da8363b6c8c/src/main/rdf/vocab/unit/VOCAB_QUDT-UNITS-ALL.ttl) · [전압 예시](https://qudt.org/vocab/unit/V.html) | UN 코드별 차원 벡터를 대조합니다. 차원이 같아도 용도가 확인되지 않은 조합은 검토 대상으로 남깁니다. |
+
+단위 자료 출처는 QUDT.org의 QUDT Units입니다. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 및 [제공자 고지](https://github.com/qudt/qudt-public-repo/blob/843d71a798ea18b13fbee69ce8d47da8363b6c8c/LICENSING.md)에 따라 코드와 차원 벡터 일부를 선택해 [로컬 표](../kits/full/epcis/cbv/unit-table.json)로 재구성했습니다. 조합 선정과 판정 규칙은 이 프로젝트에서 작성했습니다. [검증 스크립트](../scripts/verify-unit-table.py)는 두 파일의 커밋과 SHA-256을 고정합니다.

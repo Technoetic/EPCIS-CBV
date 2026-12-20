@@ -326,12 +326,18 @@ function leakageAudit(external, methodEntryByName) {
 // ---------------------------------------------------------------------------
 
 function scoreAxesObservation(external) {
-  let calibrationSamples = 0;
+  let calibrationSamples = 0, excludedCrossGap = 0;
   const buckets = new Set();
   for (const f of calibration) {
     const r = sensorTraceAnomaly([toDocument(f.points)], { threshold: 2.5, scoreAxes: true });
-    const ax = r.series[0]?.axes;
-    if (ax) { calibrationSamples += ax.scoredWindows || 0; buckets.add(ax.L); }
+    for (const row of r.series) {
+      excludedCrossGap += row.gapAudit?.excludedCrossGap || 0;
+      for (const { axes } of row.segments || [row]) {
+        if (!axes?.scoredWindows) continue;
+        calibrationSamples += axes.scoredWindows;
+        buckets.add(axes.L);
+      }
+    }
   }
   let disagreementCases = 0, compared = 0, fixtures = 0;
   for (const f of [...heldout, ...external]) {
@@ -344,9 +350,9 @@ function scoreAxesObservation(external) {
     schema: 'epcis/sensor-score-axes-observation/1.0',
     method: 'knn-score-z', threshold: 2.5, fixtures,
     disagreementCases, compared,
-    calibrationSamples, lengthBuckets: buckets.size,
+    calibrationSamples, excludedCrossGap, lengthBuckets: buckets.size,
     calibrated: false, uncalibrated: true,
-    note: 'Synthetic fixtures share one series length, so local m(L) calibration (>=20 samples across >=2 lengths) is not met; z and score bands stay uncalibrated.',
+    note: 'Length buckets summarize the calibration set. Each fixture is evaluated independently without pooling calibration windows from other shipments.',
   };
 }
 

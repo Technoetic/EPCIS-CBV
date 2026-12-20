@@ -80,6 +80,9 @@ jobs:
       - name: Compare EPCIS & CBV fixtures and barcode rules to pinned GS1 references
         run: python -B scripts/verify-standards.py --download --examples
 
+      - name: Verify reviewed unit codes and dimensions against pinned Rec 20 and QUDT data
+        run: python -B scripts/verify-unit-table.py --download
+
       - name: Install PostgreSQL 17 client tools (psql / pg_dump / pg_restore)
         run: |
           sudo apt-get update

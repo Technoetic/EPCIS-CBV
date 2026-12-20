@@ -54,6 +54,31 @@ node scripts/epcis.cjs validate --file kits/full/examples/epcis/links.json --tar
 
 <a id="upgrade"></a>
 
+<a id="trace-evidence"></a>
+### v0.9.0 출하 시점의 판단 근거
+
+[저장 시각 미상과 이중 포장을 담은 R7 예제](../kits/full/examples/epcis/r7-review.json)는 기록 시점에 따라 어떤 근거를 확인할 수 있는지 보여 줍니다.
+
+```sh
+node scripts/epcis.cjs trace --file kits/full/examples/epcis/r7-review.json --root https://id.gs1.org/01/09520123456795/10/R7 --as-of-record-time 2026-12-16T06:00:00Z --single-parent --disclosure --lead-time
+```
+
+1001과 1002 두 제품이 출하 후보입니다. 1001은 직접 스캔한 두 팔레트에 모두 연결됩니다. 1002는 오후 1시 20분 해체 기록의 저장 시각을 알 수 없어 이 조회에서는 팔레트 안에 남습니다. 같은 명령에서 `--as-of-record-time`과 그 값을 빼면 파일의 해체 기록도 반영되어 1001만 남습니다.
+
+| 결과 | 판독 방법 |
+|---|---|
+| `evidencePolicy` | `--disclosure`에서 검토 규칙 버전과 `singleParent` 적용 여부를 표시합니다. 저장 시각 기준을 주면 `recordWindow.at`, 관련 미상 건수 `unknown`과 기준 시각 뒤에 저장된 건수 `later`를 구분합니다. |
+| `UNKNOWN_RECORD_TIME` | `reviewRequired=true`입니다. `impact`로 포장, 부적합 등 지속 상태, 계보, 출하·입고 등 영향을 받을 조회 항목을 구분합니다. 한 사건이 여러 항목에 관여할 수 있습니다. |
+| `shipments[].packingEvidence`, `receipts[].packingEvidence` | `edges`는 그 시점에 유효한 부모·자식·포장 사건의 연결입니다. `routes[].scannedPaths`는 실제로 스캔된 지점에서 그 제품으로 가는 경로 수입니다. 제품 자체를 스캔한 경우 길이 0인 경로도 한 개입니다. |
+| `PACKING_PARENT_CONFLICT` | 사업장에서 한 물체의 동시 직속 포장을 하나만 허용한다면 `--single-parent`를 켭니다. 제품 또는 상위 포장의 동시 직속 부모가 둘 이상이면 검토합니다. 정상 중첩과 해체 후 재포장은 허용합니다. |
+| `PACKING_CYCLE` | 상위 포장이 순환하면 추적을 멈추고 경고합니다. 순환의 영향을 받거나 정수 정밀도를 초과한 경로 수는 `null`입니다. |
+
+`--disclosure`에서는 각 스캔의 근거를 표시합니다. 플래그를 생략해도 경쟁하는 포장이나 순환이 있으면 근거를 남깁니다. `scanned`의 원래 순서는 유지하고, `inferred[].container`에는 정렬한 스캔 중 해당 제품에 도달하는 첫 경로의 대표 포장만 표시합니다. 전체 근거는 `edges`로 확인합니다. 스캔되지 않은 다른 부모의 출하를 단정할 수 없습니다. 취소한 출하는 `voided[].prior`에서 당시의 근거를 확인합니다.
+
+조회 범위에는 요청한 대상, 생산 계보와 관련 변환 그룹, 해당 시점에 관련 물건을 담은 포장이 들어갑니다. 누락 시각을 임의로 채우거나 숨겨진 사건을 출하 수량에 더하지 않습니다. `later` 자체는 경고 사유가 아닙니다. `trace --lead-time`에서는 관련 기록이 가려지면 계산을 보류하며, 미확인 사건의 식별자는 가립니다. `fold` 및 단독 `contracts lineageLeadTime`은 전체 입력의 누락을 조사하는 진단 명령이므로 외부에 전달하기 전에 식별자를 확인하세요.
+
+자바스크립트에서 `foldState` 결과를 직렬화한 뒤 복원하면 제외된 사건의 비공개 색인이 없습니다. 이때 `scope_unavailable`은 검토 범위를 좁힐 근거가 없다는 뜻입니다. 원본 문서로 다시 계산할 수 있습니다. 입력에 전혀 없는 사건, 거래처 간 수집 지연, 현물의 실제 위치는 이 검사로 확정할 수 없습니다.
+
 ## 2. PostgreSQL 17 Full 설치와 업그레이드
 
 [기본 설치 안내](upgrade-0.2.md)의 준비 사항을 먼저 확인합니다. 중복 설치를 피하려면 현재 스키마에 맞는 **명령 하나만** 선택합니다. 설치 관리자 권한으로 별도 실습 클러스터에서 검증합니다. 아래에서 `PGTRACE_LAB_DB`는 비밀번호를 포함하지 않는 루프백 접속 문자열입니다. 예제는 POSIX 셸 문법입니다.
@@ -327,6 +352,10 @@ node scripts/epcis.cjs dte verify --file cred.json --source r7.json --envelope -
 - **벤치마크**: `hygiene`·`errorAsZero`/`scoreable`·`leakageAudit`(외부 입력 시)·`scoreAxes` 관찰·`truncationMonotonicity` 블록과 `knn-score-z` 비교 메서드는 [센서 벤치마크 안내](sensor-benchmark.md)에 정리했습니다. 중앙값 정규화가 호출 범위에 의존하므로 부분 창 결과는 전체 창 결과의 접두사가 아니며, 합성 수치는 현장 성능·GS1 인증·제품 적합성 판정이 아닙니다.
 
 <a id="scope"></a>
+
+#### v0.9.0 센서 공백과 구간별 채점
+
+`TIME_GAP`을 넘는 창은 제외합니다. 정규화, 거리 이웃 탐색과 경보 병합을 연속 구간 안에서 수행합니다. `series[].gapAudit`과 `segments`로 남은 창과 실제 채점된 창을 확인하세요. [공백 판단 및 재현 방법](sensor-benchmark.md#time-gaps)과 [측정 단위 검사](cbv.md#unit-table)를 함께 확인할 수 있습니다.
 
 ## 6. 실측 범위
 

@@ -9,11 +9,7 @@ const { walk, classify } = require('./fields.cjs');
 const UUID = /^urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-[14][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const HASH = /^ni:\/\/\/sha-256;[0-9a-f]{64}\?ver=CBV2\.0$/;
 const code = value => lookup(value)?.entry.term;
-const units = {
-  Temperature: ['CEL', 'FAH', 'KEL'], Mass: ['KGM', 'GRM', 'MGM', 'TNE', 'LBR'],
-  Acceleration: ['MSK'], RelativeHumidity: ['P1'], Length: ['MTR', 'CMT', 'MMT', 'KMT'],
-  Time: ['SEC', 'MIN', 'HUR', 'DAY'], Pressure: ['PAL', 'KPA', 'BAR'],
-};
+const { unitDecision, version: unitVersion } = require('./units.cjs');
 
 function modeName(mode) {
   check(mode === 'compliant' || mode === 'compatible', 'cbv', 'expected compliant or compatible');
@@ -88,7 +84,7 @@ function roles(event, at, issue) {
   }
 }
 
-function physicalMeaning(event, at, issue, strict) {
+function physicalMeaning(event, at, issue, strict, unitChecks) {
   const step = code(event.bizStep);
   if (code(event.errorDeclaration?.reason) === 'did_not_occur' && event.errorDeclaration.correctiveEventIDs?.length) {
     issue('DidNotOccurWithCorrection', at('errorDeclaration.correctiveEventIDs'),
@@ -115,7 +111,7 @@ function physicalMeaning(event, at, issue, strict) {
   event.sensorElementList?.forEach((element, i) => {
     element.sensorReport.forEach((r, j) => {
       const base = at('sensorElementList') + '[' + i + '].sensorReport[' + j + ']';
-      const measurement = code(r.type);
+      const measurement = lookup(r.type)?.entry;
       // EPCIS 2.0.1 section 7.3.7.1.2. Check field presence, not truthiness.
       if ('component' in r && (!('value' in r) || !('uom' in r))) {
         issue('ComponentFields', base + '.component', 'A component requires a numeric value and unit.');
@@ -132,13 +128,16 @@ function physicalMeaning(event, at, issue, strict) {
       if ('microorganism' in r && 'chemicalSubstance' in r) {
         issue('ExclusiveSensorSubjects', base, 'Use separate reports for a microorganism and a substance.');
       }
-      if (r.uom && measurement) {
-        const expected = units[measurement];
-        if (expected && !expected.includes(r.uom)) {
-          // A small dimension cross-check. Unlisted units may be legitimate.
-          const conflict = Object.values(units).some(set => set.includes(r.uom));
+      if (r.uom && measurement?.group === 'MeasurementType') {
+        const decision = unitDecision(measurement.term, r.uom);
+        if (unitChecks) {
+          unitChecks.checked++;
+          unitChecks[decision]++;
+        }
+        if (decision !== 'matched') {
+          const conflict = decision === 'conflicts';
           issue(conflict ? 'UnitMismatch' : 'UnitNotChecked', base + '.uom',
-            conflict ? 'Unit belongs to a different quantity.' : 'Unit outside the local cross-check.', !conflict);
+            conflict ? 'Unit has an incompatible dimension.' : 'Pair outside the reviewed unit table.', !conflict);
         }
       }
       if (r.chemicalSubstance && !/^https:\/\/identifiers\.org\/inchikey:[A-Z]{14}-[A-Z]{10}-[A-Z]$/.test(r.chemicalSubstance)) {
@@ -167,7 +166,7 @@ const advice = {
   MeasurementURI: 'Use a web URI or a bound extension prefix for a custom measurement.',
 };
 
-function inspect(event, ext, path, mode, issue, seen) {
+function inspect(event, ext, path, mode, issue, seen, unitChecks) {
   const strict = mode === 'compliant';
   const at = k => path + '.' + k;
   const blocked = new Set();
@@ -207,7 +206,7 @@ function inspect(event, ext, path, mode, issue, seen) {
     issue('EventIDShape', at('eventID'), 'Use a UUID v1 or v4 URN or a CBV 2.0 Event Hash ID.', !strict);
   }
   roles(event, at, issue);
-  physicalMeaning(event, at, issue, strict);
+  physicalMeaning(event, at, issue, strict, unitChecks);
 }
 
 function enforce(event, ext, path, mode) {
@@ -222,6 +221,7 @@ function review(documents, mode = 'compliant') {
   modeName(mode);
   check(Array.isArray(documents) && documents.length > 0, 'documents', 'supply at least one document');
   const findings = [], usage = new Map();
+  const unitChecks = { version: unitVersion, checked: 0, matched: 0, conflicts: 0, unverified: 0 };
   let events = 0, errors = 0, warnings = 0;
   function report(code, path, message, warning = false) {
     if (warning) warnings++;
@@ -243,7 +243,7 @@ function review(documents, mode = 'compliant') {
       return;
     }
     events += data.events.length;
-    data.events.forEach((event, j) => inspect(event, data.ext, root + 'eventList[' + j + ']', mode, report, count));
+    data.events.forEach((event, j) => inspect(event, data.ext, root + 'eventList[' + j + ']', mode, report, count, unitChecks));
   });
   let historySummary = null;
   if (!errors) {
@@ -260,6 +260,7 @@ function review(documents, mode = 'compliant') {
   }
   return { profile: 'epcis/cbv/2.0/' + mode, scope: 'local checks only', valid: !errors,
     documents: documents.length, events, errors, warnings, findings,
+    ...(unitChecks.checked ? { unitChecks } : {}),
     omittedFindings: errors + warnings - findings.length, usage: [...usage.values()], history: historySummary };
 }
 

@@ -244,7 +244,7 @@ test('evaluate reports hygiene and errorAsZero vs scoreable denominators from by
   assert.equal(m.byShipment.filter(s => s.scored).length, m.scoreable.denominatorShipments);
 });
 
-test('benchmark keeps the v0.7.0 baseline numbers and adds hygiene/errorAsZero/scoreable', () => {
+test('benchmark keeps holdout metrics and accounts for calibration windows removed at time gaps', () => {
   const b = bench.benchmark();
   assert.equal(b.schema, 'epcis/sensor-benchmark/1.0');
   assert.equal(Object.hasOwn(b, 'leakageAudit'), false); // only with external input
@@ -270,8 +270,10 @@ test('benchmark keeps the v0.7.0 baseline numbers and adds hygiene/errorAsZero/s
   assert.equal(b.methods['knn-score-z'].syntheticHoldout.alertOverlapPrecision, d.syntheticHoldout.alertOverlapPrecision);
   assert.equal(b.scoreAxes.uncalibrated, true);
   assert.equal(b.scoreAxes.calibrated, false);
-  assert.equal(b.scoreAxes.calibrationSamples, 198);
-  assert.equal(b.scoreAxes.lengthBuckets, 1);
+  assert.equal(b.scoreAxes.calibrationSamples, 195);
+  assert.equal(b.scoreAxes.excludedCrossGap, 3);
+  assert.equal(b.scoreAxes.calibrationSamples + b.scoreAxes.excludedCrossGap, 198);
+  assert.equal(b.scoreAxes.lengthBuckets, 2);
   assert.equal(b.scoreAxes.disagreementCases, 0);
 });
 

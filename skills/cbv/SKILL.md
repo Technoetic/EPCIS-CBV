@@ -16,6 +16,10 @@ Resolve the plugin root two directories above this file. Use Node.js 22.16 or la
 - To trace a legacy identifier, CBV 1.2.2 term or corrected event ID to its current candidate, use `epcis contracts identifierRetirementChain --identifier|--term-group/--term|--event-id`. Report each step's status and basis; never apply a substitution automatically.
 - For an approved shipment-to-entity link, use `party --file "<shipment.json>" --mapping "<mapping.json>" --entity "<entity.jsonld>"`. A legal entity in EU SEMIC has separate semantics from a GS1 party. Require the approved time-bounded match. Report a hold and its reason when evidence is missing. Never derive ownership from a location, name or possessor.
 
+## Reviewed measurement units
+
+Check `unitChecks` for the table version and the counts of matched, conflicting and unverified pairs. `UnitMismatch` blocks CBV validation or capture. `UnitNotChecked` calls for review with the partner. Use the original unit and value. A shared dimension alone cannot identify a measurement type. See [reviewed pairs](../../docs/cbv.md#unit-table).
+
 ## Report the evidence
 
 Report the selected profile, counts, finding code, field path and corrective action. Exit 2 means review is required. Exit 1 means the operation could not complete. Do not claim certification, authenticity, physical verification or registry confirmation. Avoid reproducing the payload or identifying data unnecessarily.

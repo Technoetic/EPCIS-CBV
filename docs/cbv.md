@@ -108,7 +108,7 @@ node scripts/epcis.cjs cbv normalize --file kits/full/examples/cbv/route.json --
 ### 센서와 사건 ID
 
 - [EPCIS 2.0.1 센서 필드](https://ref.gs1.org/standards/epcis/2.0.1/#page=68)에 따라 성분에는 `value`와 `uom`이 필요합니다. 표준편차에는 평균, 백분위에는 순위와 값이 함께 필요합니다. 측정값과 통계량이 모두 없으면 단위를 쓰지 않습니다. 물질과 미생물 식별자는 다른 보고로 나눕니다.
-- 온도, 질량, 가속도, 상대 습도, 길이, 시간, 압력의 **일부 단위**만 대조합니다. 예를 들어 온도에 `KGM`은 오류입니다. 단위 목록 전체의 적합성, 측정 장비의 교정과 경보 기준은 별도 확인이 필요합니다.
+- 센서 측정 유형과 단위는 [검토한 조합](#unit-table)으로 확인합니다. 장비 교정 여부와 경보 기준은 별도 확인 사항입니다.
 - 경보에는 `booleanValue` 또는 `uriValue` 하나를 사용합니다. 배포 스키마에 맞춰 `exception`이 있어도 `type`은 필요합니다. 사설 측정량은 웹 URI 또는 선언된 접두사로 받고 경고합니다. JSON Schema의 URI 형식 검사와 호환되도록 전송 전에 `--to web`을 사용하세요.
 - 발신 검사에서 `chemicalSubstance`는 InChIKey URI, `microorganism`은 NCBI taxonomy URI 표기를 검사합니다. 등록 사실을 조회하지 않습니다. `coordinateReferenceSystem`은 URI 형식만 검사합니다.
 - `eventID` 형식 검사와 해시 일치 검사는 다릅니다. `hash`는 지원 범위에서 72개 표준 측정량과 14개 성분을 정규화합니다. [CBV 8.9절 96쪽](https://ref.gs1.org/standards/cbv/2.0.0/#page=96)의 해시 입력 순서에 없는 `exception`과 `coordinateReferenceSystem` 등은 계산을 중단합니다. 필드를 삭제해서 맞추지 마세요. 선언은 원 사건 ID를 유지합니다.
@@ -118,6 +118,28 @@ node scripts/epcis.cjs hash --file kits/full/examples/cbv/xyz.json --index 0
 ```
 
 [독립 계산기](https://github.com/RalphTro/epcis-event-hash-generator/tree/1ec22c7769c67b145c1ba67058f85d846a5714a7)와 대조한 이 사건의 입력은 631바이트입니다. [회귀 테스트](../test/cbv.test.cjs)에 출하·거래처·가속도 세 비교값이 있습니다.
+
+<a id="unit-table"></a>
+### 측정 유형과 단위 조합
+
+[검토표](../kits/full/epcis/cbv/unit-table.json) 버전 `2026-12-20`은 GS1 CBV 2.0 측정 유형 72개와 단위 코드 112개에서 검토한 조합 127개를 담습니다. 값이나 단위를 변환하지 않습니다. `cbv validate`와 `--cbv`를 지정한 검증·수집에 같은 규칙이 적용됩니다. `compliant`와 `compatible` 모두 다음처럼 판정합니다.
+
+| 측정 유형과 단위 | 결과 | 처리 |
+|---|---|---|
+| `Voltage`와 `VLT`, `Temperature`와 `CEL` | `matched` | 명시적으로 검토한 조합입니다. |
+| `Voltage`와 `CEL`, `Mass`와 `VLT` | `conflicts` | 알려진 물리적 차원이 다르므로 `UnitMismatch` 오류입니다. CBV 수집 시 선택한 실패 정책을 따릅니다. |
+| `Temperature`와 `ZZZ`, `Torque`와 `JOU` | `unverified` | 코드가 표 밖이거나 같은 차원에서 의미가 확인되지 않았습니다. `UnitNotChecked` 경고를 남깁니다. |
+
+보고서의 `unitChecks`는 대조한 조합이 있을 때 버전과 `checked`, `matched`, `conflicts`, `unverified` 합계를 제공합니다. `checked`에는 단위가 있는 CBV 측정 유형만 포함됩니다. 필수 필드나 어휘 검사를 먼저 통과해야 합니다. 거래처 확장 측정 유형과 입력하지 않은 단위는 별도 규칙을 확인하세요.
+
+[CBV 2.0 56~61쪽](https://ref.gs1.org/standards/cbv/2.0.0/#page=56)을 기준으로 사람이 조합을 검토했습니다. 58쪽의 `Exposure`는 빛에 대한 노광량으로 `B64`(럭스초)·`B63`(럭스시)을 받습니다. 에너지와 토크는 물리적 차원이 같아도 서로 바꿔 쓰지 않습니다. `B38`처럼 거래처가 용도를 확인해야 할 코드는 검토표 밖에 둡니다.
+
+```sh
+node --test test/v090.test.cjs
+python -B scripts/verify-unit-table.py --download
+```
+
+첫 명령은 오프라인으로 동작합니다. 둘째 명령은 [출처 목록](references.md#evidence-v090)의 두 공개 스냅샷만 받아 SHA-256과 코드 존재·차원을 대조합니다. `--local DIR`에는 `rec20.jsonld`와 `VOCAB_QUDT-UNITS-ALL.ttl`을 둡니다. 실제 사건은 전송하지 않습니다. 이 검사는 거래처 계약상의 허용 범위, 모든 UN/CEFACT 코드 또는 GS1 인증을 보증하지 않습니다.
 
 ## 5. 소유 당사자와 법인 기록 대조하기
 

@@ -1022,7 +1022,86 @@ function sensorTraceAnomaly(documents, options = {}) {
 
   const seriesOut = [];
   const distance = distanceName === 'dtw' ? dtw : euclidean;
-  for (const [ukey, series] of [...seriesMap].sort((a, b) => compareText(a[0], b[0]))) {
+  // Keep the stride aligned to the original series, even when a gap falls
+  // between two stride positions. Normalize and compare inside a segment.
+  const countWindows = (length, offset) => Math.max(0, 1 + Math.floor((length - windowSize - offset) / step));
+  function scoreSegment(points, key, offset, data) {
+    const windowCount = countWindows(points.length, offset);
+    data.windows = windowCount;
+    if (points.length < minPoints || windowCount < k + 1) return;
+    const values = points.map(p => p.value);
+    let norm = values;
+    if (normalize === 'zscore') {
+      const mean = values.reduce((a, b) => a + b, 0) / values.length;
+      const variance = values.reduce((a, b) => a + (b - mean) * (b - mean), 0) / values.length;
+      const sd = Math.sqrt(variance);
+      norm = sd > 0 ? values.map(v => (v - mean) / sd) : values.map(() => 0);
+    }
+    const windows = [];
+    for (let start = offset; start + windowSize <= points.length; start += step) {
+      windows.push({ start, end: start + windowSize - 1,
+        vector: norm.slice(start, start + windowSize),
+        eventIDs: [...new Set(points.slice(start, start + windowSize).map(p => p.eventID))].sort(),
+        t0: points[start].tRaw, t1: points[start + windowSize - 1].tRaw });
+    }
+    const scoredWindows = [];
+    for (let i = 0; i < windows.length; i++) {
+      const dists = [];
+      for (let j = 0; j < windows.length; j++) {
+        if (i === j) continue;
+        if (excludeOverlappingNeighbors &&
+            windows[i].start <= windows[j].end && windows[j].start <= windows[i].end) continue;
+        dists.push({ d: distance(windows[i].vector, windows[j].vector), j });
+      }
+      dists.sort((a, b) => a.d - b.d || a.j - b.j);
+      if (dists.length < k) continue;
+      const near = dists.slice(0, k);
+      scoredWindows.push({ i, kth: near[k - 1].d, neighbors: near.map(x => x.j) });
+    }
+    const med = median(scoredWindows.map(item => item.kth));
+    data.windowInfo = scoredWindows.map(({ i, kth }) => ({
+      i, start: windows[i].start, kth, score: med > 0 ? kth / med : kth,
+    }));
+    const flagged = [];
+    for (const { i, kth, neighbors } of scoredWindows) {
+      const score = med !== null && med > 0 ? kth / med : kth;
+      const isAnomaly = med !== null && med > 0 ? score >= threshold : kth > 1e-9;
+      if (!isAnomaly) continue;
+      flagged.push({
+        i, score: round6(score), kthDistance: round6(kth),
+        nearestEventIDs: [...new Set(neighbors.flatMap(j => windows[j].eventIDs))].sort(),
+        evidenceEventIDs: windows[i].eventIDs,
+        startT: windows[i].t0, endT: windows[i].t1,
+        startIdx: windows[i].start, endIdx: windows[i].end,
+      });
+    }
+    // Merge overlapping or adjacent flagged windows into intervals.
+    const merged = [];
+    for (const item of flagged) {
+      const last = merged[merged.length - 1];
+      if (last && item.startIdx <= last.endIdx + 1) {
+        last.endIdx = Math.max(last.endIdx, item.endIdx);
+        last.endT = item.endT;
+        last.score = Math.max(last.score, item.score);
+        last.kthDistance = Math.max(last.kthDistance, item.kthDistance);
+        last.nearestEventIDs = [...new Set([...last.nearestEventIDs, ...item.nearestEventIDs])].sort();
+        last.evidenceEventIDs = [...new Set([...last.evidenceEventIDs, ...item.evidenceEventIDs])].sort();
+      } else merged.push({ ...item });
+    }
+    for (const item of merged) {
+      const anomaly = {
+        key, interval: { start: item.startT, end: item.endT },
+        score: item.score, kthDistance: item.kthDistance,
+        nearestEventIDs: item.nearestEventIDs,
+        reason: 'KNN_DISTANCE', evidenceEventIDs: item.evidenceEventIDs,
+        ...(classify ? { class: 'deviation' } : {}),
+      };
+      anomalies.push(anomaly);
+      knnSpans.set(anomaly, { data, startIdx: item.startIdx, endIdx: item.endIdx });
+    }
+  }
+
+  for (const [, series] of [...seriesMap].sort((a, b) => compareText(a[0], b[0]))) {
     const key = {
       type: series.type,
       component: series.component,
@@ -1033,18 +1112,10 @@ function sensorTraceAnomaly(documents, options = {}) {
       (contentKeyOrder ? compareText(eventKeyById.get(a.eventID) || '', eventKeyById.get(b.eventID) || '') || compareText(a.eventID, b.eventID) : compareText(a.eventID, b.eventID)) ||
       a.sensorElementIndex - b.sensorElementIndex ||
       a.sensorReportIndex - b.sensorReportIndex);
-    let status = 'ok';
-    let windowCount = 0;
-    let windowInfo = [];
-    const times = new Set();
-    for (const p of points) {
-      if (times.has(p.t.toString())) { status = 'unordered'; break; }
-      times.add(p.t.toString());
-    }
     const gapAllowed = !unitGapKeys.has(series.baseKey);
-    let scored = false;
-    if (status === 'ok' && points.length < minPoints) status = 'insufficient';
-    if (status === 'ok' && gapAllowed) {
+    const ordered = points.every((p, i) => !i || p.t > points[i - 1].t);
+    const cuts = [0];
+    if (ordered && gapAllowed) {
       // Time gap anomalies are independent of the k-NN feature vectors.
       const gaps = [], iso = [];
       for (let i = 1; i < points.length; i++) {
@@ -1057,6 +1128,7 @@ function sensorTraceAnomaly(documents, options = {}) {
         for (let i = 1; i < points.length; i++) {
           const diff = iso[i - 1];
           if (diff > med * timeGapFactor) {
+            cuts.push(i);
             anomalies.push({
               key, interval: { start: points[i - 1].tRaw, end: points[i].tRaw },
               score: round6(diff / med), kthDistance: null, nearestEventIDs: [],
@@ -1067,97 +1139,48 @@ function sensorTraceAnomaly(documents, options = {}) {
           }
         }
       }
-      // Sliding windows and k-NN distances.
-      const values = points.map(p => p.value);
-      let norm = values;
-      if (normalize === 'zscore') {
-        const mean = values.reduce((a, b) => a + b, 0) / values.length;
-        const variance = values.reduce((a, b) => a + (b - mean) * (b - mean), 0) / values.length;
-        const sd = Math.sqrt(variance);
-        norm = sd > 0 ? values.map(v => (v - mean) / sd) : values.map(() => 0);
-      }
-      const windows = [];
-      for (let start = 0; start + windowSize <= points.length; start += step) {
-        windows.push({ start, end: start + windowSize - 1,
-          vector: norm.slice(start, start + windowSize),
-          eventIDs: [...new Set(points.slice(start, start + windowSize).map(p => p.eventID))].sort(),
-          t0: points[start].tRaw, t1: points[start + windowSize - 1].tRaw });
-      }
-      if (windows.length < k + 1) {
-        status = 'insufficient';
-      } else {
-        windowCount = windows.length;
-        const scoredWindows = [];
-        for (let i = 0; i < windows.length; i++) {
-          const dists = [];
-          for (let j = 0; j < windows.length; j++) {
-            if (i === j) continue;
-            if (excludeOverlappingNeighbors &&
-                windows[i].start <= windows[j].end && windows[j].start <= windows[i].end) continue;
-            dists.push({ d: distance(windows[i].vector, windows[j].vector), j });
-          }
-          dists.sort((a, b) => a.d - b.d || a.j - b.j);
-          if (dists.length < k) continue;
-          const near = dists.slice(0, k);
-          scoredWindows.push({ i, kth: near[k - 1].d, neighbors: near.map(x => x.j) });
-        }
-        scored = scoredWindows.length > 0;
-        if (!scored) status = 'insufficient';
-        windowInfo = scoredWindows.map(item => ({ i: item.i, kth: item.kth,
-          score: median(scoredWindows.map(x => x.kth)) > 0 ? item.kth / median(scoredWindows.map(x => x.kth)) : item.kth }));
-        const med = median(scoredWindows.map(item => item.kth));
-        const flagged = [];
-        for (const { i, kth, neighbors } of scoredWindows) {
-          const score = med !== null && med > 0 ? kth / med : kth;
-          const isAnomaly = med !== null && med > 0 ? score >= threshold : kth > 1e-9;
-          if (!isAnomaly) continue;
-          flagged.push({
-            i, score: round6(score), kthDistance: round6(kth),
-            nearestEventIDs: [...new Set(neighbors.flatMap(j => windows[j].eventIDs))].sort(),
-            evidenceEventIDs: windows[i].eventIDs,
-            startT: windows[i].t0, endT: windows[i].t1,
-            startIdx: windows[i].start, endIdx: windows[i].end,
-          });
-        }
-        // Merge overlapping or adjacent flagged windows into intervals.
-        const merged = [];
-        for (const item of flagged) {
-          const last = merged[merged.length - 1];
-          if (last && item.startIdx <= last.endIdx + 1) {
-            last.endIdx = Math.max(last.endIdx, item.endIdx);
-            last.endT = item.endT;
-            last.score = Math.max(last.score, item.score);
-            last.kthDistance = Math.max(last.kthDistance, item.kthDistance);
-            last.nearestEventIDs = [...new Set([...last.nearestEventIDs, ...item.nearestEventIDs])].sort();
-            last.evidenceEventIDs = [...new Set([...last.evidenceEventIDs, ...item.evidenceEventIDs])].sort();
-          } else merged.push({ ...item });
-        }
-        for (const item of merged) {
-          const anomaly = {
-            key, interval: { start: item.startT, end: item.endT },
-            score: item.score, kthDistance: item.kthDistance,
-            nearestEventIDs: item.nearestEventIDs,
-            reason: 'KNN_DISTANCE', evidenceEventIDs: item.evidenceEventIDs,
-            ...(classify ? { class: 'deviation' } : {}),
-          };
-          anomalies.push(anomaly);
-          knnSpans.set(anomaly, { startIdx: item.startIdx, endIdx: item.endIdx });
-        }
-      }
     }
-    seriesOut.push({
+    cuts.push(points.length);
+    const split = cuts.length > 2;
+    const segments = [];
+    let retained = 0, scoredCount = 0;
+    for (let i = 1; i < cuts.length; i++) {
+      const start = cuts[i - 1], end = cuts[i];
+      const part = split ? points.slice(start, end) : points;
+      const offset = start % step === 0 ? 0 : step - start % step;
+      const data = { L: part.length, windows: 0, windowInfo: [] };
+      if (ordered && gapAllowed) scoreSegment(part, key, offset, data);
+      retained += data.windows;
+      scoredCount += data.windowInfo.length;
+      const segment = { start: part[0].tRaw, end: part.at(-1).tRaw, points: part.length,
+        windows: data.windows, scoredWindows: data.windowInfo.length,
+        status: data.windowInfo.length ? 'ok' : 'insufficient' };
+      segments.push(segment);
+      data.target = segment;
+      axesData.push(data);
+    }
+    const scored = scoredCount > 0;
+    const status = !ordered ? 'unordered' : (!scored && (gapAllowed || points.length < minPoints)) ? 'insufficient' : 'ok';
+    const candidate = countWindows(points.length, 0);
+    const output = {
       key,
       eventIDs: [...new Set(points.map(p => p.eventID))].sort(),
       points: points.map(p => ({
         t: p.tRaw, value: p.value, eventID: p.eventID,
         sensorElementIndex: p.sensorElementIndex, sensorReportIndex: p.sensorReportIndex,
       })),
-      status,
-      scored: status === 'ok' && gapAllowed && scored,
+      status, scored,
       ...(status === 'insufficient' ? { insufficient: true } : {}),
-      ...(classify ? { class: status === 'ok' && scored ? 'scored' : 'data_gap' } : {}),
-    });
-    axesData.push({ key, L: points.length, windows: windowCount, windowInfo, status, scored: status === 'ok' && gapAllowed && scored });
+      ...(classify ? { class: scored ? 'scored' : 'data_gap' } : {}),
+    };
+    if (split) {
+      output.segments = segments;
+      output.gapAudit = { candidateWindows: candidate, excludedCrossGap: candidate - retained,
+        retainedWindows: retained, scoredWindows: scoredCount };
+      if (scoreAxes) output.axes = { L: null, windows: retained, scoredWindows: scoredCount,
+        m: null, calibrated: false, band: 'per-segment' };
+    } else axesData.at(-1).target = output;
+    seriesOut.push(output);
   }
 
   const tailKey = ids => (ids || []).map(id => eventKeyById.get(id) || '').sort().join('\u0000');
@@ -1211,10 +1234,6 @@ function sensorTraceAnomaly(documents, options = {}) {
       }
       return null;
     };
-    const sameKey = (a, b) => (a.type || '') === (b.type || '') &&
-      (a.component ?? null) === (b.component ?? null) &&
-      JSON.stringify(a.uom ?? null) === JSON.stringify(b.uom ?? null) &&
-      (a.deviceID ?? null) === (b.deviceID ?? null);
     const all = [];
     axesData.forEach((d, si) => {
       for (const w of d.windowInfo) {
@@ -1251,16 +1270,13 @@ function sensorTraceAnomaly(documents, options = {}) {
     };
     for (const d of axesData) {
       const m = mLen(d.L);
-      const series = seriesOut.find(s => sameKey(s.key, d.key));
-      if (series) {
-        series.axes = { L: d.L, windows: d.windows, scoredWindows: d.windowInfo.length,
-          m: m === null ? null : round6(m), calibrated: table !== null,
-          band: table === null ? 'unknown' : (scoreBands ? 'per-anomaly' : 'uncalibrated') };
-      }
+      d.target.axes = { L: d.L, windows: d.windows, scoredWindows: d.windowInfo.length,
+        m: m === null ? null : round6(m), calibrated: table !== null,
+        band: table === null ? 'unknown' : (scoreBands ? 'per-anomaly' : 'uncalibrated') };
     }
     for (const a of anomalies) {
       if (a.reason !== 'KNN_DISTANCE') continue;
-      const d = axesData.find(x => sameKey(x.key, a.key));
+      const d = knnSpans.get(a)?.data;
       const L = d ? d.L : null;
       const m = L === null ? null : mLen(L);
       const z = m === null || m === 0 ? null : round6((a.kthDistance - m) / (0.5 * m));
@@ -1270,7 +1286,7 @@ function sensorTraceAnomaly(documents, options = {}) {
         const span = knnSpans.get(a) || { startIdx: -1, endIdx: -1 };
         let best = null;
         for (const w of d.windowInfo) {
-          if (w.i < span.startIdx || w.i > span.endIdx) continue;
+          if (w.start < span.startIdx || w.start > span.endIdx) continue;
           if (!best || w.score > best.score) best = w;
         }
         if (best) {
@@ -1304,7 +1320,7 @@ function sensorTraceAnomaly(documents, options = {}) {
     caveat: SENSOR_CAVEAT,
     insufficient: !anyScored,
     parameters: { windowSize, step, k, distance: distanceName, normalize, minPoints, threshold, timeGapFactor,
-      ...(scoreAxes ? { scoreAxes: { enabled: true, L: 'series.points.length',
+      ...(scoreAxes ? { scoreAxes: { enabled: true, L: seriesOut.some(row => row.segments) ? 'contiguous segment length' : 'series.points.length',
         calibrationSamples: calibrationSampleCount, calibrated: axesCalibrated,
         scoreBands: scoreBands ?? null } } : {}) },
     series: seriesOut,

@@ -1,0 +1,140 @@
+{
+  "@context": [
+    "https://ref.gs1.org/standards/epcis/2.0.1/epcis-context.jsonld"
+  ],
+  "type": "EPCISDocument",
+  "schemaVersion": "2.0",
+  "creationDate": "2026-12-16T17:30:00+09:00",
+  "epcisBody": {
+    "eventList": [
+      {
+        "type": "TransformationEvent",
+        "eventID": "urn:uuid:1324bc58-04d9-4a70-8e21-b198ab700001",
+        "eventTime": "2026-12-16T13:00:00+09:00",
+        "eventTimeZoneOffset": "+09:00",
+        "inputQuantityList": [
+          {
+            "epcClass": "https://id.gs1.org/01/09520123456795/10/R7",
+            "quantity": 2,
+            "uom": "KGM"
+          }
+        ],
+        "outputEPCList": [
+          "https://id.gs1.org/01/09520123456788/21/1001",
+          "https://id.gs1.org/01/09520123456788/21/1002"
+        ],
+        "bizStep": "commissioning",
+        "bizTransactionList": [
+          {
+            "type": "prodorder",
+            "bizTransaction": "https://example.org/orders/WO-17"
+          }
+        ],
+        "readPoint": {
+          "id": "https://id.gs1.org/414/1234567890128/254/7"
+        },
+        "recordTime": "2026-12-16T13:00:00+09:00"
+      },
+      {
+        "type": "ObjectEvent",
+        "eventID": "urn:uuid:1324bc58-04d9-4a70-8e21-b198ab700002",
+        "eventTime": "2026-12-16T13:05:00+09:00",
+        "eventTimeZoneOffset": "+09:00",
+        "epcList": [
+          "https://id.gs1.org/00/123456789012345675"
+        ],
+        "action": "ADD",
+        "bizStep": "commissioning",
+        "readPoint": {
+          "id": "https://id.gs1.org/414/1234567890128/254/7"
+        },
+        "recordTime": "2026-12-16T13:05:00+09:00"
+      },
+      {
+        "type": "AggregationEvent",
+        "eventID": "urn:uuid:1324bc58-04d9-4a70-8e21-b198ab700003",
+        "eventTime": "2026-12-16T13:10:00+09:00",
+        "eventTimeZoneOffset": "+09:00",
+        "parentID": "https://id.gs1.org/00/123456789012345675",
+        "childEPCs": [
+          "https://id.gs1.org/01/09520123456788/21/1001",
+          "https://id.gs1.org/01/09520123456788/21/1002"
+        ],
+        "action": "ADD",
+        "bizStep": "packing",
+        "readPoint": {
+          "id": "https://id.gs1.org/414/1234567890128/254/7"
+        },
+        "recordTime": "2026-12-16T13:10:00+09:00"
+      },
+      {
+        "type": "AggregationEvent",
+        "eventID": "urn:uuid:1324bc58-04d9-4a70-8e21-b198ab700004",
+        "eventTime": "2026-12-16T13:20:00+09:00",
+        "eventTimeZoneOffset": "+09:00",
+        "parentID": "https://id.gs1.org/00/123456789012345675",
+        "childEPCs": [
+          "https://id.gs1.org/01/09520123456788/21/1002"
+        ],
+        "action": "DELETE",
+        "bizStep": "unpacking",
+        "readPoint": {
+          "id": "https://id.gs1.org/414/1234567890128/254/7"
+        }
+      },
+      {
+        "type": "ObjectEvent",
+        "eventID": "urn:uuid:1324bc58-04d9-4a70-8e21-b198ab700005",
+        "eventTime": "2026-12-16T13:25:00+09:00",
+        "eventTimeZoneOffset": "+09:00",
+        "epcList": [
+          "https://id.gs1.org/01/09520123456788/21/1002"
+        ],
+        "action": "OBSERVE",
+        "bizStep": "inspecting",
+        "persistentDisposition": {
+          "set": [
+            "non_conformant"
+          ]
+        },
+        "readPoint": {
+          "id": "https://id.gs1.org/414/1234567890128/254/7"
+        },
+        "recordTime": "2026-12-16T13:25:00+09:00"
+      },
+      {
+        "type": "AggregationEvent",
+        "eventID": "urn:uuid:1324bc58-04d9-4a70-8e21-b198ab700011",
+        "eventTime": "2026-12-16T13:28:00+09:00",
+        "eventTimeZoneOffset": "+09:00",
+        "parentID": "https://id.gs1.org/00/123456789012345682",
+        "childEPCs": [
+          "https://id.gs1.org/01/09520123456788/21/1001"
+        ],
+        "action": "ADD",
+        "bizStep": "packing",
+        "readPoint": {
+          "id": "https://id.gs1.org/414/1234567890128/254/7"
+        },
+        "recordTime": "2026-12-16T13:28:00+09:00"
+      },
+      {
+        "type": "ObjectEvent",
+        "eventID": "urn:uuid:1324bc58-04d9-4a70-8e21-b198ab700013",
+        "eventTime": "2026-12-16T14:30:00+09:00",
+        "eventTimeZoneOffset": "+09:00",
+        "epcList": [
+          "https://id.gs1.org/00/123456789012345675",
+          "https://id.gs1.org/00/123456789012345682"
+        ],
+        "action": "OBSERVE",
+        "bizStep": "shipping",
+        "disposition": "in_transit",
+        "readPoint": {
+          "id": "https://id.gs1.org/414/1234567890128"
+        },
+        "recordTime": "2026-12-16T14:30:00+09:00"
+      }
+    ]
+  }
+}
