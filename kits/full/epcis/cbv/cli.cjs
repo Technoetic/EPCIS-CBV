@@ -6,13 +6,14 @@ const { readJSON } = require('../input.cjs');
 const { entries, groups, summary, lookup } = require('./catalog.cjs');
 const { normalize } = require('./fields.cjs');
 const { review } = require('./review.cjs');
+const { validationReceipt } = require('../assurance.cjs');
 const { matchParty } = require('./party.cjs');
 
 const HELP = [
   'EPCIS & CBV • GS1 CBV 2.0 • local profile, JSON to stdout',
   '  epcis cbv list [--group BizStep] [--search 출하]',
   '  epcis cbv lookup <compact|web-URI|typed-URN> [--group BizStep]',
-  '  epcis cbv validate --file doc.json [--file ...] [--profile compliant|compatible]',
+  '  epcis cbv validate --file doc.json [--file ...] [--profile compliant|compatible] [--receipt [--mask]]',
   '  epcis cbv normalize --file doc.json --to compact|web',
   '  epcis cbv party --file route.json --mapping mapping.json --entity entity.jsonld',
   '  epcis cbv demo [--out new.html]',
@@ -22,7 +23,7 @@ const HELP = [
 ].join('\n');
 
 const flags = {
-  list: ['group', 'search'], lookup: ['group'], validate: ['file', 'profile'],
+  list: ['group', 'search'], lookup: ['group'], validate: ['file', 'profile', 'receipt', 'mask'],
   normalize: ['file', 'to'], party: ['file', 'mapping', 'entity'], demo: ['out'],
 };
 
@@ -31,8 +32,10 @@ function output(value, ok = true) {
   console.log(JSON.stringify(value, null, 2));
 }
 
-function validate(docs, mode) {
-  const result = review(docs, mode);
+function validate(docs, mode, options = {}) {
+  const result = options.receipt
+    ? validationReceipt(docs, mode, { ...(options.mask ? { mask: true } : {}) })
+    : review(docs, mode);
   output(result, result.valid);
 }
 
@@ -47,7 +50,7 @@ function run(argv) {
     const name = args[i].slice(2);
     check(args[i].startsWith('--') && (name === 'json' || flags[command].includes(name)) &&
       !(name in opts), 'cbv', 'invalid or repeated option');
-    if (name === 'json') opts.json = true;
+    if (name === 'json' || name === 'receipt' || name === 'mask') opts[name] = true;
     else {
       const value = args[++i];
       check(value && !value.startsWith('--'), name, 'value required');
@@ -78,7 +81,8 @@ function run(argv) {
   }
   if (command === 'validate') {
     check(files.length && files.length <= 16, 'file', 'supply 1..16 documents');
-    return validate(files.map(readJSON), opts.profile);
+    check(!opts.mask || opts.receipt, 'mask', '--mask requires --receipt');
+    return validate(files.map(readJSON), opts.profile, { receipt: opts.receipt, mask: opts.mask });
   }
   check(files.length === 1, 'file', 'supply exactly one document');
   if (command === 'normalize') return output(normalize(readJSON(files[0]), opts.to));
