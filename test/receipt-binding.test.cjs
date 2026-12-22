@@ -195,6 +195,15 @@ test('a receipt issued by v0.10.0 is judged by what it holds', () => {
   const result = verifyReceipt(old, {}, { allowLegacy: true, documents: [r7] });
   assert.equal(result.checks.verdict, 'reproduced');
   assert.equal(result.checks.seal, 'absent');
+  // Only its counts can be compared, so nothing else is called a match.
+  const printed = { valid: true, documents: 1, events: 8, errors: 0, warnings: 0, findings: ['forged'], receipt: old };
+  assert.equal(verifyReceipt(printed, {}, { allowLegacy: true }).checks.report, 'not-checked');
+  assert.ok(verifyReceipt({ ...printed, errors: 1 }, {}, { allowLegacy: true }).mismatches.includes('report'));
+  for (const extra of [{ documents: [] }, { digest: 'sha256:0' }]) {
+    assert.ok(verifyReceipt({ ...old, ...extra }, {}, { allowLegacy: true }).mismatches.includes('unknownField'));
+  }
+  const codes = { ...old, verdict: { ...old.verdict, codes: { UnknownTerm: 1 } } };
+  assert.ok(verifyReceipt(codes, {}, { allowLegacy: true, documents: [r7] }).mismatches.includes('verdict'));
   // Later releases may change the tables or add conformance cases.
   assert.deepEqual(result.mismatches.filter(x => !['terms', 'unitTable', 'validator', 'conformanceCases'].includes(x)), []);
 });
@@ -207,6 +216,12 @@ test('a masked receipt larger than an event document can still be read back', ()
   assert.throws(() => readJSON(file), /at most 4 MiB/);
   assert.throws(() => [file].map(readJSON), /at most 4 MiB/);
 }));
+
+test('a receipt too large to be read back is refused when it is issued', () => {
+  const { receiptText, MAX_RECEIPT_BYTES } = require('../kits/full/epcis/input.cjs');
+  assert.equal(receiptText({ a: 1 }), JSON.stringify({ a: 1 }, null, 2));
+  assert.throws(() => receiptText('x'.repeat(MAX_RECEIPT_BYTES)), e => e.code === 'TooLarge' && /64 MiB/.test(e.reason));
+});
 
 test('relabelling a current receipt as an old one does not skip the new checks', () => {
   const { receipt } = issue();
