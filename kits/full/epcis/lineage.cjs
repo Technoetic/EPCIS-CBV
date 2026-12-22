@@ -1,0 +1,386 @@
+'use strict';
+
+// Opt-in quantity-weighted lineage and judgment profiles (v0.12.0). Nothing
+// here runs unless a caller asks: the default validate/trace/blastRadius
+// output stays byte-identical to v0.11.0.
+//
+// Two patterns, reimplemented locally:
+//  1. Quantity-weighted lineage: blast radius says what is reachable; this
+//     layer also says how much of each node the root can account for, when
+//     the documents carry quantities. A commingling transformation mixes
+//     its inputs, so an output inherits each input's share of the input
+//     quantity. Where a quantity or a whole supply tier is missing, the
+//     share is unknown and containment collapses to the whole population
+//     instead of pretending to a number.
+//  2. Judgment profiles: the choices behind a judgment (tolerance, masking,
+//     graph depth, sensor threshold) are declared as named profiles, the
+//     judgment records the profile, input and receipt digests, and a later
+//     change to the inputs or the ruleset marks the judgment stale. This
+//     complements withdrawalImpact, which searches by withdrawn rule; here
+//     the trigger is changed input or rules, not a withdrawn rule.
+
+const { check, object, uri } = require('./profile.cjs');
+const { history } = require('./history.cjs');
+const {
+  identifierKind, digestOf, validationReceipt, rulesetCommitment,
+} = require('./assurance.cjs');
+
+const compareText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+const round = x => Math.round(x * 1e12) / 1e12;
+
+// ---------------------------------------------------------------------------
+// 1. Quantity-weighted lineage
+// ---------------------------------------------------------------------------
+
+// A serialised EPC is one unit. A quantity entry carries its own amount and
+// unit; a missing unit means a plain count, a missing amount means the
+// share cannot be computed.
+function entries(serials, quantities) {
+  const out = (serials || []).map(id => ({ id, quantity: 1, uom: null }));
+  for (const q of quantities || []) {
+    out.push({ id: q.epcClass,
+      quantity: typeof q.quantity === 'number' && Number.isFinite(q.quantity) && q.quantity > 0
+        ? q.quantity : null,
+      uom: typeof q.uom === 'string' && q.uom ? q.uom : null });
+  }
+  return out;
+}
+
+function totalsByUom(list) {
+  const totals = new Map();
+  for (const e of list) {
+    const key = e.uom || '';
+    if (!totals.has(key)) totals.set(key, { uom: e.uom, total: 0, unknown: false });
+    const row = totals.get(key);
+    if (e.quantity === null) row.unknown = true;
+    else row.total += e.quantity;
+  }
+  return totals;
+}
+
+function weightedBlastRadius(documents, options = {}) {
+  const root = options.root;
+  uri(root, 'root');
+  const budget = options.budget === undefined ? 1000 : options.budget;
+  check(Number.isSafeInteger(budget) && budget >= 1, 'budget', 'expected a positive integer output budget');
+  const tolerance = options.tolerance === undefined ? 0 : options.tolerance;
+  check(typeof tolerance === 'number' && Number.isFinite(tolerance) && tolerance >= 0 && tolerance <= 1,
+    'tolerance', 'expected a relative tolerance between 0 and 1');
+  const maxDepth = options.maxDepth === undefined ? null : options.maxDepth;
+  check(maxDepth === null || (Number.isSafeInteger(maxDepth) && maxDepth >= 1),
+    'maxDepth', 'expected a positive integer graph depth or none');
+  const exclude = options.exclude || [];
+  check(Array.isArray(exclude) && exclude.every(x => typeof x === 'string' && x),
+    'exclude', 'expected an array of identifier prefixes to exclude from the census');
+  const excluded = id => exclude.some(prefix => id.startsWith(prefix));
+  check(!excluded(root), 'root', 'the root identifier is excluded from the census');
+
+  const h = history(documents);
+  check(!h.unresolved.length, 'correctiveEventIDs',
+    'include the missing corrective events before computing a weighted lineage');
+
+  // Captured identifiers are seen somewhere other than as a transformation
+  // input: produced, observed, packed or counted. A transformation input
+  // that is never captured is a supply tier the documents do not cover.
+  const captured = new Set();
+  const adjacency = new Map();
+  const censusExcluded = new Set();
+  const massBalance = [];
+  const commingling = [];
+  const uncapturedInputs = [];
+  function link(from, to, eventID, via, coefficient) {
+    if (from === to) return;
+    for (const id of [from, to]) if (excluded(id)) censusExcluded.add(id);
+    if (excluded(from) || excluded(to)) return;
+    if (!adjacency.has(from)) adjacency.set(from, []);
+    adjacency.get(from).push({ to, eventID, via, coefficient,
+      exact: identifierKind(from) === 'serial' && identifierKind(to) === 'serial' });
+  }
+
+  for (const ev of h.effective) {
+    if (ev.type === 'TransformationEvent') {
+      const inputs = entries(ev.inputEPCList, ev.inputQuantityList);
+      const outputs = entries(ev.outputEPCList, ev.outputQuantityList);
+      for (const o of outputs) captured.add(o.id);
+      const inTotals = totalsByUom(inputs);
+      const outTotals = totalsByUom(outputs);
+      const uoms = [...new Set([...inTotals.keys(), ...outTotals.keys()])].sort();
+      for (const key of uoms) {
+        const inn = inTotals.get(key), out = outTotals.get(key);
+        let status;
+        if (!inn || !out || inn.unknown || out.unknown) status = 'unknown';
+        else {
+          const scale = Math.max(inn.total, out.total);
+          status = scale === 0 || Math.abs(inn.total - out.total) <= tolerance * scale
+            ? 'balanced' : 'imbalanced';
+        }
+        massBalance.push({ eventID: ev.eventID, uom: key || null,
+          input: inn && !inn.unknown ? round(inn.total) : null,
+          output: out && !out.unknown ? round(out.total) : null, status });
+      }
+      if (inputs.length > 1) {
+        commingling.push({ eventID: ev.eventID,
+          inputs: inputs.map(e => e.id).sort(compareText),
+          outputs: outputs.map(e => e.id).sort(compareText) });
+      }
+      for (const input of inputs) {
+        const group = inTotals.get(input.uom || '');
+        // Homogeneous mixing: the output carries each input's share of the
+        // input quantity. Shares are only computed when every input is in
+        // one unit group; kilograms and plain counts are never converted,
+        // so a mixed-unit transformation leaves every share unknown.
+        const coefficient = inTotals.size !== 1 || input.quantity === null ||
+            group.unknown || group.total === 0
+          ? null : input.quantity / group.total;
+        for (const output of outputs) link(input.id, output.id, ev.eventID, 'transformation', coefficient);
+      }
+    } else if (ev.type === 'AggregationEvent' || ev.type === 'AssociationEvent') {
+      if (!ev.parentID || ev.action === 'OBSERVE') continue;
+      captured.add(ev.parentID);
+      const children = entries(ev.childEPCs, ev.childQuantityList);
+      for (const child of children) {
+        captured.add(child.id);
+        link(ev.parentID, child.id, ev.eventID, 'aggregation', 1);
+        link(child.id, ev.parentID, ev.eventID, 'aggregation', 1);
+      }
+    } else {
+      for (const e of entries(ev.epcList, ev.quantityList)) captured.add(e.id);
+      if (ev.parentID) captured.add(ev.parentID);
+    }
+  }
+  for (const ev of h.effective) {
+    if (ev.type !== 'TransformationEvent') continue;
+    for (const input of entries(ev.inputEPCList, ev.inputQuantityList)) {
+      if (!captured.has(input.id) && input.id !== root && !excluded(input.id)) {
+        uncapturedInputs.push({ eventID: ev.eventID, input: input.id });
+      }
+    }
+  }
+  for (const edges of adjacency.values()) {
+    edges.sort((a, b) => compareText(a.to, b.to) || compareText(a.eventID, b.eventID));
+  }
+
+  // Reachability first, with the same budget discipline as blastRadius.
+  const rootKind = identifierKind(root);
+  const seen = new Map([[root, { id: root, depth: 0,
+    tier: rootKind === 'serial' ? 'exact' : 'estimated', via: null, eventID: null, from: null }]]);
+  const queue = [root];
+  let truncated = false;
+  for (let qi = 0; qi < queue.length; qi++) {
+    const from = queue[qi];
+    const here = seen.get(from);
+    if (maxDepth !== null && here.depth >= maxDepth) continue;
+    for (const edge of adjacency.get(from) || []) {
+      if (seen.has(edge.to)) continue;
+      if (seen.size - 1 >= budget) { truncated = true; continue; }
+      seen.set(edge.to, { id: edge.to, depth: here.depth + 1,
+        tier: here.tier === 'exact' && edge.exact ? 'exact' : 'estimated',
+        via: edge.via, eventID: edge.eventID, from });
+      queue.push(edge.to);
+    }
+  }
+
+  // Contribution fractions. A node's known share is the sum over incoming
+  // edges of the source share times the edge coefficient, capped at 1.
+  // An unknown coefficient or an unknown source share leaves a lower bound
+  // and marks the node unknown: the true share can be anything up to 1.
+  const share = new Map([[root, { known: 1, unknown: false }]]);
+  const order = [...seen.values()].sort((a, b) => a.depth - b.depth || compareText(a.id, b.id));
+  for (let pass = 0; pass <= order.length; pass++) {
+    let changed = false;
+    for (const node of order) {
+      if (node.id === root) continue;
+      let known = 0, unknown = false, reached = false;
+      for (const [from, edges] of adjacency) {
+        if (!seen.has(from)) continue;
+        for (const edge of edges) {
+          if (edge.to !== node.id) continue;
+          const source = share.get(from);
+          if (!source) continue;
+          reached = true;
+          if (edge.coefficient === null || source.unknown) unknown = true;
+          else known += source.known * edge.coefficient;
+        }
+      }
+      if (!reached) continue;
+      const next = { known: Math.min(1, known), unknown };
+      const before = share.get(node.id);
+      if (!before || Math.abs(before.known - next.known) > 1e-12 || before.unknown !== next.unknown) {
+        share.set(node.id, next);
+        changed = true;
+      }
+    }
+    if (!changed) break;
+  }
+
+  // Population collapse: a transformation on a reached path whose other
+  // inputs are uncaptured means the documents cannot bound containment;
+  // every downstream share is then unknown, whatever the arithmetic says.
+  const collapseEvents = new Set(uncapturedInputs.map(x => x.eventID));
+  const collapsed = new Set();
+  for (const node of order) {
+    if (node.id === root) continue;
+    const viaCollapse = node.eventID !== null && collapseEvents.has(node.eventID);
+    if (viaCollapse || (node.from && collapsed.has(node.from))) collapsed.add(node.id);
+  }
+
+  const affected = order.filter(x => x.id !== root).map(node => {
+    const s = share.get(node.id) || { known: 0, unknown: true };
+    const unknown = s.unknown || collapsed.has(node.id);
+    return { ...node,
+      tier: unknown ? 'unknown' : node.tier,
+      fraction: unknown ? null : round(s.known),
+      fractionLowerBound: round(s.known),
+      fractionUpperBound: unknown ? 1 : round(s.known),
+      ...(collapsed.has(node.id) ? { populationCollapse: true } : {}) };
+  });
+  const knownFractions = affected.filter(x => x.fraction !== null).length;
+  const model = affected.some(x => x.tier === 'unknown') ? 'unknown'
+    : commingling.some(c => c.outputs.some(id => seen.has(id))) ? 'mass-balance'
+    : affected.some(x => x.tier === 'estimated') ? 'segregation'
+    : 'identity-preservation';
+  return {
+    schema: 'epcis/weighted-blast-radius/1.0',
+    root, rootKind, tolerance, maxDepth,
+    counts: {
+      affected: affected.length,
+      exact: affected.filter(x => x.tier === 'exact').length,
+      estimated: affected.filter(x => x.tier === 'estimated').length,
+      unknown: affected.filter(x => x.tier === 'unknown').length,
+      censusExcluded: censusExcluded.size,
+    },
+    budget, truncated,
+    custody: { model,
+      provenanceCoverage: affected.length ? round(knownFractions / affected.length) : 1 },
+    commingling,
+    uncapturedInputs,
+    massBalance,
+    affected,
+    limits: [
+      'A fraction assumes homogeneous mixing inside a transformation and the quantities the documents state; it is an accounting share, not a measurement of any single unit.',
+      'Unknown means a quantity or a whole supply tier is missing from the supplied documents, so containment cannot be bounded below the whole population.',
+      'Mass balance compares stated input and output quantities per unit; different units are never converted.',
+    ],
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 2. Judgment profiles and stale propagation
+// ---------------------------------------------------------------------------
+
+const DECISIONS = {
+  tolerance: { ok: v => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1,
+    why: 'expected a relative tolerance between 0 and 1' },
+  masking: { ok: v => v === 'none' || v === 'identifiers',
+    why: "expected 'none' or 'identifiers'" },
+  graphDepth: { ok: v => v === null || (Number.isSafeInteger(v) && v >= 1),
+    why: 'expected a positive integer graph depth or null' },
+  sensorThreshold: { ok: v => v === null ||
+      (typeof v === 'number' && Number.isFinite(v) && v >= 0),
+    why: 'expected a non-negative sensor threshold or null' },
+};
+
+// Named profiles are local presets, not a standard. A caller may also
+// declare its own decisions under its own name.
+const UNIVERSES = {
+  baseline: { tolerance: 0.01, masking: 'none', graphDepth: null, sensorThreshold: null },
+  strict: { tolerance: 0, masking: 'identifiers', graphDepth: null, sensorThreshold: 3 },
+  recall: { tolerance: 0.05, masking: 'none', graphDepth: null, sensorThreshold: null },
+};
+
+function declareProfile(input = 'baseline') {
+  const declared = typeof input === 'string' ? { name: input, decisions: UNIVERSES[input] } : input;
+  object(declared, 'profile');
+  check(typeof declared.name === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(declared.name),
+    'profile.name', 'supply a stable profile name');
+  check(declared.decisions && typeof declared.decisions === 'object',
+    'profile', 'unknown profile ' + JSON.stringify(declared.name) +
+      '; known profiles are ' + Object.keys(UNIVERSES).join(', ') + ', or declare decisions');
+  for (const key of Object.keys(declared.decisions)) {
+    check(Object.hasOwn(DECISIONS, key), 'profile.decisions', 'unsupported decision ' + JSON.stringify(key));
+  }
+  const decisions = {};
+  for (const [key, spec] of Object.entries(DECISIONS)) {
+    check(key in declared.decisions, 'profile.decisions.' + key, 'declare every decision');
+    check(spec.ok(declared.decisions[key]), 'profile.decisions.' + key, spec.why);
+    decisions[key] = declared.decisions[key];
+  }
+  const profile = { schema: 'epcis/judgment-profile/1.0', name: declared.name, decisions };
+  return { ...profile, digest: digestOf(profile) };
+}
+
+function judge(documents, options = {}) {
+  check(Array.isArray(documents) && documents.length > 0, 'documents', 'supply at least one document');
+  const profile = declareProfile(options.profile === undefined ? 'baseline' : options.profile);
+  const lineage = weightedBlastRadius(documents, { root: options.root,
+    budget: options.budget, exclude: options.exclude,
+    tolerance: profile.decisions.tolerance, maxDepth: profile.decisions.graphDepth });
+  const { receipt, valid, errors, warnings } = validationReceipt(documents,
+    options.mode || 'compliant',
+    { ...(profile.decisions.masking === 'identifiers' ? { mask: true } : {}),
+      ...(options.rulesetOverrides ? { rulesetOverrides: options.rulesetOverrides } : {}) });
+  const judgment = {
+    schema: 'epcis/judgment/1.0',
+    profile,
+    root: options.root,
+    inputs: documents.map(digestOf),
+    inputDigest: digestOf(documents.map(digestOf)),
+    rulesetDigest: receipt.ruleset.digest,
+    receiptDigest: receipt.digest,
+    verdict: { valid, errors, warnings },
+    lineage: { counts: lineage.counts, custody: lineage.custody,
+      massBalance: lineage.massBalance.map(({ eventID, uom, status }) => ({ eventID, uom, status })) },
+    limits: [
+      'A judgment records the profile, inputs and ruleset it was made under; it does not prove the recorded movement happened.',
+      'Stale means the inputs or the ruleset changed since the judgment. It does not mean the judgment was wrong; judge again on the current inputs.',
+      'The judgment is not signed. Anyone who edits it can recompute its digest.',
+    ],
+  };
+  return { ...judgment, digest: digestOf(judgment) };
+}
+
+// Stale propagation: the same judgment checked against current inputs and
+// the current ruleset. A withdrawn rule is withdrawalImpact's trigger;
+// changed input or rules are this one's.
+function checkJudgment(judgment, options = {}) {
+  object(judgment, 'judgment');
+  check(judgment.schema === 'epcis/judgment/1.0', 'judgment.schema', 'unsupported judgment version');
+  const { digest, ...content } = judgment;
+  const reasons = [];
+  if (digest !== digestOf(content)) reasons.push('seal-mismatch');
+  let profile = null;
+  try {
+    profile = declareProfile({ name: judgment.profile?.name, decisions: judgment.profile?.decisions });
+    if (profile.digest !== judgment.profile.digest) reasons.push('profile-changed');
+  } catch {
+    reasons.push('profile-changed');
+  }
+  const checks = { seal: reasons.includes('seal-mismatch') ? 'mismatch' : 'match',
+    profile: reasons.includes('profile-changed') ? 'mismatch' : 'match',
+    inputs: 'not-checked', ruleset: 'not-checked' };
+  if (options.documents !== undefined) {
+    check(Array.isArray(options.documents) && options.documents.length > 0,
+      'documents', 'supply at least one document');
+    const same = digestOf(options.documents.map(digestOf)) === judgment.inputDigest;
+    checks.inputs = same ? 'match' : 'changed';
+    if (!same) reasons.push('inputs-changed');
+  }
+  const currentRuleset = rulesetCommitment(options.rulesetOverrides || {}).digest;
+  checks.ruleset = currentRuleset === judgment.rulesetDigest ? 'match' : 'changed';
+  if (checks.ruleset === 'changed') reasons.push('ruleset-changed');
+  return {
+    schema: 'epcis/judgment-staleness/1.0',
+    status: reasons.length ? 'stale' : 'current',
+    reasons, checks,
+    judgmentDigest: digest ?? null,
+    profile: profile ? { name: profile.name, digest: profile.digest } : null,
+    claimedRulesetDigest: judgment.rulesetDigest ?? null,
+    currentRulesetDigest: currentRuleset,
+    limits: [
+      'Current means the supplied inputs and the installed ruleset are the ones the judgment records.',
+      'Without the original documents only the seal, profile and ruleset can be checked.',
+    ],
+  };
+}
+
+module.exports = { weightedBlastRadius, declareProfile, judge, checkJudgment, UNIVERSES };

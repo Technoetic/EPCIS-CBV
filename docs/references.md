@@ -160,3 +160,14 @@ v0.8.0은 아래 두 공개 자료의 **패턴만** 옵트인(opt-in, 기본 꺼
 | [Lean exports of OpenAI's proofs of weak BSD and related results](https://math.mit.edu/~drew/openai-bsd/) | 검사 대상 파일과 결과물의 SHA-256을 남기고, 검사 기계에서 받은 파일이 읽은 파일과 같은지 먼저 대조하는 절차를 참고했습니다. 영수증에 문서, 판정, 검사 코드의 해시를 묶고 원본으로 다시 검사합니다. 수학 증명이나 Lean 도구는 가져오지 않았습니다. |
 | [Lean exports of OpenAI's proofs of weak BSD and related results](https://math.mit.edu/~drew/openai-bsd/) | 자료 사본에 오류 19종을 심어 검사가 실패할 수 있는지 확인한 방식을 참고했습니다. [심은 오류 시험](cbv.md#planted-errors)의 오류 종류와 대상 파일은 이 프로젝트에서 정했습니다. |
 | [openai/math 변경 이력](https://github.com/openai/math/blob/main/history.md) | 오류가 난 논문을 이유와 함께 철회하고 거기에 기댄 논문도 같은 기록에서 다루는 방식을 참고했습니다. 규칙을 철회하면 기댄 규칙과 영수증을 찾고, 옛 판정은 지우지 않습니다. 논문의 수학 내용은 가져오지 않았습니다. |
+
+<a id="evidence-v0120"></a>
+## v0.12.0 수량 가중 계보와 판정 프로파일
+
+다음 표는 [회귀 시험](../test/v120.test.cjs)의 설계 근거입니다. 외부 프로젝트를 런타임 의존성으로 설치하지 않으며, 라이선스를 확인하지 못한 자료는 패턴만 참고했습니다.
+
+| 참고 자료 | 이번에 적용한 내용 |
+|---|---|
+| [UNTP Chain of Custody](https://untp.unece.org/docs/design-patterns/ChainOfCustody/) | custody 모델 구분(identity preservation부터 mass balance까지)과 provenanceCoverage 표기를 패턴으로 참고했습니다. 스키마는 가져오지 않았습니다. |
+| [ASTRA spec](https://github.com/astra-project/astra-spec) | decisions를 선언하고 이름 있는 universe로 묶는 방식을 판정 프로파일로 재구현했습니다. 입력이 바뀐 하류 결과를 stale로 표시하는 것도 같은 계열입니다. 스키마 자체는 가져오지 않았습니다. |
+| 혼합·질량 수지 추적성 연구 | 간선에 수량 분율을 붙이고, 혼합 지점의 해상도 손실과 미수집 단계에서의 포함 범위 붕괴를 표시하는 설계를 참고했습니다. |
