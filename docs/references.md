@@ -158,3 +158,12 @@ v0.8.0은 아래 두 공개 자료의 **패턴만** 옵트인(opt-in, 기본 꺼
 | 참고 자료 | 이번에 적용한 내용 |
 |---|---|
 | [Lean exports of OpenAI's proofs of weak BSD and related results](https://math.mit.edu/~drew/openai-bsd/) | 검사 대상 파일과 결과물의 SHA-256을 남기고, 검사 기계에서 받은 파일이 읽은 파일과 같은지 먼저 대조하는 절차를 참고했습니다. 영수증에 문서, 판정, 검사 코드의 해시를 묶고 원본으로 다시 검사합니다. 수학 증명이나 Lean 도구는 가져오지 않았습니다. |
+
+<a id="evidence-withdrawals"></a>
+## 철회 기록
+
+[회귀 시험](../test/withdrawal.test.cjs)의 설계 근거입니다.
+
+| 참고 자료 | 이번에 적용한 내용 |
+|---|---|
+| [openai/math 변경 이력](https://github.com/openai/math/blob/main/history.md) | 오류가 난 논문을 이유와 함께 철회하고 거기에 기댄 논문도 같은 기록에서 다루는 방식을 참고했습니다. 규칙을 철회하면 기댄 규칙과 영수증을 찾고, 옛 판정은 지우지 않습니다. 논문의 수학 내용은 가져오지 않았습니다. |

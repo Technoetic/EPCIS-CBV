@@ -67,6 +67,12 @@ node scripts/epcis.cjs contracts verifyReceipt --receipt receipt.json --file kit
 
 영수증에는 원본 문서, 판정 결과, 검사 코드 7개 파일의 해시가 함께 들어갑니다. 원본을 `--file`로 주면 같은 문서인지 확인하고 검사를 다시 실행해 판정을 비교합니다. 영수증에는 서명이 없습니다. 고친 사람이 해시까지 다시 계산할 수 있으므로 원본 없이 통과한 결과만으로 판정을 믿지 마세요. [확인 항목과 이전 영수증](docs/cbv.md#receipt)
 
+나중에 규칙이 틀렸다고 밝혀지면 [철회 기록](kits/full/epcis/cbv/withdrawals.json)에 이유와 함께 남깁니다. 다음 명령은 보관한 영수증 중 그 규칙에 기댄 판정을 찾습니다. 현재 철회된 규칙은 없습니다. [철회 기록 쓰는 법](docs/cbv.md#withdrawals)
+
+```sh
+node scripts/epcis.cjs contracts withdrawalImpact --receipt receipt.json
+```
+
 ## 출하 전에 거래처와 같은 뜻으로 읽히는지 확인하기
 
 [오프라인 실습 HTML 받기](https://github.com/Technoetic/EPCIS-CBV/releases/download/v0.10.0/epcis-cbv-v0.10.0.html) · [CBV 사용법과 한계](docs/cbv.md) · [합성 예제](kits/full/examples/cbv)
