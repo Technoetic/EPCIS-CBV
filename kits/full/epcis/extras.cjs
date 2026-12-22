@@ -16,7 +16,7 @@ const {
   queryWindowDisclosure, disclosureForLocalQuery,
   lotCooccurrence, identifierRetirementChain, sensorTraceAnomaly, lineageLeadTime,
 } = require('./contracts.cjs');
-const { runConformance, validationReceipt, verifyReceipt, blastRadius } = require('./assurance.cjs');
+const { runConformance, validationReceipt, verifyReceipt, openReceipt, blastRadius } = require('./assurance.cjs');
 const { withdrawalImpact } = require('./withdrawal.cjs');
 
 function output(value) {
@@ -257,10 +257,21 @@ function runContracts(args) {
       values: ['receipt', 'withdrawals'], bools: ['json'], repeat: ['receipt', 'withdrawals'],
     });
     check(reps.receipt, 'receipt', 'supply --receipt <receipt.json>', 'InvalidInput');
-    const receipts = readFiles(reps.receipt, 1, 1000);
+    const files = reps.receipt;
+    check(files.length <= 1000, 'receipt', 'supply 1..1000 receipts', 'InvalidInput');
+    const receipts = files.map(file => {
+      try {
+        const receipt = readReceipt(file);
+        openReceipt(receipt);
+        return receipt;
+      } catch (e) {
+        // One bad file among many has to be findable.
+        throw new ProfileError(file, e instanceof ProfileError ? e.message : e.code || 'unreadable', e.code);
+      }
+    });
     const ledgers = reps.withdrawals ? readFiles(reps.withdrawals).map(x => x.doc) : [];
-    const result = withdrawalImpact(receipts.map(x => x.doc), { withdrawals: ledgers });
-    result.results = result.results.map(({ index, ...r }) => ({ file: receipts[index].file, ...r }));
+    const result = withdrawalImpact(receipts, { withdrawals: ledgers });
+    result.results = result.results.map(({ index, ...r }) => ({ file: files[index], ...r }));
     output(result);
     if (result.counts.clear !== result.counts.receipts) process.exitCode = 2;
     return;

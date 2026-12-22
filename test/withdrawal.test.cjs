@@ -6,7 +6,7 @@ const { execFileSync, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { validationReceipt, rulesetCommitment, runConformance } = require('../kits/full/epcis/assurance.cjs');
+const { validationReceipt, rulesetCommitment, runConformance, digestOf } = require('../kits/full/epcis/assurance.cjs');
 const { withdrawalImpact, readLedgers, RULES, DEPENDENTS } = require('../kits/full/epcis/withdrawal.cjs');
 const shipped = require('../kits/full/epcis/cbv/withdrawals.json');
 
@@ -72,10 +72,12 @@ test('ruleset lists separate wrong, corrected and unknown rules', () => {
   assert.equal(old.ruleset.digest, oldRuleset);
   const listed = record({ rulesets: [oldRuleset] });
   assert.equal(impact(old, listed).tier, 'exact');
-  // The installed rules are not listed as wrong, so they are the correction.
-  assert.equal(impact(current, listed).tier, null);
+  // Not being listed is no evidence of a correction, for the installed rules
+  // either: a comment changes the hash, and a mistyped hash matches nothing.
+  assert.deepEqual([impact(current, listed).tier, impact(current, listed).matches[0].because], ['estimated', 'ruleset-not-listed']);
+  assert.equal(impact(current, record({ rulesets: [current.digest] })).tier, 'estimated');
+  assert.equal(impact(current, record({ rulesets: [oldRuleset], correctedRulesets: [installed] })).tier, null);
   assert.equal(impact(current, record({ rulesets: [oldRuleset, installed] })).tier, 'exact');
-  // Neither listed nor installed: say so instead of clearing it.
   const other = issue(flagged, { rulesetOverrides: { validator: 'synthetic/other' } });
   const open = impact(other, listed);
   assert.deepEqual([open.tier, open.matches[0].because], ['estimated', 'ruleset-not-listed']);
@@ -89,17 +91,35 @@ test('receipts that cannot show their findings stay candidates', () => {
   const altered = structuredClone(issue(clean));
   altered.verdict.events = 7;
   const broken = impact(altered, record());
-  assert.deepEqual([broken.seal, broken.tier, broken.matches[0].because], ['mismatch', 'estimated', 'receipt-altered']);
+  assert.deepEqual([broken.consistent, broken.tier, broken.matches[0].because], [false, 'estimated', 'receipt-inconsistent']);
   const many = structuredClone(wrongUnit);
   many.epcisBody.eventList = Array(201).fill(many.epcisBody.eventList[0]);
   const truncated = issue(many);
   assert.ok(truncated.verdict.omittedFindings > 0);
   assert.equal(impact(truncated, record()).matches[0].because, 'findings-not-named');
   const legacy = (errors, warnings) => ({ schema: 'epcis/validation-receipt/1.0', profile: 'epcis/cbv/2.0/compliant',
-    ruleset: { digest: HEX(1), components: {} }, verdict: { valid: !errors, documents: 1, events: 1, errors, warnings } });
+    ruleset: { digest: digestOf({ terms: 'x' }), components: { terms: 'x' } }, verdict: { valid: !errors, documents: 1, events: 1, errors, warnings } });
   assert.equal(impact(legacy(0, 0), record()).tier, null);
   assert.equal(impact(legacy(0, 1), record()).matches[0].because, 'findings-not-named');
-  assert.equal(impact(legacy(1, 0), record({ rulesets: [HEX(1)] })).tier, 'estimated');
+  assert.equal(impact(legacy(1, 0), record({ rulesets: [digestOf({ terms: 'x' })] })).tier, 'estimated');
+});
+
+test('a receipt that contradicts itself is never cleared, even with a fresh hash', () => {
+  const reseal = ({ digest, ...content }) => ({ ...content, digest: digestOf(content) });
+  const good = issue(flagged);
+  const units = record({ subject: 'data:unitTable' });
+  assert.equal(impact(reseal(good), units).tier, null);
+  for (const verdict of [{ codes: {} }, { codes: null }, { codes: 'x' }, { codes: ['ReceivingInTransit'] }, { codes: undefined },
+    { codes: { ReceivingInTransit: '1' } }, { warnings: 0 }, { errors: 1 }, { errors: undefined }, { omittedFindings: 1 }, { omittedFindings: null }]) {
+    const hit = impact(reseal({ ...good, verdict: { ...good.verdict, ...verdict } }), units);
+    assert.deepEqual([hit.consistent, hit.tier], [false, 'estimated'], JSON.stringify(verdict));
+  }
+  // Claiming a corrected ruleset without its components clears nothing.
+  const claimed = reseal({ ...good, ruleset: { ...good.ruleset, digest: HEX(2) } });
+  assert.equal(impact(claimed, record({ correctedRulesets: [HEX(2)] })).tier, 'estimated');
+  const printed = validationReceipt([clean], 'compliant');
+  assert.equal(impact(printed, record()).tier, null);
+  assert.equal(impact({ ...printed, warnings: 1 }, record()).tier, 'estimated');
 });
 
 test('one receipt can rely on several withdrawals, listed by date', () => {
@@ -179,6 +199,11 @@ test('withdrawalImpact runs through the CLI, names the file and exits 2 when a r
     assert.deepEqual(JSON.parse(hit.stdout).results.map(r => [r.file, r.tier]), [[a, 'exact'], [b, null]]);
     assert.equal(cli('--receipt', b, '--withdrawals', notice).status, 0);
     assert.equal(cli('--withdrawals', notice).status, 1);
+    const bad = write('bad.json', {});
+    const failed = cli('--receipt', b, '--receipt', bad);
+    assert.equal(failed.status, 1);
+    assert.ok(failed.stderr.includes(bad));
+    assert.ok(cli('--receipt', path.join(dir, 'absent.json')).stderr.includes('absent.json'));
   } finally {
     fs.rmSync(dir, { recursive: true });
   }

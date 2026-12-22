@@ -9,7 +9,7 @@
 // documents needed to repeat the review.
 
 const { check, object, list, distinct } = require('./profile.cjs');
-const { openReceipt, rulesetCommitment, RULE_FILES } = require('./assurance.cjs');
+const { openReceipt, digestOf, RULE_FILES } = require('./assurance.cjs');
 const shipped = require('./cbv/withdrawals.json');
 
 const SCHEMA = 'epcis/withdrawals/1.0';
@@ -67,12 +67,8 @@ function readLedger(ledger, path) {
     text(w.reason, at + '.reason');
     if ('replacement' in w) text(w.replacement, at + '.replacement');
     const wrong = 'rulesets' in w ? digests(w.rulesets, at + '.rulesets') : null;
-    const corrected = 'correctedRulesets' in w ? [...digests(w.correctedRulesets, at + '.correctedRulesets')] : [];
+    const corrected = 'correctedRulesets' in w ? digests(w.correctedRulesets, at + '.correctedRulesets') : [];
     check(!wrong || !corrected.some(x => wrong.includes(x)), at + '.correctedRulesets', 'a ruleset cannot be both withdrawn and corrected');
-    // Whoever lists the wrong rulesets and leaves out the installed one has
-    // already replaced the rule here. Any other unlisted ruleset stays open.
-    const installed = rulesetCommitment().digest;
-    if (wrong && !wrong.includes(installed)) corrected.push(installed);
     return { ...w, rules: DEPENDENTS[w.subject], wrong, corrected };
   });
 }
@@ -83,13 +79,28 @@ function readLedgers(ledgers) {
   return all.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : a.id < b.id ? -1 : 1);
 }
 
+// A receipt that contradicts itself cannot clear a withdrawal: findings that
+// no code accounts for, a ruleset hash that is not the hash of its parts, or a
+// printed report other than the one it describes.
+function contradicts({ receipt, legacy, seal, report }) {
+  if (seal === 'mismatch' || report === 'mismatch') return true;
+  if (digestOf(receipt.ruleset.components) !== receipt.ruleset.digest) return true;
+  const { codes, errors, warnings, omittedFindings } = receipt.verdict || {};
+  const count = n => Number.isSafeInteger(n) && n >= 0;
+  if (!count(errors) || !count(warnings)) return true;
+  if (legacy) return false;
+  if (!codes || typeof codes !== 'object' || Array.isArray(codes) || !count(omittedFindings)) return true;
+  const named = Object.values(codes);
+  return !named.every(count) || named.reduce((a, b) => a + b, omittedFindings) !== errors + warnings;
+}
+
 // exact: the receipt shows that the withdrawn rule reported something under a
 // ruleset the record names. estimated: the receipt cannot rule it out.
 // null: the receipt shows that it did not rely on the withdrawn rule.
-function reliance(withdrawal, { receipt, legacy, seal }) {
+function reliance(withdrawal, { receipt, legacy, doubtful }) {
   const { effect, rules, wrong, corrected } = withdrawal;
-  const verdict = receipt.verdict || {};
-  if (seal === 'mismatch') return { tier: 'estimated', because: 'receipt-altered', codes: [] };
+  if (doubtful) return { tier: 'estimated', because: 'receipt-inconsistent', codes: [] };
+  const { verdict } = receipt;
   if (corrected.includes(receipt.ruleset.digest)) return null;
   const known = !wrong || wrong.includes(receipt.ruleset.digest);
   const reported = verdict.codes || {};
@@ -107,15 +118,16 @@ function reliance(withdrawal, { receipt, legacy, seal }) {
 
 function withdrawalImpact(receipts, options = {}) {
   list(receipts, 'receipts', 1);
-  const ledgers = options.withdrawals === undefined ? [] : list(options.withdrawals, 'withdrawals');
+  const ledgers = options?.withdrawals === undefined ? [] : list(options.withdrawals, 'withdrawals');
   const withdrawals = readLedgers([shipped, ...ledgers]);
   const results = receipts.map((input, index) => {
     const opened = openReceipt(input);
+    opened.doubtful = contradicts(opened);
     const matches = withdrawals.flatMap(w => {
       const hit = reliance(w, opened);
       return hit ? [{ withdrawal: w.id, subject: w.subject, ...hit }] : [];
     });
-    return { index, receipt: opened.receipt.digest ?? null, ruleset: opened.receipt.ruleset.digest ?? null, seal: opened.seal,
+    return { index, receipt: opened.receipt.digest ?? null, ruleset: opened.receipt.ruleset.digest ?? null, consistent: !opened.doubtful,
       tier: matches.some(m => m.tier === 'exact') ? 'exact' : matches.length ? 'estimated' : null, matches };
   });
   return {
@@ -127,6 +139,7 @@ function withdrawalImpact(receipts, options = {}) {
     limits: [
       'Exact means the withdrawn rule reported a finding in that receipt; estimated receipts are candidates that the receipt alone cannot clear.',
       'A clear receipt relied on no recorded withdrawal. It does not mean that its rules are right.',
+      'Receipts are not signed. One that was edited and hashed again consistently looks genuine here; verifyReceipt with the original documents tells them apart.',
       'Only the supplied receipts are searched. Captures and exports made with --cbv keep no receipt and are not found.',
       'Repeat the review on the original documents to replace a verdict.',
     ],
