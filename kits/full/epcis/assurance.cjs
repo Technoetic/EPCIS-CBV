@@ -418,6 +418,6 @@ function blastRadius(documents, options = {}) {
 
 module.exports = {
   conformanceCases, runConformance,
-  rulesetCommitment, validationReceipt, verifyReceipt, RECEIPT_LIMITS, RULE_FILES,
+  rulesetCommitment, validationReceipt, verifyReceipt, openReceipt, digestOf, RECEIPT_LIMITS, RULE_FILES,
   blastRadius, identifierKind,
 };

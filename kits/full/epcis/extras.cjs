@@ -16,7 +16,8 @@ const {
   queryWindowDisclosure, disclosureForLocalQuery,
   lotCooccurrence, identifierRetirementChain, sensorTraceAnomaly, lineageLeadTime,
 } = require('./contracts.cjs');
-const { runConformance, validationReceipt, verifyReceipt, blastRadius } = require('./assurance.cjs');
+const { runConformance, validationReceipt, verifyReceipt, openReceipt, blastRadius } = require('./assurance.cjs');
+const { withdrawalImpact } = require('./withdrawal.cjs');
 
 function output(value) {
   console.log(JSON.stringify(value, null, 2));
@@ -219,7 +220,7 @@ function numberOpt(opts, key) {
 
 function runContracts(args) {
   check(args.length > 0, 'contracts',
-    'use contracts lotCooccurrence|identifierRetirementChain|queryWindowDisclosure|sensorTraceAnomaly|lineageLeadTime|conformanceSuite|validationReceipt|verifyReceipt|blastRadius', 'InvalidInput');
+    'use contracts lotCooccurrence|identifierRetirementChain|queryWindowDisclosure|sensorTraceAnomaly|lineageLeadTime|conformanceSuite|validationReceipt|verifyReceipt|withdrawalImpact|blastRadius', 'InvalidInput');
   const name = args[0], rest = args.slice(1);
   if (name === 'conformanceSuite') {
     parseArgs(rest, { bools: ['json'] });
@@ -249,6 +250,30 @@ function runContracts(args) {
       { ...(documents ? { documents } : {}), ...(opts['allow-legacy'] ? { allowLegacy: true } : {}) });
     output(result);
     if (!result.valid) process.exitCode = 2;
+    return;
+  }
+  if (name === 'withdrawalImpact') {
+    const { reps } = parseArgs(rest, {
+      values: ['receipt', 'withdrawals'], bools: ['json'], repeat: ['receipt', 'withdrawals'],
+    });
+    check(reps.receipt, 'receipt', 'supply --receipt <receipt.json>', 'InvalidInput');
+    const files = reps.receipt;
+    check(files.length <= 1000, 'receipt', 'supply 1..1000 receipts', 'InvalidInput');
+    const receipts = files.map(file => {
+      try {
+        const receipt = readReceipt(file);
+        openReceipt(receipt);
+        return receipt;
+      } catch (e) {
+        // One bad file among many has to be findable.
+        throw new ProfileError(file, e instanceof ProfileError ? e.message : e.code || 'unreadable', e.code);
+      }
+    });
+    const ledgers = reps.withdrawals ? readFiles(reps.withdrawals).map(x => x.doc) : [];
+    const result = withdrawalImpact(receipts, { withdrawals: ledgers });
+    result.results = result.results.map(({ index, ...r }) => ({ file: files[index], ...r }));
+    output(result);
+    if (result.counts.clear !== result.counts.receipts) process.exitCode = 2;
     return;
   }
   if (name === 'blastRadius') {
