@@ -140,7 +140,7 @@ if (require.main === module) {
       process.exit(1);
     }
     if (key === 'workers') opts.workers = Number(value);
-    else (opts[key] ||= []).push(value);
+    else if (!(opts[key] ||= []).includes(value)) opts[key].push(value);
   }
   if (process.stderr.isTTY) opts.progress = (n, total) => process.stderr.write('\r' + n + '/' + total);
   verify(opts).then(result => {
