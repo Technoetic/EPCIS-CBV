@@ -4,7 +4,9 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { describe, readRelease, assetNames, github, inspect, requireChecks, publish, BOT } = require('../scripts/release.cjs');
+const { execFileSync } = require('node:child_process');
+const os = require('node:os');
+const { describe, readRelease, assetNames, github, inspect, requireChecks, publish, forecast, main, BOT } = require('../scripts/release.cjs');
 
 const COMMIT = 'c'.repeat(40);
 const OTHER = 'd'.repeat(40);
@@ -13,9 +15,9 @@ const files = assetNames(release.version).map(name => ({ name, bytes: Buffer.fro
 const quiet = { log() {}, wait: 0, pause: 0 };
 
 // An in-memory GitHub with the calls release.cjs makes. fault(method, url) returns 'before' (nothing happens),
-// 'after' (the change is made, the answer is lost) or nothing.
-function fake({ fault = () => {}, conclusion = 'success', jobs = ['success', 'success'], status = 'completed' } = {}) {
-  const hub = { fault, releases: [], refs: {}, tags: {}, files: {}, writes: [], next: 1,
+// 'after' (the change is made, the answer is lost) or nothing. main is the version on main now.
+function fake({ fault = () => {}, conclusion = 'success', jobs = ['success', 'success'], status = 'completed', main: onMain = release.version } = {}) {
+  const hub = { fault, onMain, releases: [], refs: {}, tags: {}, files: {}, writes: [], next: 1,
     runs: [{ id: 5, run_number: 5, head_sha: COMMIT, event: 'push', head_branch: 'main', status, conclusion }] };
   const reply = (code, body) => ({ code, body });
   const byId = id => hub.releases.find(r => r.id === Number(id));
@@ -46,6 +48,7 @@ function fake({ fault = () => {}, conclusion = 'success', jobs = ['success', 'su
       hub.releases = hub.releases.filter(r => r !== byId(id));
       return reply(204);
     }],
+    ['GET', /^\/contents\/package\.json\?ref=main$/, () => reply(200, { content: Buffer.from(JSON.stringify({ version: hub.onMain })).toString('base64') })],
     ['GET', /^\/git\/ref\/tags\/(.+)$/, ([tag]) => reply(hub.refs[tag] ? 200 : 404, { object: hub.refs[tag] })],
     ['GET', /^\/git\/tags\/(.+)$/, ([sha]) => reply(200, hub.tags[sha])],
     ['POST', /^\/git\/tags$/, (_, { message, tagger, object }) => {
@@ -59,7 +62,7 @@ function fake({ fault = () => {}, conclusion = 'success', jobs = ['success', 'su
     ['GET', /^\/actions\/runs\/5\/jobs\?/, () => reply(200, { jobs: jobs.map(c => ({ conclusion: c })) })],
   ];
   const fetch = async (address, { method, body }) => {
-    const url = address.replace('https://api.github.com/repos/o/r', '');
+    const url = address.replace(/^https:\/\/api\.github\.com\/repos\/[^/]+\/[^/]+/, '');
     const failure = hub.fault(method, url);
     if (failure === 'before') return new Response('unavailable', { status: 503 });
     const [, pattern, handle] = routes.find(([m, p]) => m === method && p.test(url)) || assert.fail(`${method} ${url}`);
@@ -69,6 +72,7 @@ function fake({ fault = () => {}, conclusion = 'success', jobs = ['success', 'su
     if (failure === 'after') throw new Error('connection lost');
     return new Response(code === 204 ? null : Buffer.isBuffer(answer) ? answer : JSON.stringify(answer ?? {}), { status: code });
   };
+  hub.fetch = fetch;
   hub.call = github({ token: 't', repo: 'o/r', fetch, pause: 0 });
   hub.publish = (commit = COMMIT) => publish(hub.call, release, commit, files, quiet);
   return hub;
@@ -102,7 +106,7 @@ test('a new version is drafted, compared, tagged and published in that order', a
   assert.equal(hub.writes.length, before, 'a published version must not change');
 });
 
-test('a failure at any step leaves no tag without a release, and the next run finishes', async () => {
+test('a failed write leaves no tag without a release, and the next run finishes', async () => {
   const clean = fake();
   await clean.publish();
   for (const [index, target] of clean.writes.entries()) {
@@ -126,6 +130,93 @@ test('a failure at any step leaves no tag without a release, and the next run fi
       assertPublished(killed);
     }
   }
+});
+
+test('a run that cannot read GitHub after tagging reports the first error, and the next run finishes', async () => {
+  for (const read of [/^\/releases\/\d+$/, /^\/releases\/tags/, /^\/git\/ref/, /^\/git\/tags/]) {
+    let tagged = false;
+    const hub = fake({ fault: (m, u) => {
+      if (m === 'PATCH') { tagged = true; return 'before'; }
+      return tagged && m === 'GET' && read.test(u) ? 'before' : undefined;
+    } });
+    await assert.rejects(hub.publish(), /^Error: PATCH/);
+    hub.fault = () => {};
+    await hub.publish();
+    assertPublished(hub);
+  }
+});
+
+test('a run that fails again also removes the tag an earlier run left', async () => {
+  for (const [method, pattern] of [['POST', /^\/releases$/], ['PATCH', /./]]) {
+    let dead = false;
+    const hub = fake({ fault: m => { if (dead) return 'before'; if (m === 'PATCH') { dead = true; return 'before'; } } });
+    await assert.rejects(hub.publish());
+    assert.ok(hub.refs[release.tag]);
+    hub.fault = (m, u) => m === method && pattern.test(u) ? 'before' : undefined;
+    await assert.rejects(hub.publish());
+    assert.deepEqual(hub.refs, {});
+  }
+});
+
+test('undoing never removes a tag or release that a person made during the run', async () => {
+  const tagged = fake();
+  tagged.fault = (m, u) => {
+    if (m !== 'POST' || u !== '/git/refs') return undefined;
+    tagged.refs[release.tag] = { type: 'commit', sha: COMMIT };
+    return 'before';
+  };
+  await assert.rejects(tagged.publish());
+  assert.deepEqual(tagged.refs[release.tag], { type: 'commit', sha: COMMIT });
+
+  const published = fake();
+  published.fault = m => {
+    if (m !== 'PATCH') return undefined;
+    if (published.releases.length === 1) published.releases.push({ id: 99, draft: false, tag_name: release.tag, assets: [] });
+    return 'before';
+  };
+  await assert.rejects(published.publish());
+  assert.ok(published.refs[release.tag]);
+  assert.ok(published.releases.some(r => r.id === 99));
+});
+
+test('a version that main has gone back from is not released', async () => {
+  for (const onMain of ['9.8.6', '9.7.9', '8.9.9']) {
+    const hub = fake({ main: onMain });
+    await assert.rejects(hub.publish(), /main is back at/);
+    assert.deepEqual(hub.writes, []);
+  }
+  for (const onMain of ['9.8.7', '9.8.10', '9.10.0', '10.0.0']) {
+    const hub = fake({ main: onMain });
+    await hub.publish();
+    assertPublished(hub);
+  }
+});
+
+test('a pull request says what merging it does', async () => {
+  const hub = fake();
+  assert.match(await forecast(hub.call, release.version, 'main'), /^\*\*Merging this publishes v9\.8\.7 to everyone\.\*\*$/);
+  assert.match(await forecast(hub.call, release.version, 'topic'), /once this reaches main/);
+  await hub.publish();
+  assert.match(await forecast(hub.call, release.version, 'main'), /releases nothing/);
+});
+
+test('the check step asks to publish only an unpublished version', { skip: !fs.existsSync(path.join(__dirname, '../.git')) }, async () => {
+  const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: __dirname, encoding: 'utf8' }).trim();
+  const { version, tag } = readRelease();
+  const output = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'epcis-release-test-')), 'output');
+  const check = async (hub, sha = head) => {
+    fs.writeFileSync(output, '');
+    await main(['check'], { GITHUB_SHA: sha, GITHUB_REPOSITORY: 'o/r', GITHUB_OUTPUT: output }, hub.fetch);
+    return fs.readFileSync(output, 'utf8');
+  };
+  const absent = fake({ main: version });
+  absent.runs[0].head_sha = head;
+  assert.equal(await check(absent), 'publish=true\n');
+  const done = fake({ conclusion: 'failure' });
+  done.releases.push({ id: 1, draft: false, tag_name: tag, assets: [] });
+  assert.equal(await check(done), 'publish=false\n');
+  assert.deepEqual([absent.writes, done.writes], [[], []]);
+  await assert.rejects(check(done, OTHER), /not GITHUB_SHA/);
 });
 
 test('a tag or draft made by someone else is never taken over', async () => {
@@ -163,14 +254,16 @@ test('nothing is written unless verify.yml passed for exactly this commit', asyn
   await assert.rejects(requireChecks(rerun.call, COMMIT, quiet), /ended as failure/);
 });
 
-test('a draft that differs from the built files is not published', async () => {
-  const hub = fake();
-  const { call } = hub;
-  await assert.rejects(publish(async (method, url, options) => {
-    const answer = await call(method, url, options);
-    return options?.raw ? Buffer.concat([answer, Buffer.from('x')]) : answer;
-  }, release, COMMIT, files, quiet), /The draft differs/);
-  assert.deepEqual([Object.keys(hub.refs), hub.releases.every(r => r.draft)], [[], true]);
+test('a draft that differs from what was sent is not published', async () => {
+  const changes = [r => { r.body += 'x'; }, r => { r.name = 'x'; }, r => { r.target_commitish = OTHER; }, r => { r.assets.pop(); },
+    r => { r.assets.push({ id: 1, name: 'extra' }); }, (r, hub) => { hub.files[r.assets[0].id] = Buffer.from('x'); }];
+  for (const change of changes) {
+    const hub = fake();
+    let read = 0;
+    hub.fault = (m, u) => { if (m === 'GET' && /^\/releases\/\d+$/.test(u) && !read++) change(hub.releases[0], hub); };
+    await assert.rejects(hub.publish(), /The draft differs/);
+    assert.deepEqual([hub.refs, hub.releases.every(r => r.draft)], [{}, true]);
+  }
 });
 
 test('the workflow keeps write access and publishing in one job on main', () => {

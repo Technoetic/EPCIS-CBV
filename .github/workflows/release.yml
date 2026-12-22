@@ -33,6 +33,7 @@ jobs:
       - name: Build the files and compare the v0.11.0 rebuild with the published release
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          TZ: Asia/Seoul # the build must fix the time zone by itself
         run: node scripts/release.cjs trial v0.11.0
 
   check:

@@ -21,6 +21,8 @@ function describe(version, body) {
   return { version, tag: `v${version}`, title: `EPCIS & CBV v${version}`, body };
 }
 
+const packageVersion = () => JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
+
 function readRelease() {
   const parity = checkParity();
   if (!parity.ok) throw new Error('Manifest or doc drift: ' + parity.errors.join('; '));
@@ -81,14 +83,14 @@ async function readTag(call, tag) {
   return { id: ref.object.sha, commit: object.sha, message: message.trim(), tagger: tagger.name };
 }
 
-// published: nothing to do. absent: a new version. resume: an earlier run stopped between the tag and publishing.
+// published: nothing to do. absent: a new version. leftover: a run of this commit died between the tag and publishing.
 async function inspect(call, release, commit) {
   if (await call('GET', `/releases/tags/${release.tag}`, { allow404: true })) return 'published';
   const tag = await readTag(call, release.tag);
   if (!tag) return 'absent';
-  if (tag.commit === commit && tag.message === release.title && tag.tagger === BOT.name) return 'resume';
-  throw new Error(`Tag ${release.tag} exists on ${tag.commit} without a published release, and this run did not make it. ` +
-    'Re-run the release run of that commit, or publish or remove the tag by hand.');
+  if (tag.commit === commit && tag.message === release.title && tag.tagger === BOT.name) return 'leftover';
+  throw new Error(`Tag ${release.tag} exists on ${tag.commit} without a published release, and this workflow did not make it for ${commit}. ` +
+    'See docs/releasing.md before touching the tag.');
 }
 
 async function requireChecks(call, commit, { wait = 40 * 60000, pause = 15000, log = console.log } = {}) {
@@ -110,6 +112,15 @@ async function requireChecks(call, commit, { wait = 40 * 60000, pause = 15000, l
   }
 }
 
+// Re-runs keep their old commit, so a release that main has gone back from must stop here.
+async function requireNotReverted(call, release) {
+  const { content } = await call('GET', '/contents/package.json?ref=main');
+  const { version } = JSON.parse(Buffer.from(content, 'base64').toString('utf8'));
+  const [now, wanted] = [describe(version), release].map(r => r.version.split('.').map(Number));
+  const part = now.findIndex((n, i) => n !== wanted[i]);
+  if (part >= 0 && now[part] < wanted[part]) throw new Error(`main is back at ${version}, so ${release.tag} is not released`);
+}
+
 async function compareDraft(call, id, release, commit, assets) {
   const draft = await call('GET', `/releases/${id}`);
   const wrong = Object.entries({ draft: true, prerelease: false, tag_name: release.tag, name: release.title,
@@ -126,8 +137,10 @@ async function publish(call, release, commit, assets, { log = console.log, ...ch
   const state = await inspect(call, release, commit);
   if (state === 'published') return log(`${release.tag} is already published. Nothing changed.`);
   await requireChecks(call, commit, { log, ...checks });
+  await requireNotReverted(call, release);
 
-  // Drafts are visible only to people with write access. Leftovers of this workflow are rebuilt, others are not touched.
+  // Start clean: remove what an earlier run of this workflow left, and stop at anything a person made.
+  // Drafts are visible only to people with write access.
   const left = [];
   for (let page = 1; ; page++) {
     const list = await call('GET', `/releases?per_page=100&page=${page}`);
@@ -135,7 +148,12 @@ async function publish(call, release, commit, assets, { log = console.log, ...ch
     if (list.length < 100) break;
   }
   if (left.some(r => r.author?.login !== BOT.name)) throw new Error(`Someone else's draft uses ${release.tag}. Publish or delete it first.`);
-  for (const { id } of left) await call('DELETE', `/releases/${id}`, { allow404: true });
+  for (const { id } of left) {
+    const now = await call('GET', `/releases/${id}`, { allow404: true });
+    if (now && !now.draft) throw new Error(`${release.tag} was published by hand during this run`);
+    await call('DELETE', `/releases/${id}`, { allow404: true });
+  }
+  if (state === 'leftover') await call('DELETE', `/git/refs/tags/${release.tag}`, { allow404: true });
 
   const draft = await call('POST', '/releases', { json: { tag_name: release.tag, target_commitish: commit,
     name: release.title, body: release.body, draft: true, prerelease: false } });
@@ -147,32 +165,38 @@ async function publish(call, release, commit, assets, { log = console.log, ...ch
   await compareDraft(call, draft.id, release, commit, assets);
   log(`Draft ${draft.id} matches the notes and all ${assets.length} files`);
 
-  let made;
+  // The tag object is not visible until a ref points at it.
+  const { sha } = await call('POST', '/git/tags', { json: { tag: release.tag, message: `${release.title}\n`,
+    object: commit, type: 'commit', tagger: { ...BOT, date: new Date().toISOString() } } });
+  let placed = false;
   try {
-    if (state === 'absent') {
-      made = (await call('POST', '/git/tags', { json: { tag: release.tag, message: `${release.title}\n`,
-        object: commit, type: 'commit', tagger: { ...BOT, date: new Date().toISOString() } } })).sha;
-      await call('POST', '/git/refs', { json: { ref: `refs/tags/${release.tag}`, sha: made } });
-    }
-    if (await inspect(call, release, commit) !== 'resume') throw new Error(`Tag ${release.tag} was not created`);
+    await call('POST', '/git/refs', { json: { ref: `refs/tags/${release.tag}`, sha } });
+    placed = true;
     await call('PATCH', `/releases/${draft.id}`, { json: { draft: false, make_latest: 'legacy' } });
   } catch (error) {
-    // The answer may be lost after the change was made, so look before undoing the tag.
-    const now = await call('GET', `/releases/${draft.id}`).catch(() => {
-      throw new Error(`${error.message}. The result could not be read back. Re-run this workflow.`);
-    });
-    if (now.draft) {
-      if (made && !await call('GET', `/releases/tags/${release.tag}`, { allow404: true })
-          && (await readTag(call, release.tag))?.id === made) {
-        await call('DELETE', `/git/refs/tags/${release.tag}`, { allow404: true });
-        log(`Removed tag ${release.tag} because publishing failed`);
-      }
-      throw error;
-    }
+    if (!await undo(call, release, draft.id, sha, placed, log)) throw error;
   }
   const live = await call('GET', `/releases/${draft.id}`);
-  if (live.draft) throw new Error(`${release.tag} is still a draft`);
+  const tag = await readTag(call, release.tag);
+  if (live.draft || tag?.id !== sha) throw new Error(`Look at ${release.tag} by hand: the release or its tag is not what was published`);
   log(`Published ${live.html_url}`);
+}
+
+// Removes the tag this run placed. Returns true if the release is public after all: the answer may be lost
+// after the change was made. Never throws, so that the first error is the one reported.
+async function undo(call, release, id, sha, placed, log) {
+  try {
+    if (!(await call('GET', `/releases/${id}`)).draft) return true;
+    const taken = await call('GET', `/releases/tags/${release.tag}`, { allow404: true });
+    const tag = await readTag(call, release.tag);
+    if (!taken && (tag ? tag.id === sha : placed)) {
+      await call('DELETE', `/git/refs/tags/${release.tag}`, { allow404: true });
+      log(`Removed tag ${release.tag} because publishing failed`);
+    }
+  } catch (error) {
+    log(`Tag ${release.tag} may remain without a release (${error.message}). Re-run this workflow to finish.`);
+  }
+  return false;
 }
 
 async function compareBaseline(call, tag) {
@@ -195,28 +219,46 @@ async function compareBaseline(call, tag) {
   }
 }
 
-async function main([command, value]) {
-  const { GITHUB_TOKEN: token, GITHUB_REPOSITORY: repo, GITHUB_SHA: commit, GITHUB_OUTPUT, GITHUB_STEP_SUMMARY } = process.env;
-  const call = github({ token, repo });
-  const release = readRelease();
-  const report = text => { console.log(text); if (GITHUB_STEP_SUMMARY) fs.appendFileSync(GITHUB_STEP_SUMMARY, text + '\n'); };
-  if (command !== 'build' && command !== 'trial' && git(['rev-parse', 'HEAD']) !== commit) throw new Error('The checkout is not GITHUB_SHA');
+// What merging the pull request would do, as far as it can be known now.
+async function forecast(call, version, base) {
+  const { tag } = describe(version);
+  if (await call('GET', `/releases/tags/${tag}`, { allow404: true })) {
+    return `${tag} is already published, so merging this releases nothing. This changes if main gets an unpublished version first.`;
+  }
+  if (base !== 'main') return `${tag} is not published. It will be once this reaches main.`;
+  const blocked = await readTag(call, tag) ? ` Tag ${tag} already exists and has to be sorted out first.` : '';
+  return `**Merging this publishes ${tag} to everyone.**${blocked}`;
+}
+
+async function main([command, value], env = process.env, fetch = globalThis.fetch) {
+  const commit = env.GITHUB_SHA;
+  const call = github({ token: env.GITHUB_TOKEN, repo: env.GITHUB_REPOSITORY, fetch });
+  const report = text => { console.log(text); if (env.GITHUB_STEP_SUMMARY) fs.appendFileSync(env.GITHUB_STEP_SUMMARY, text + '\n'); };
+  const requireCheckout = () => { if (git(['rev-parse', 'HEAD']) !== commit) throw new Error('The checkout is not GITHUB_SHA'); };
   if (command === 'check') {
-    const needed = await inspect(call, release, commit) !== 'published';
-    if (needed) await requireChecks(call, commit);
-    report(needed ? `${release.tag}: publishing from ${commit}` : `${release.tag} is already published. Nothing to do.`);
-    if (GITHUB_OUTPUT) fs.appendFileSync(GITHUB_OUTPUT, `publish=${needed}\n`);
+    requireCheckout();
+    const named = describe(packageVersion());
+    const published = await call('GET', `/releases/tags/${named.tag}`, { allow404: true });
+    if (!published) {
+      const release = readRelease();
+      await inspect(call, release, commit);
+      await requireChecks(call, commit);
+      await requireNotReverted(call, release);
+    }
+    report(published ? `${named.tag} is already published. Nothing to do.` : `${named.tag}: publishing from ${commit}`);
+    if (env.GITHUB_OUTPUT) fs.appendFileSync(env.GITHUB_OUTPUT, `publish=${!published}\n`);
   } else if (command === 'build') {
-    build(ROOT, release.version, path.resolve(value));
+    build(ROOT, readRelease().version, path.resolve(value));
     process.stdout.write(fs.readFileSync(path.join(value, 'SHA256SUMS'), 'utf8'));
   } else if (command === 'publish') {
+    requireCheckout();
+    const release = readRelease();
     await publish(call, release, commit, readAssets(value, release.version), { log: report });
   } else if (command === 'trial') {
+    const { version } = readRelease();
     const out = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'epcis-trial-')), 'out');
-    build(ROOT, release.version, out);
-    const published = await call('GET', `/releases/tags/${release.tag}`, { allow404: true });
-    report(published ? `${release.tag} is already published. Merging this does not release anything.`
-      : `**Merging this publishes ${release.tag} to everyone.**`);
+    build(ROOT, version, out);
+    report(await forecast(call, version, env.GITHUB_BASE_REF));
     report('\nTrial build of this change:\n\n```\n' + fs.readFileSync(path.join(out, 'SHA256SUMS'), 'utf8') + '```\n');
     const { rows, same } = await compareBaseline(call, value);
     report(`Rebuilt from tag ${value} and compared with the published files:\n\n| File | Built here | Published | Same |\n|---|---|---|---|`);
@@ -235,4 +277,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { describe, readRelease, assetNames, build, github, inspect, requireChecks, publish, BOT };
+module.exports = { describe, readRelease, assetNames, github, inspect, requireChecks, requireNotReverted, publish, forecast, main, BOT };
