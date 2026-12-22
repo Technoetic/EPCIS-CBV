@@ -2,7 +2,7 @@
 
 const path = require('node:path');
 const { check } = require('../profile.cjs');
-const { readJSON } = require('../input.cjs');
+const { readJSON, receiptText } = require('../input.cjs');
 const { entries, groups, summary, lookup } = require('./catalog.cjs');
 const { normalize } = require('./fields.cjs');
 const { review } = require('./review.cjs');
@@ -33,10 +33,14 @@ function output(value, ok = true) {
 }
 
 function validate(docs, mode, options = {}) {
-  const result = options.receipt
-    ? validationReceipt(docs, mode, { ...(options.mask ? { mask: true } : {}) })
-    : review(docs, mode);
-  output(result, result.valid);
+  if (!options.receipt) {
+    const result = review(docs, mode);
+    return output(result, result.valid);
+  }
+  const result = validationReceipt(docs, mode, { ...(options.mask ? { mask: true } : {}) });
+  const text = receiptText(result);
+  if (!result.valid) process.exitCode = 2;
+  console.log(text);
 }
 
 function run(argv) {

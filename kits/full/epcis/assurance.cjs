@@ -230,9 +230,11 @@ function validationReceipt(documents, mode = 'compliant', options = {}) {
   return { ...verdict, receipt };
 }
 
-const RECEIPT_FIELDS = ['schema', 'profile', 'ruleset', 'documents', 'verdict', 'limits', 'masked', 'digest'];
-const sameSummary = (legacy, verdict, report) => legacy ? COUNTS.every(k => verdict?.[k] === report[k])
-  : canonicalJson(verdict) === canonicalJson(verdictSummary(report));
+const LEGACY_FIELDS = ['schema', 'profile', 'ruleset', 'verdict', 'limits', 'masked'];
+const RECEIPT_FIELDS = [...LEGACY_FIELDS, 'documents', 'digest'];
+const legacySummary = report => Object.fromEntries(COUNTS.map(k => [k, report[k]]));
+const sameSummary = (legacy, verdict, report) =>
+  canonicalJson(verdict) === canonicalJson(legacy ? legacySummary(report) : verdictSummary(report));
 
 // Accepts a receipt or the whole `cbv validate --receipt` output, where the
 // report printed around the receipt must be the one it describes.
@@ -245,7 +247,8 @@ function openReceipt(input) {
   const legacy = receipt.schema === LEGACY_RECEIPT_SCHEMA;
   check(legacy || receipt.schema === RECEIPT_SCHEMA, 'receipt.schema', 'unsupported validation receipt version');
   const same = wrapped && (legacy ? sameSummary(legacy, receipt.verdict, outer) : receipt.verdict?.report === digestOf(outer));
-  return { receipt, legacy, report: !wrapped ? 'not-checked' : same ? 'match' : 'mismatch',
+  // Five equal counts do not show that the rest of a v0.10.0 report is intact.
+  return { receipt, legacy, report: !wrapped || (legacy && same) ? 'not-checked' : same ? 'match' : 'mismatch',
     seal: legacy ? 'absent' : receipt.digest === sealOf(receipt) ? 'match' : 'mismatch' };
 }
 
@@ -291,7 +294,7 @@ function verifyReceipt(input, overrides = {}, options = {}) {
   if (seal === 'mismatch') mismatches.push('seal');
   if (report === 'mismatch') mismatches.push('report');
   // A field that nothing checks could carry any claim.
-  if (!Object.keys(receipt).every(k => RECEIPT_FIELDS.includes(k))) mismatches.push('unknownField');
+  if (!Object.keys(receipt).every(k => (legacy ? LEGACY_FIELDS : RECEIPT_FIELDS).includes(k))) mismatches.push('unknownField');
   if (options.documents !== undefined) {
     const { documents } = options;
     check(Array.isArray(documents) && documents.length > 0, 'documents', 'supply at least one document');

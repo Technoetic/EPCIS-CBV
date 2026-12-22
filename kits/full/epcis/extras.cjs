@@ -2,7 +2,7 @@
 
 const path = require('node:path');
 const { check, ProfileError } = require('./profile.cjs');
-const { readJSON, readReceipt } = require('./input.cjs');
+const { readJSON, readReceipt, receiptText } = require('./input.cjs');
 const { history } = require('./history.cjs');
 const { foldState } = require('./fold.cjs');
 const { compile, queryDocument } = require('./query.cjs');
@@ -236,7 +236,7 @@ function runContracts(args) {
     const docs = readFiles(reps.file || []).map(x => x.doc);
     const result = validationReceipt(docs, opts.profile || 'compliant',
       { ...(opts.mask ? { mask: true } : {}) });
-    output(result);
+    console.log(receiptText(result));
     if (!result.valid) process.exitCode = 2;
     return;
   }

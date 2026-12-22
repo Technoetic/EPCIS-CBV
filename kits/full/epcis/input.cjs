@@ -80,8 +80,17 @@ function readJSON(file) {
 
 // A masked receipt repeats every event with longer identifiers, so it can be
 // larger than the documents it was issued for.
+const MAX_RECEIPT_BYTES = 16 * MAX_BYTES;
 function readReceipt(file) {
-  return readLimited(file, 16 * MAX_BYTES);
+  return readLimited(file, MAX_RECEIPT_BYTES);
+}
+
+// Refuse to issue what readReceipt could not read back.
+function receiptText(value) {
+  const text = JSON.stringify(value, null, 2);
+  check(Buffer.byteLength(text) < MAX_RECEIPT_BYTES, 'receipt',
+    'larger than ' + MAX_RECEIPT_BYTES / 1024 / 1024 + ' MiB, issue receipts for fewer documents at a time or without the masked events', 'TooLarge');
+  return text;
 }
 
 async function capture(store, doc, policy = 'rollback', cbv) {
@@ -109,4 +118,4 @@ async function capture(store, doc, policy = 'rollback', cbv) {
   return { ...stats, rejected: errors.length, errors: errors.sort((a, b) => a.index - b.index) };
 }
 
-module.exports = { MAX_BYTES, parseJSON, readJSON, readReceipt, capture };
+module.exports = { MAX_BYTES, parseJSON, readJSON, readReceipt, receiptText, MAX_RECEIPT_BYTES, capture };
