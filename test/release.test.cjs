@@ -15,9 +15,9 @@ const files = assetNames(release.version).map(name => ({ name, bytes: Buffer.fro
 const quiet = { log() {}, wait: 0, pause: 0 };
 
 // An in-memory GitHub with the calls release.cjs makes. fault(method, url) returns 'before' (nothing happens),
-// 'after' (the change is made, the answer is lost) or nothing. main is the version on main now.
-function fake({ fault = () => {}, conclusion = 'success', jobs = ['success', 'success'], status = 'completed', main: onMain = release.version } = {}) {
-  const hub = { fault, onMain, releases: [], refs: {}, tags: {}, files: {}, writes: [], next: 1,
+// 'after' (the change is made, the answer is lost) or nothing. compare is how COMMIT stands to the last change of package.json.
+function fake({ fault = () => {}, conclusion = 'success', jobs = ['success', 'success'], status = 'completed', compare = 'ahead' } = {}) {
+  const hub = { fault, releases: [], refs: {}, tags: {}, files: {}, writes: [], next: 1,
     runs: [{ id: 5, run_number: 5, head_sha: COMMIT, event: 'push', head_branch: 'main', status, conclusion }] };
   const reply = (code, body) => ({ code, body });
   const byId = id => hub.releases.find(r => r.id === Number(id));
@@ -48,7 +48,8 @@ function fake({ fault = () => {}, conclusion = 'success', jobs = ['success', 'su
       hub.releases = hub.releases.filter(r => r !== byId(id));
       return reply(204);
     }],
-    ['GET', /^\/contents\/package\.json\?ref=main$/, () => reply(200, { content: Buffer.from(JSON.stringify({ version: hub.onMain })).toString('base64') })],
+    ['GET', /^\/commits\?sha=main&path=package\.json&per_page=1$/, () => reply(200, [{ sha: 'e'.repeat(40) }])],
+    ['GET', /^\/compare\/e{40}\.\.\.[0-9a-f]{40}$/, () => reply(200, { status: compare })],
     ['GET', /^\/git\/ref\/tags\/(.+)$/, ([tag]) => reply(hub.refs[tag] ? 200 : 404, { object: hub.refs[tag] })],
     ['GET', /^\/git\/tags\/(.+)$/, ([sha]) => reply(200, hub.tags[sha])],
     ['POST', /^\/git\/tags$/, (_, { message, tagger, object }) => {
@@ -91,6 +92,8 @@ test('the release files and notes of the current version can be described', () =
   const current = readRelease();
   assert.equal(current.title, 'EPCIS & CBV v' + current.version);
   assert.equal(assetNames(current.version).length, 5);
+  assert.throws(() => readRelease({ ok: true, version: '9.8.7' }), /Missing release notes/);
+  assert.throws(() => readRelease({ ok: false, version: current.version, errors: ['Version drift'] }), /Version drift/);
   for (const bad of ['1.2', '1.2.3-rc.1', '1.2.3\n', '01.2.3', '$(id)']) assert.throws(() => describe(bad), /Unsupported/);
 });
 
@@ -179,17 +182,47 @@ test('undoing never removes a tag or release that a person made during the run',
   assert.ok(published.releases.some(r => r.id === 99));
 });
 
-test('a version that main has gone back from is not released', async () => {
-  for (const onMain of ['9.8.6', '9.7.9', '8.9.9']) {
-    const hub = fake({ main: onMain });
-    await assert.rejects(hub.publish(), /main is back at/);
+test('a commit whose package.json was changed on main since is not released', async () => {
+  for (const compare of ['behind', 'diverged']) {
+    const hub = fake({ compare });
+    await assert.rejects(hub.publish(), /package\.json changed on main/);
     assert.deepEqual(hub.writes, []);
   }
-  for (const onMain of ['9.8.7', '9.8.10', '9.10.0', '10.0.0']) {
-    const hub = fake({ main: onMain });
-    await hub.publish();
-    assertPublished(hub);
+  const same = fake({ compare: 'identical' });
+  await same.publish();
+  assertPublished(same);
+});
+
+test('a leftover draft or tag that a person publishes or replaces during the run is kept', async () => {
+  const leftover = async () => {
+    let dead = false;
+    const hub = fake({ fault: m => { if (dead) return 'before'; if (m === 'PATCH') { dead = true; return 'before'; } } });
+    await assert.rejects(hub.publish());
+    hub.writes.length = 0;
+    return hub;
+  };
+  // When the run has read the checks, and when it has listed the drafts and looks at one again.
+  for (const moment of [/^\/actions\/runs\/5\/jobs/, /^\/releases\/\d+$/]) {
+    const hub = await leftover();
+    hub.fault = (m, u) => { if (m === 'GET' && moment.test(u)) hub.releases[0].draft = false; };
+    await assert.rejects(hub.publish(), /published by hand/);
+    assert.deepEqual(hub.writes, []);
   }
+  const replaced = await leftover();
+  replaced.fault = (m, u) => { if (/jobs/.test(u)) replaced.refs[release.tag] = { type: 'commit', sha: COMMIT }; };
+  await assert.rejects(replaced.publish(), /without a published release/);
+  assert.deepEqual(replaced.refs[release.tag], { type: 'commit', sha: COMMIT });
+});
+
+test('drafts of other versions stay, and a POST is sent once', async () => {
+  const hub = fake();
+  hub.releases.push({ id: 99, draft: true, tag_name: 'v9.8.6', author: { login: BOT.name }, assets: [] });
+  await hub.publish();
+  assert.deepEqual(hub.releases.map(r => [r.tag_name, r.draft]), [['v9.8.6', true], [release.tag, false]]);
+  let posts = 0;
+  const failing = fake({ fault: m => { if (m === 'POST') { posts++; return 'before'; } } });
+  await assert.rejects(failing.publish());
+  assert.equal(posts, 1);
 });
 
 test('a pull request says what merging it does', async () => {
@@ -209,7 +242,7 @@ test('the check step asks to publish only an unpublished version', { skip: !fs.e
     await main(['check'], { GITHUB_SHA: sha, GITHUB_REPOSITORY: 'o/r', GITHUB_OUTPUT: output }, hub.fetch);
     return fs.readFileSync(output, 'utf8');
   };
-  const absent = fake({ main: version });
+  const absent = fake();
   absent.runs[0].head_sha = head;
   assert.equal(await check(absent), 'publish=true\n');
   const done = fake({ conclusion: 'failure' });
@@ -217,6 +250,12 @@ test('the check step asks to publish only an unpublished version', { skip: !fs.e
   assert.equal(await check(done), 'publish=false\n');
   assert.deepEqual([absent.writes, done.writes], [[], []]);
   await assert.rejects(check(done, OTHER), /not GITHUB_SHA/);
+  await assert.rejects(main(['publish', 'x'], { GITHUB_SHA: OTHER }, absent.fetch), /not GITHUB_SHA/);
+  for (const options of [{ conclusion: 'failure' }, { compare: 'behind' }]) {
+    const hub = fake(options);
+    hub.runs[0].head_sha = head;
+    await assert.rejects(check(hub));
+  }
 });
 
 test('a tag or draft made by someone else is never taken over', async () => {
@@ -255,7 +294,7 @@ test('nothing is written unless verify.yml passed for exactly this commit', asyn
 });
 
 test('a draft that differs from what was sent is not published', async () => {
-  const changes = [r => { r.body += 'x'; }, r => { r.name = 'x'; }, r => { r.target_commitish = OTHER; }, r => { r.assets.pop(); },
+  const changes = [r => { r.body += 'x'; }, r => { r.name = 'x'; }, r => { r.tag_name = 'v0.0.1'; }, r => { r.target_commitish = OTHER; }, r => { r.assets.pop(); },
     r => { r.assets.push({ id: 1, name: 'extra' }); }, (r, hub) => { hub.files[r.assets[0].id] = Buffer.from('x'); }];
   for (const change of changes) {
     const hub = fake();

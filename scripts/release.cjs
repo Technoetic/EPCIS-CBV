@@ -23,8 +23,7 @@ function describe(version, body) {
 
 const packageVersion = () => JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
 
-function readRelease() {
-  const parity = checkParity();
+function readRelease(parity = checkParity()) {
   if (!parity.ok) throw new Error('Manifest or doc drift: ' + parity.errors.join('; '));
   const notes = `docs/releases/v${parity.version}.md`;
   const file = path.join(ROOT, notes);
@@ -64,7 +63,7 @@ function github({ token, repo, api = 'https://api.github.com', fetch = globalThi
           { method, headers, body: bytes || (json && JSON.stringify(json)), signal: AbortSignal.timeout(120000) });
         if (res.ok) return raw ? Buffer.from(await res.arrayBuffer()) : res.status === 204 ? null : await res.json();
         if (res.status === 404 && allow404) return null;
-        error = new Error(`${method} ${url} returned HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`);
+        error = new Error(`${method} ${url} returned HTTP ${res.status}: ${(await res.text()).replace(/\s+/g, ' ').slice(0, 300)}`);
         error.final = res.status < 500 && res.status !== 429;
       } catch (cause) {
         error = new Error(`${method} ${url} failed: ${cause.message}`);
@@ -80,7 +79,7 @@ async function readTag(call, tag) {
   if (!ref) return null;
   if (ref.object.type !== 'tag') return { id: ref.object.sha, commit: ref.object.sha };
   const { object, message, tagger } = await call('GET', `/git/tags/${ref.object.sha}`);
-  return { id: ref.object.sha, commit: object.sha, message: message.trim(), tagger: tagger.name };
+  return { id: ref.object.sha, commit: object.sha, message: message.trim(), tagger: tagger?.name };
 }
 
 // published: nothing to do. absent: a new version. leftover: a run of this commit died between the tag and publishing.
@@ -112,13 +111,14 @@ async function requireChecks(call, commit, { wait = 40 * 60000, pause = 15000, l
   }
 }
 
-// Re-runs keep their old commit, so a release that main has gone back from must stop here.
-async function requireNotReverted(call, release) {
-  const { content } = await call('GET', '/contents/package.json?ref=main');
-  const { version } = JSON.parse(Buffer.from(content, 'base64').toString('utf8'));
-  const [now, wanted] = [describe(version), release].map(r => r.version.split('.').map(Number));
-  const part = now.findIndex((n, i) => n !== wanted[i]);
-  if (part >= 0 && now[part] < wanted[part]) throw new Error(`main is back at ${version}, so ${release.tag} is not released`);
+// Re-runs keep their old commit. Once package.json changed on main after it (a revert, a later version),
+// releasing the old commit would publish code that main has moved on from.
+async function requireCurrent(call, release, commit) {
+  const [newest] = await call('GET', '/commits?sha=main&path=package.json&per_page=1');
+  const { status } = await call('GET', `/compare/${newest.sha}...${commit}`);
+  if (status !== 'ahead' && status !== 'identical') {
+    throw new Error(`package.json changed on main after ${commit}, so ${release.tag} is not released from it`);
+  }
 }
 
 async function compareDraft(call, id, release, commit, assets) {
@@ -134,10 +134,9 @@ async function compareDraft(call, id, release, commit, assets) {
 }
 
 async function publish(call, release, commit, assets, { log = console.log, ...checks } = {}) {
-  const state = await inspect(call, release, commit);
-  if (state === 'published') return log(`${release.tag} is already published. Nothing changed.`);
+  if (await inspect(call, release, commit) === 'published') return log(`${release.tag} is already published. Nothing changed.`);
   await requireChecks(call, commit, { log, ...checks });
-  await requireNotReverted(call, release);
+  await requireCurrent(call, release, commit);
 
   // Start clean: remove what an earlier run of this workflow left, and stop at anything a person made.
   // Drafts are visible only to people with write access.
@@ -153,6 +152,9 @@ async function publish(call, release, commit, assets, { log = console.log, ...ch
     if (now && !now.draft) throw new Error(`${release.tag} was published by hand during this run`);
     await call('DELETE', `/releases/${id}`, { allow404: true });
   }
+  // Looked up again here, because the checks above can take a while.
+  const state = await inspect(call, release, commit);
+  if (state === 'published') throw new Error(`${release.tag} was published by hand during this run`);
   if (state === 'leftover') await call('DELETE', `/git/refs/tags/${release.tag}`, { allow404: true });
 
   const draft = await call('POST', '/releases', { json: { tag_name: release.tag, target_commitish: commit,
@@ -243,7 +245,7 @@ async function main([command, value], env = process.env, fetch = globalThis.fetc
       const release = readRelease();
       await inspect(call, release, commit);
       await requireChecks(call, commit);
-      await requireNotReverted(call, release);
+      await requireCurrent(call, release, commit);
     }
     report(published ? `${named.tag} is already published. Nothing to do.` : `${named.tag}: publishing from ${commit}`);
     if (env.GITHUB_OUTPUT) fs.appendFileSync(env.GITHUB_OUTPUT, `publish=${!published}\n`);
@@ -277,4 +279,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { describe, readRelease, assetNames, github, inspect, requireChecks, requireNotReverted, publish, forecast, main, BOT };
+module.exports = { describe, readRelease, assetNames, github, inspect, requireChecks, requireCurrent, publish, forecast, main, BOT };
