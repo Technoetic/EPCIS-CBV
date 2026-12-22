@@ -30,6 +30,7 @@ const compareText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
 const SERIAL = 'https://id.gs1.org/01/09520123456795/21/1001';
 const LOT = 'https://id.gs1.org/01/09520123456795/10/R7';
+const SSCC = 'https://id.gs1.org/00/095201234567891235';
 
 function baseDocument() {
   return {
@@ -53,6 +54,13 @@ function baseDocument() {
 }
 
 const ev = doc => doc.epcisBody.eventList[0];
+const EVENT = '/epcisBody/eventList/0/';
+const REPORT = EVENT + 'sensorElementList/0/sensorReport/0';
+const EXT = 'https://example.org/vocab/';
+const OTHER_ID = 'urn:uuid:1324bc58-04d9-4a70-8e21-b198ab7000bb';
+const sense = report => doc => { ev(doc).sensorElementList = [{ sensorReport: [report] }]; };
+const declaration = (reason, ...correctiveEventIDs) => ({ declarationTime: '2026-12-16T14:00:00+09:00', reason,
+  ...(correctiveEventIDs.length ? { correctiveEventIDs } : {}) });
 
 // Each case mutates the valid base document in exactly one place. The
 // expected pair is the single error the compliant review must report.
@@ -92,17 +100,143 @@ const CASES = [
     expect: { code: 'ReceivingInTransit', pointer: '/epcisBody/eventList/0/disposition' },
     mutate: doc => { ev(doc).bizStep = 'receiving'; },
     severity: 'warning' },
+  // Every code the review can report has a case below or above, so that a
+  // rule that is renamed, disabled or downgraded fails the suite.
+  { id: 'empty-bizstep', rule: 'A vocabulary term is a non-empty string',
+    expect: { code: 'InvalidTerm', pointer: EVENT + 'bizStep' },
+    mutate: doc => { ev(doc).bizStep = ''; } },
+  { id: 'removed-bizstep', rule: 'A term removed from CBV 2.0 is not accepted',
+    expect: { code: 'RemovedTerm', pointer: EVENT + 'bizStep' },
+    mutate: doc => { ev(doc).bizStep = 'transforming'; } },
+  { id: 'typed-urn-bizstep', rule: 'A typed CBV URN is not an EPCIS JSON spelling',
+    expect: { code: 'LegacyUrn', pointer: EVENT + 'bizStep' },
+    mutate: doc => { ev(doc).bizStep = 'urn:epcglobal:cbv:bizstep:shipping'; } },
+  { id: 'minted-gs1-term', rule: 'A term cannot be minted in a GS1 namespace',
+    expect: { code: 'ReservedNamespace', pointer: EVENT + 'bizStep' },
+    mutate: doc => { ev(doc).bizStep = 'https://ref.gs1.org/cbv/BizStep-teleporting'; } },
+  { id: 'prefix-into-gs1-namespace', rule: 'An extension prefix cannot reach a GS1 namespace',
+    expect: { code: 'ReservedNamespace', pointer: EVENT + 'bizStep' },
+    mutate: doc => {
+      doc['@context'].push({ ext: 'https://ref.gs1.org/cbv/' });
+      ev(doc).bizStep = 'ext:BizStep-shipping';
+    } },
+  { id: 'undeclared-prefix', rule: 'An extension prefix must be declared in the context',
+    expect: { code: 'UnboundPrefix', pointer: EVENT + 'bizStep' },
+    mutate: doc => { ev(doc).bizStep = 'ext:teleporting'; } },
+  { id: 'unsupported-prefix', rule: 'Only ext and x_name prefixes are extension prefixes',
+    expect: { code: 'UnboundPrefix', pointer: EVENT + 'bizStep' },
+    mutate: doc => { ev(doc).bizStep = 'foo:teleporting'; } },
+  { id: 'curie-bizstep', rule: 'A CURIE outside measurements is normalized to a web URI before capture',
+    expect: { code: 'CurieRequiresWeb', pointer: EVENT + 'bizStep' },
+    mutate: doc => {
+      doc['@context'].push({ x_partner: EXT });
+      ev(doc).bizStep = 'x_partner:unloading';
+    } },
+  { id: 'private-bizstep', rule: 'A private term is held for the partner when sending',
+    expect: { code: 'PrivateTerm', pointer: EVENT + 'bizStep' },
+    mutate: doc => { ev(doc).bizStep = EXT + 'unloading'; } },
+  { id: 'deprecated-disposition', rule: 'A deprecated term is reported for review',
+    expect: { code: 'DeprecatedTerm', pointer: EVENT + 'disposition' },
+    mutate: doc => { ev(doc).disposition = 'no_pedigree_match'; },
+    severity: 'warning' },
+  { id: 'legacy-voc-measurement', rule: 'A measurement uses the ref.gs1.org vocabulary',
+    expect: { code: 'LegacyVocNamespace', pointer: REPORT + '/type' },
+    mutate: sense({ type: 'https://gs1.org/voc/Temperature', value: 4, uom: 'CEL' }) },
+  { id: 'urn-measurement', rule: 'A custom measurement is a web URI or a declared CURIE',
+    expect: { code: 'MeasurementURI', pointer: REPORT + '/type' },
+    mutate: sense({ type: 'urn:example:Probe', value: 4 }) },
+  { id: 'short-sscc', rule: 'EPC URN components have the lengths of their scheme',
+    expect: { code: 'IdentifierSyntax', pointer: EVENT + 'epcList/0' },
+    mutate: doc => { ev(doc).epcList = ['urn:epc:id:sscc:0614141.123456789']; } },
+  { id: 'party-named-by-sgln', rule: 'A party named by a location number is reported for review',
+    expect: { code: 'LegacyPartySGLN', pointer: EVENT + 'destinationList/0/destination' },
+    mutate: doc => {
+      ev(doc).destinationList = [{ type: 'owning_party', destination: 'urn:epc:id:sgln:0614141.00001.0' }];
+    },
+    severity: 'warning' },
+  { id: 'opaque-event-id', rule: 'An event ID is a UUID URN or a CBV event hash',
+    expect: { code: 'EventIDShape', pointer: EVENT + 'eventID' },
+    mutate: doc => { ev(doc).eventID = 'https://example.org/event/E1'; } },
+  { id: 'inferred-current-completeness', rule: 'Completeness is current only when verified on unpacking',
+    expect: { code: 'CompletenessUse', pointer: EVENT + 'disposition' },
+    mutate: doc => { ev(doc).disposition = 'completeness_inferred'; } },
+  { id: 'verified-without-inspection', rule: 'Persistent verified completeness requires an inspection',
+    expect: { code: 'VerifyByInspection', pointer: EVENT + 'persistentDisposition/set/0' },
+    mutate: doc => { ev(doc).persistentDisposition = { set: ['completeness_verified'] }; } },
+  { id: 'inferred-without-observation', rule: 'Persistent inferred completeness requires an observation',
+    expect: { code: 'InferByObservation', pointer: EVENT + 'persistentDisposition/set/0' },
+    mutate: doc => {
+      ev(doc).action = 'ADD';
+      ev(doc).persistentDisposition = { set: ['completeness_inferred'] };
+    } },
+  { id: 'aggregation-persistent-state', rule: 'An aggregation has no unambiguous persistent state target',
+    expect: { code: 'AggregationStateTarget', pointer: EVENT + 'persistentDisposition' },
+    mutate: doc => {
+      const { epcList, ...event } = ev(doc);
+      doc.epcisBody.eventList[0] = { ...event, type: 'AggregationEvent', parentID: SSCC, childEPCs: epcList,
+        persistentDisposition: { set: ['completeness_inferred'] } };
+    } },
+  { id: 'deviation-without-mean', rule: 'A standard deviation needs its mean',
+    expect: { code: 'MeanRequired', pointer: REPORT + '/sDev' },
+    mutate: sense({ type: 'Temperature', value: 4, uom: 'CEL', sDev: 0 }) },
+  { id: 'percentile-without-rank', rule: 'A percentile needs both its rank and its value',
+    expect: { code: 'PercentilePair', pointer: REPORT },
+    mutate: sense({ type: 'Temperature', percValue: 4, uom: 'CEL' }) },
+  { id: 'unit-without-quantity', rule: 'A unit needs a measured quantity',
+    expect: { code: 'UnitWithoutQuantity', pointer: REPORT + '/uom' },
+    mutate: sense({ type: 'Temperature', uom: 'CEL' }) },
+  { id: 'unreviewed-unit', rule: 'A unit outside the reviewed table is reported for review',
+    expect: { code: 'UnitNotChecked', pointer: REPORT + '/uom' },
+    mutate: sense({ type: 'Temperature', value: 4, uom: 'XYZ' }),
+    severity: 'warning' },
+  { id: 'organism-and-substance', rule: 'One report describes a microorganism or a substance',
+    expect: { code: 'ExclusiveSensorSubjects', pointer: REPORT },
+    mutate: sense({ type: 'Temperature', value: 4, uom: 'CEL',
+      microorganism: 'https://www.ncbi.nlm.nih.gov/taxonomy/1',
+      chemicalSubstance: 'https://identifiers.org/inchikey:CZMRCDWAGMRECN-UGDNZRGBSA-N' }) },
+  { id: 'unregistered-substance', rule: 'A substance is an InChIKey URI',
+    expect: { code: 'SubstanceIdentifier', pointer: REPORT + '/chemicalSubstance' },
+    mutate: sense({ type: 'Temperature', value: 4, uom: 'CEL', chemicalSubstance: EXT + 'water' }) },
+  { id: 'unregistered-organism', rule: 'A microorganism is an NCBI taxonomy URI',
+    expect: { code: 'TaxonomyIdentifier', pointer: REPORT + '/microorganism' },
+    mutate: sense({ type: 'Temperature', value: 4, uom: 'CEL', microorganism: EXT + 'mould' }) },
+  { id: 'alert-without-value', rule: 'An alert carries one boolean or URI value',
+    expect: { code: 'AlertValue', pointer: REPORT + '/exception' },
+    mutate: sense({ type: 'Temperature', exception: 'ALARM_CONDITION' }) },
+  { id: 'invalid-creation-date', rule: 'The document envelope is checked before its events',
+    expect: { code: 'EPCISProfile', pointer: '/creationDate' },
+    mutate: doc => { doc.creationDate = '2026-02-30T00:00:00Z'; } },
+  { id: 'did-not-occur-with-correction', rule: 'An event that did not occur has no replacement',
+    expect: { code: 'DidNotOccurWithCorrection', pointer: EVENT + 'errorDeclaration/correctiveEventIDs' },
+    mutate: doc => { ev(doc).errorDeclaration = declaration('did_not_occur', OTHER_ID); } },
+  // Findings about the combined history have no single place in a document.
+  { id: 'declaration-without-original', rule: 'A declaration without its original is reported for review',
+    expect: { code: 'AbsentOriginal', pointer: null },
+    mutate: doc => { ev(doc).errorDeclaration = declaration('incorrect_data'); },
+    severity: 'warning' },
+  { id: 'missing-replacement', rule: 'A correction that names an absent event is reported for review',
+    expect: { code: 'UnresolvedCorrection', pointer: null },
+    mutate: doc => {
+      doc.epcisBody.eventList.push({ ...ev(doc), errorDeclaration: declaration('incorrect_data', OTHER_ID) });
+    },
+    severity: 'warning' },
+  { id: 'event-id-reused', rule: 'One event ID cannot hold two different events',
+    expect: { code: 'Conflict', pointer: null },
+    mutate: doc => { doc.epcisBody.eventList.push({ ...ev(doc), disposition: 'in_progress' }); } },
 ];
 
 function pointerOf(findingPath) {
   // documents[0].eventList[0].bizStep -> /epcisBody/eventList/0/bizStep
+  // documents[0].creationDate -> /creationDate. A finding about the combined
+  // history of all documents (correctiveEventIDs) points into none of them.
   const rest = findingPath.replace(/^documents\[\d+\]\./, '');
+  if (rest === findingPath) return null;
   const parts = rest.split('.').flatMap(part => {
     const m = /^([^\[]+)((?:\[\d+\])*)$/.exec(part);
     if (!m) return [part];
     return [m[1], ...[...m[2].matchAll(/\[(\d+)\]/g)].map(x => x[1])];
   });
-  return '/epcisBody/' + parts.join('/');
+  return (parts[0] === 'eventList' ? '/epcisBody/' : '/') + parts.join('/');
 }
 
 function conformanceCases() {

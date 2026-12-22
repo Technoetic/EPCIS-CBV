@@ -147,5 +147,6 @@ v0.8.0은 아래 두 공개 자료의 **패턴만** 옵트인(opt-in, 기본 꺼
 | 참고 자료 | 이번에 적용한 내용 |
 |---|---|
 | [ASTRA spec](https://github.com/astra-project/astra-spec) | invalid 케이스가 정확히 하나의 규칙만 위반하고 기대 (오류 코드, JSON Pointer) 쌍을 선언하는 적합성 스위트 설계를 패턴으로 재구현했습니다. 스키마 자체는 가져오지 않았습니다. |
+| [Lean exports of OpenAI's proofs of weak BSD and related results](https://math.mit.edu/~drew/openai-bsd/) | 자료 사본에 오류 19종을 심어 검사가 실패할 수 있는지 확인한 방식을 참고했습니다. [심은 오류 시험](cbv.md#planted-errors)의 오류 종류와 대상 파일은 이 프로젝트에서 정했습니다. |
 | [Anthropic FlashProve](https://www.anthropic.com/research/progress-on-flashprove) | 규칙셋 커밋과 선택적 공개 패턴만 축소 적용했습니다. zk 증명기는 포함하지 않으며, 영수증은 SHA-256 해시 커밋입니다. 증명이 보장하지 않는 범위(규칙 준수와 현실 이동의 구분)를 영수증에 명시합니다. |
 | [SpannerCG](https://github.com/cloudspannerecosystem/spannercg) | census식 사전 제외, 정확도 티어링, 출력 예산 패턴을 로컬 그래프 탐색에 적용했습니다. Spanner 서비스는 도입하지 않았습니다. |

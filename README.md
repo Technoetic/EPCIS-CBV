@@ -54,7 +54,7 @@ node scripts/epcis.cjs cbv validate --file kits/full/examples/epcis/r7.json --pr
 node scripts/epcis.cjs contracts blastRadius --file kits/full/examples/epcis/r7.json --root https://id.gs1.org/01/09520123456795/10/R7 --budget 100
 ```
 
-- **적합성 스위트**는 invalid 문서마다 규칙 하나만 위반하고 기대 (오류 코드, JSON Pointer) 쌍을 선언합니다. 케이스 10개가 전부 단일 규칙으로 격리되는지 기계적으로 확인합니다.
+- **적합성 스위트**는 invalid 문서마다 규칙 하나만 위반하고 기대 (오류 코드, JSON Pointer) 쌍을 선언합니다. 판정에 나올 수 있는 모든 규칙 코드를 케이스 42개로 덮고, 케이스마다 단일 규칙으로 격리되는지 기계적으로 확인합니다.
 - **검증 영수증**은 판정에 검증 규칙셋(CBV 어휘·단위표·검증기 버전·적합성 케이스) 해시를 붙입니다. 규칙이 바뀌면 해시 불일치로 탐지됩니다. 영수증은 어떤 규칙으로 판정했는지를 고정할 뿐, 기록된 이동이 실제로 일어났음을 증명하지 않습니다. `--mask`와 함께 쓰면 식별자는 가린 채 판정만 제시할 수 있습니다.
 - **blast radius**는 변환·포장 그래프에서 리콜 영향 범위를 결정적으로 산정합니다. 시리얼끼리만 이어진 경로는 `exact`, 로트·클래스 경계를 넘는 경로는 후보를 뜻하는 `estimated`로 표시합니다. `--exclude`로 합성·테스트 식별자를 사전 제외하고 `--budget`으로 출력 상한을 정합니다.
 
@@ -396,6 +396,7 @@ EPCIS-CBV/                         ← 저장소 루트
 │   ├── epcis.cjs                  ← 명령줄 진입점
 │   ├── pg-trace.cjs               ← v0.3 이하 호환 명령
 │   ├── verify-cbv.cjs             ← CBV 판정과 거부 사유 재현
+│   ├── verify-planted.cjs         ← 규칙에 심은 오류를 시험이 잡는지 확인
 │   ├── verify-epcis.cjs           ← 수집·조회·정정과 로컬 HTTP 검증
 │   ├── verify-postgres.cjs        ← 일회용 DB 검증 및 버전 이전 시험
 │   ├── verify-scenarios.cjs       ← 리콜·시간 경계·정정 회귀 시험
@@ -434,5 +435,6 @@ EPCIS-CBV/                         ← 저장소 루트
 | :--- | :--- | :--- |
 | **PostgreSQL 17 라이브 실행 검증** | 기본 Full 31건과 Lite 8건에 분할·순환·출하 시점·GS1·EPCIS·CBV 수신 시험이 포함됩니다. 확장 모드는 실제 수집기·동시 전송·자동 생성 이력 3건과 이전·롤백 3건을 더해 **Full 37건 + Lite 8건**을 검사합니다. | GitHub Actions `postgres:17` 서비스 컨테이너와 `scripts/verify-postgres.cjs` |
 | **단위·통합·패리티 검증** | 24개 정적 통제(`T01`–`T24`) 양/음성 픽스처, 숨김 BiDi 유니코드 탐지, 심볼릭 링크 탈출 거부, 스캐폴드 충돌 가드, 용량 산정, Python SQLite WAL 엣지 워커(`set_config`·공장별 배치·`COPY`) | `npm test` (`node:test`), `npm run parity`, `python -m unittest discover -s test -v` |
+| **심은 오류 시험** | CBV·EPCIS 규칙 파일 7개의 사본에 오류를 한 번에 하나씩 심고(이름 바꾸기, 검사 끄기, 심각도·비교·논리·경계·부정 뒤집기) 시험이 알아채는지 확인합니다. 알아챘다고 해서 규칙이 표준과 맞다는 뜻은 아닙니다. | 규칙 코드 부분은 `npm test`, 전체는 `npm run verify:planted` ([결과 읽기](docs/cbv.md#planted-errors)) |
 | **정적·공식 문서 대조 검증** | Patroni 4.x, HAProxy, Keepalived, PgBouncer 1.26.1+, pgBackRest 2.57+, `pg_partman` 5.5.1+, `pgAudit`, TimescaleDB 2.23+, `postgres_exporter`, Prometheus/Alertmanager | 24개 정적 규칙(`T06`, `T07`, `T20`–`T24`) + 1차 공식 문서 대조 ([참고문헌](docs/references.md)) — 다중 노드 운영 환경에서 별도 장애 전환 시험 필요 |
 | **규제·인증 경계** | IATF 16949, ISO 13485, EU Battery Regulation(2023/1542), FDA 21 CFR Part 11 | DB 기술 통제는 기록 무결성·추적성을 **지원**하며, 단독으로 인증을 보장하지 않음 (CSV/CSA 밸리데이션·SOP·PKI·정기 권한 검토는 조직 책임) |
