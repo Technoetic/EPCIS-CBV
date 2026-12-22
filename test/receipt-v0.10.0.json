@@ -1,0 +1,38 @@
+{
+  "schema": "epcis/validation-receipt/1.0",
+  "profile": "epcis/cbv/2.0/compatible",
+  "ruleset": {
+    "schema": "epcis/ruleset-commitment/1.0",
+    "algorithm": "sha256",
+    "digest": "sha256:2568dfe4118921943a9f831f0775e9a2a2cf40f6d73cc6b5d6a5ccdd4e26fe40",
+    "components": {
+      "terms": "sha256:2d0b2de7063239b745535b9d7c9d495eaf9592d38566238c454dc8c3ad8c4b37",
+      "unitTable": "sha256:c0ae889115631b755dd27d77d8eb243bece9d54756c1a8fdc72011e0db21aa7e",
+      "validator": "epcis-assurance/1.0.0",
+      "conformanceCases": [
+        "unknown-bizstep:UnknownTerm:/epcisBody/eventList/0/bizStep",
+        "wrong-vocabulary-disposition:WrongVocabulary:/epcisBody/eventList/0/disposition",
+        "missing-bizstep:MissingBizStep:/epcisBody/eventList/0/bizStep",
+        "unit-dimension-mismatch:UnitMismatch:/epcisBody/eventList/0/sensorElementList/0/sensorReport/0/uom",
+        "component-without-unit:ComponentFields:/epcisBody/eventList/0/sensorElementList/0/sensorReport/0/component",
+        "unknown-event-type:EPCISProfile:/epcisBody/eventList/0/type",
+        "duplicate-epc:EPCISProfile:/epcisBody/eventList/0/epcList",
+        "negative-quantity:EPCISProfile:/epcisBody/eventList/0/quantityList/0",
+        "lot-in-epclist:IdentifierRole:/epcisBody/eventList/0/epcList/0",
+        "receiving-in-transit:ReceivingInTransit:/epcisBody/eventList/0/disposition"
+      ]
+    }
+  },
+  "verdict": {
+    "valid": true,
+    "documents": 1,
+    "events": 8,
+    "errors": 0,
+    "warnings": 0
+  },
+  "limits": [
+    "The receipt proves which ruleset produced the verdict; it does not prove the recorded movement happened.",
+    "A matching ruleset hash means the rules did not change, not that the verdict was correct.",
+    "This is a SHA-256 hash commitment, not a zero-knowledge proof."
+  ]
+}

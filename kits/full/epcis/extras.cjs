@@ -2,7 +2,7 @@
 
 const path = require('node:path');
 const { check, ProfileError } = require('./profile.cjs');
-const { readJSON } = require('./input.cjs');
+const { readJSON, readReceipt, receiptText } = require('./input.cjs');
 const { history } = require('./history.cjs');
 const { foldState } = require('./fold.cjs');
 const { compile, queryDocument } = require('./query.cjs');
@@ -16,7 +16,7 @@ const {
   queryWindowDisclosure, disclosureForLocalQuery,
   lotCooccurrence, identifierRetirementChain, sensorTraceAnomaly, lineageLeadTime,
 } = require('./contracts.cjs');
-const { runConformance, validationReceipt, blastRadius } = require('./assurance.cjs');
+const { runConformance, validationReceipt, verifyReceipt, blastRadius } = require('./assurance.cjs');
 
 function output(value) {
   console.log(JSON.stringify(value, null, 2));
@@ -219,7 +219,7 @@ function numberOpt(opts, key) {
 
 function runContracts(args) {
   check(args.length > 0, 'contracts',
-    'use contracts lotCooccurrence|identifierRetirementChain|queryWindowDisclosure|sensorTraceAnomaly|lineageLeadTime|conformanceSuite|validationReceipt|blastRadius', 'InvalidInput');
+    'use contracts lotCooccurrence|identifierRetirementChain|queryWindowDisclosure|sensorTraceAnomaly|lineageLeadTime|conformanceSuite|validationReceipt|verifyReceipt|blastRadius', 'InvalidInput');
   const name = args[0], rest = args.slice(1);
   if (name === 'conformanceSuite') {
     parseArgs(rest, { bools: ['json'] });
@@ -235,6 +235,18 @@ function runContracts(args) {
     const docs = readFiles(reps.file || []).map(x => x.doc);
     const result = validationReceipt(docs, opts.profile || 'compliant',
       { ...(opts.mask ? { mask: true } : {}) });
+    console.log(receiptText(result));
+    if (!result.valid) process.exitCode = 2;
+    return;
+  }
+  if (name === 'verifyReceipt') {
+    const { opts, reps } = parseArgs(rest, {
+      values: ['receipt', 'file'], bools: ['json', 'allow-legacy'], repeat: ['file'],
+    });
+    check(opts.receipt, 'receipt', 'supply --receipt <receipt.json>', 'InvalidInput');
+    const documents = reps.file ? readFiles(reps.file).map(x => x.doc) : undefined;
+    const result = verifyReceipt(readReceipt(opts.receipt), {},
+      { ...(documents ? { documents } : {}), ...(opts['allow-legacy'] ? { allowLegacy: true } : {}) });
     output(result);
     if (!result.valid) process.exitCode = 2;
     return;

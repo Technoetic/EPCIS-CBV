@@ -7,8 +7,9 @@
 //  1. ASTRA-style conformance cases: each invalid document violates exactly
 //     one rule and declares the expected (error code, JSON Pointer) pair.
 //  2. FlashProve-style ruleset commitment: a validation receipt pins the
-//     hash of the rules that produced the verdict, so a later ruleset
-//     change is detectable. This is a hash commitment, not a zk proof.
+//     hashes of the documents, the verdict and the rules and code that
+//     produced it, so a later change to any of them is detectable. This is
+//     an unsigned hash commitment, not a zk proof.
 //  3. SpannerCG-style blast radius: deterministic graph reachability with
 //     exact/estimated accuracy tiers, census exclusion and an output
 //     budget. No external graph service is involved.
@@ -16,7 +17,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
-const { check, uri } = require('./profile.cjs');
+const { check, uri, ProfileError } = require('./profile.cjs');
 const { review } = require('./cbv/review.cjs');
 const { history } = require('./history.cjs');
 const { canonicalJson, maskEvents } = require('./dte.cjs');
@@ -143,44 +144,81 @@ function runConformance() {
 // ---------------------------------------------------------------------------
 
 const VALIDATOR_VERSION = 'epcis-assurance/1.0.0';
+const RECEIPT_SCHEMA = 'epcis/validation-receipt/1.1';
+const LEGACY_RECEIPT_SCHEMA = 'epcis/validation-receipt/1.0';
 const RECEIPT_LIMITS = [
   'The receipt proves which ruleset produced the verdict; it does not prove the recorded movement happened.',
   'A matching ruleset hash means the rules did not change, not that the verdict was correct.',
   'This is a SHA-256 hash commitment, not a zero-knowledge proof.',
+  'The receipt is not signed. Anyone who edits it can recompute its hashes, so verify against the original documents before relying on the verdict.',
 ];
 
+// Every source file the verdict passes through: review.cjs and what it
+// requires. A hand-bumped version string cannot notice an edited rule.
+// test/receipt-binding.test.cjs derives this list from the require graph.
+const RULE_FILES = ['cbv/catalog.cjs', 'cbv/fields.cjs', 'cbv/review.cjs', 'cbv/units.cjs',
+  'history.cjs', 'profile.cjs', 'validate.cjs'];
+
 function fileDigest(rel) {
-  return 'sha256:' + sha256Hex(fs.readFileSync(path.join(__dirname, rel), 'utf8'));
+  // A checkout or copy that rewrites line endings does not change a rule.
+  return 'sha256:' + sha256Hex(fs.readFileSync(path.join(__dirname, rel), 'utf8').replace(/\r\n/g, '\n'));
 }
+
+// Hash once at load so that the receipt describes the loaded rules, even if a
+// file is replaced while the process is running.
+const RULE_CODE = Object.freeze(Object.fromEntries(RULE_FILES.map(rel => [rel, fileDigest(rel)])));
+const TERMS_DIGEST = fileDigest('cbv/terms.json');
+const UNIT_TABLE_DIGEST = fileDigest('cbv/unit-table.json');
 
 function rulesetComponents(overrides = {}) {
   return {
-    terms: overrides.terms || fileDigest('cbv/terms.json'),
-    unitTable: overrides.unitTable || fileDigest('cbv/unit-table.json'),
+    terms: overrides.terms || TERMS_DIGEST,
+    unitTable: overrides.unitTable || UNIT_TABLE_DIGEST,
     validator: overrides.validator || VALIDATOR_VERSION,
     conformanceCases: overrides.conformanceCases ||
       CASES.map(c => c.id + ':' + c.expect.code + ':' + c.expect.pointer),
+    code: overrides.code || { ...RULE_CODE },
   };
 }
+
+const digestOf = value => 'sha256:' + sha256Hex(canonicalJson(value));
 
 function rulesetCommitment(overrides = {}) {
   const components = rulesetComponents(overrides);
   return {
-    schema: 'epcis/ruleset-commitment/1.0',
+    schema: 'epcis/ruleset-commitment/1.1',
     algorithm: 'sha256',
-    digest: 'sha256:' + sha256Hex(canonicalJson(components)),
+    digest: digestOf(components),
     components,
   };
+}
+
+const COUNTS = ['valid', 'documents', 'events', 'errors', 'warnings'];
+
+// The counts are for reading, codes names the rules that reported something,
+// and report pins the complete review output including findings and usage.
+function verdictSummary(report) {
+  const codes = {};
+  for (const { code } of report.findings) codes[code] = (codes[code] || 0) + 1;
+  return { ...Object.fromEntries(COUNTS.map(k => [k, report[k]])),
+    codes, omittedFindings: report.omittedFindings, report: digestOf(report) };
+}
+
+function sealOf(receipt) {
+  const { digest, ...content } = receipt;
+  return digestOf(content);
 }
 
 function validationReceipt(documents, mode = 'compliant', options = {}) {
   const verdict = review(documents, mode);
   const receipt = {
-    schema: 'epcis/validation-receipt/1.0',
+    schema: RECEIPT_SCHEMA,
     profile: verdict.profile,
     ruleset: rulesetCommitment(options.rulesetOverrides),
-    verdict: { valid: verdict.valid, documents: verdict.documents, events: verdict.events,
-      errors: verdict.errors, warnings: verdict.warnings },
+    // Parsed content, so key order and whitespace do not matter. The order of
+    // the documents does: findings refer to them by index.
+    documents: documents.map(digestOf),
+    verdict: verdictSummary(verdict),
     limits: RECEIPT_LIMITS,
   };
   if (options.mask === true) {
@@ -188,27 +226,95 @@ function validationReceipt(documents, mode = 'compliant', options = {}) {
     // ruleset commitment and verdict remain checkable.
     receipt.masked = maskEvents(documents, options.maskOptions || {});
   }
+  receipt.digest = sealOf(receipt);
   return { ...verdict, receipt };
 }
 
-function verifyReceipt(receipt, overrides = {}) {
-  check(receipt && typeof receipt === 'object' && receipt.ruleset,
+const LEGACY_FIELDS = ['schema', 'profile', 'ruleset', 'verdict', 'limits', 'masked'];
+const RECEIPT_FIELDS = [...LEGACY_FIELDS, 'documents', 'digest'];
+const legacySummary = report => Object.fromEntries(COUNTS.map(k => [k, report[k]]));
+const sameSummary = (legacy, verdict, report) =>
+  canonicalJson(verdict) === canonicalJson(legacy ? legacySummary(report) : verdictSummary(report));
+
+// Accepts a receipt or the whole `cbv validate --receipt` output, where the
+// report printed around the receipt must be the one it describes.
+function openReceipt(input) {
+  const { receipt: inner, ...outer } = input && typeof input === 'object' ? input : {};
+  const wrapped = !!inner && typeof inner === 'object' && !outer.ruleset;
+  const receipt = wrapped ? inner : input;
+  check(receipt && typeof receipt === 'object' && receipt.ruleset && typeof receipt.ruleset === 'object',
     'receipt', 'supply a validation receipt with a ruleset commitment');
-  const current = rulesetCommitment(overrides);
-  const claimed = receipt.ruleset;
-  const mismatches = [];
-  for (const key of Object.keys(current.components)) {
-    if (canonicalJson(claimed.components?.[key]) !== canonicalJson(current.components[key])) {
-      mismatches.push(key);
-    }
+  const legacy = receipt.schema === LEGACY_RECEIPT_SCHEMA;
+  check(legacy || receipt.schema === RECEIPT_SCHEMA, 'receipt.schema', 'unsupported validation receipt version');
+  const same = wrapped && (legacy ? sameSummary(legacy, receipt.verdict, outer) : receipt.verdict?.report === digestOf(outer));
+  // Five equal counts do not show that the rest of a v0.10.0 report is intact.
+  return { receipt, legacy, report: !wrapped || (legacy && same) ? 'not-checked' : same ? 'match' : 'mismatch',
+    seal: legacy ? 'absent' : receipt.digest === sealOf(receipt) ? 'match' : 'mismatch' };
+}
+
+function maskedMatches(masked, documents, maskOptions) {
+  try {
+    return canonicalJson(masked) === canonicalJson(maskEvents(documents, maskOptions || {}));
+  } catch (e) {
+    // Documents that cannot be masked were not the ones behind this receipt.
+    if (!(e instanceof ProfileError)) throw e;
+    return false;
   }
-  if (claimed.digest !== current.digest && !mismatches.length) mismatches.push('digest');
+}
+
+// Without options.documents only the receipt itself and the current ruleset
+// can be compared. With them the review runs again and must agree.
+function verifyReceipt(input, overrides = {}, options = {}) {
+  const { receipt, legacy, report, seal } = openReceipt(input);
+  const claimed = receipt.ruleset;
+  const current = rulesetCommitment(overrides || {});
+  options = options || {};
+  const mismatches = [];
+
+  // v0.10.0 receipts hold no hash of the documents, the verdict or the code.
+  // They fail unless the caller accepts that, or a current receipt could be
+  // relabelled as an old one to skip every new check.
+  const { code, ...oldComponents } = current.components;
+  const expected = !legacy ? current : { schema: 'epcis/ruleset-commitment/1.0', algorithm: 'sha256',
+    digest: digestOf(oldComponents), components: oldComponents };
+  if (legacy && options.allowLegacy !== true) mismatches.push('legacyFormat');
+  const beforeRules = mismatches.length;
+  for (const [key, value] of Object.entries(expected.components)) {
+    if (canonicalJson(claimed.components?.[key]) !== canonicalJson(value)) mismatches.push(key);
+  }
+  if (mismatches.length === beforeRules && canonicalJson(claimed) !== canonicalJson(expected)) mismatches.push('ruleset');
+  const rulesetMatches = mismatches.length === beforeRules;
+  const oldCode = claimed.components?.code || {};
+  const changedCode = legacy ? [] : [...new Set([...Object.keys(oldCode), ...Object.keys(code)])]
+    .filter(rel => oldCode[rel] !== code[rel]).sort();
+
+  const masked = receipt.masked === undefined ? 'absent' : 'not-checked';
+  const checks = { ruleset: rulesetMatches ? 'match' : 'mismatch', seal, report,
+    documents: legacy ? 'absent' : 'not-checked', verdict: 'not-checked', masked };
+  if (seal === 'mismatch') mismatches.push('seal');
+  if (report === 'mismatch') mismatches.push('report');
+  // A field that nothing checks could carry any claim.
+  if (!Object.keys(receipt).every(k => (legacy ? LEGACY_FIELDS : RECEIPT_FIELDS).includes(k))) mismatches.push('unknownField');
+  if (options.documents !== undefined) {
+    const { documents } = options;
+    check(Array.isArray(documents) && documents.length > 0, 'documents', 'supply at least one document');
+    const compare = (key, same, yes = 'match') => {
+      checks[key] = same ? yes : 'mismatch';
+      if (!same) mismatches.push(key);
+    };
+    if (!legacy) compare('documents', canonicalJson(receipt.documents) === canonicalJson(documents.map(digestOf)));
+    const mode = typeof receipt.profile === 'string' &&
+      /^epcis\/cbv\/2\.0\/(compliant|compatible)$/.exec(receipt.profile)?.[1];
+    compare('verdict', !!mode && sameSummary(legacy, receipt.verdict, review(documents, mode)), 'reproduced');
+    if (masked !== 'absent') compare('masked', maskedMatches(receipt.masked, documents, options.maskOptions));
+  }
   return {
-    schema: 'epcis/receipt-verification/1.0',
+    schema: 'epcis/receipt-verification/1.1',
     valid: mismatches.length === 0,
-    mismatches,
+    receiptSchema: receipt.schema,
+    mismatches, changedCode, checks,
     claimedDigest: claimed.digest ?? null,
-    currentDigest: current.digest,
+    currentDigest: expected.digest,
     limits: RECEIPT_LIMITS,
   };
 }
@@ -312,6 +418,6 @@ function blastRadius(documents, options = {}) {
 
 module.exports = {
   conformanceCases, runConformance,
-  rulesetCommitment, validationReceipt, verifyReceipt, RECEIPT_LIMITS,
+  rulesetCommitment, validationReceipt, verifyReceipt, RECEIPT_LIMITS, RULE_FILES,
   blastRadius, identifierKind,
 };

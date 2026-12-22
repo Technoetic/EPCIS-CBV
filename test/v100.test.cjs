@@ -41,7 +41,7 @@ test('conformance suite runs through the CLI contract surface', () => {
 
 test('receipt pins the ruleset and detects a later ruleset change', () => {
   const { receipt, ...verdict } = validationReceipt([r7], 'compatible');
-  assert.equal(receipt.schema, 'epcis/validation-receipt/1.0');
+  assert.equal(receipt.schema, 'epcis/validation-receipt/1.1');
   assert.match(receipt.ruleset.digest, /^sha256:[0-9a-f]{64}$/);
   assert.equal(receipt.verdict.valid, verdict.valid);
   assert.deepEqual(verifyReceipt(receipt).mismatches, []);
@@ -71,7 +71,7 @@ test('default review output carries no receipt', () => {
   assert.equal('receipt' in plain, false);
   const withReceipt = cli('cbv', 'validate', '--profile', 'compatible',
     '--receipt', '--file', path.join(__dirname, '../kits/full/examples/epcis/r7.json'));
-  assert.equal(withReceipt.receipt.schema, 'epcis/validation-receipt/1.0');
+  assert.equal(withReceipt.receipt.schema, 'epcis/validation-receipt/1.1');
   assert.equal(withReceipt.valid, plain.valid);
   assert.equal(withReceipt.errors, plain.errors);
 });

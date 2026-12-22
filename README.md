@@ -58,6 +58,15 @@ node scripts/epcis.cjs contracts blastRadius --file kits/full/examples/epcis/r7.
 - **검증 영수증**은 판정에 검증 규칙셋(CBV 어휘·단위표·검증기 버전·적합성 케이스) 해시를 붙입니다. 규칙이 바뀌면 해시 불일치로 탐지됩니다. 영수증은 어떤 규칙으로 판정했는지를 고정할 뿐, 기록된 이동이 실제로 일어났음을 증명하지 않습니다. `--mask`와 함께 쓰면 식별자는 가린 채 판정만 제시할 수 있습니다.
 - **blast radius**는 변환·포장 그래프에서 리콜 영향 범위를 결정적으로 산정합니다. 시리얼끼리만 이어진 경로는 `exact`, 로트·클래스 경계를 넘는 경로는 후보를 뜻하는 `estimated`로 표시합니다. `--exclude`로 합성·테스트 식별자를 사전 제외하고 `--budget`으로 출력 상한을 정합니다.
 
+### 영수증이 원본과 맞는지 대조하기
+
+```sh
+node scripts/epcis.cjs cbv validate --file kits/full/examples/epcis/r7.json --profile compatible --receipt > receipt.json
+node scripts/epcis.cjs contracts verifyReceipt --receipt receipt.json --file kits/full/examples/epcis/r7.json
+```
+
+영수증에는 원본 문서, 판정 결과, 검사 코드 7개 파일의 해시가 함께 들어갑니다. 원본을 `--file`로 주면 같은 문서인지 확인하고 검사를 다시 실행해 판정을 비교합니다. 영수증에는 서명이 없습니다. 고친 사람이 해시까지 다시 계산할 수 있으므로 원본 없이 통과한 결과만으로 판정을 믿지 마세요. [확인 항목과 이전 영수증](docs/cbv.md#receipt)
+
 ## 출하 전에 거래처와 같은 뜻으로 읽히는지 확인하기
 
 [오프라인 실습 HTML 받기](https://github.com/Technoetic/EPCIS-CBV/releases/download/v0.10.0/epcis-cbv-v0.10.0.html) · [CBV 사용법과 한계](docs/cbv.md) · [합성 예제](kits/full/examples/cbv)
