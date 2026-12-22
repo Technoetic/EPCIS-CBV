@@ -392,6 +392,7 @@ EPCIS-CBV/                         ← 저장소 루트
 │   ├── epcis.md                   ← EPCIS 스킬·CLI·DB 이전·로컬 HTTP 사용법
 │   ├── pg17-adaptation.md         ← MD file
 │   ├── releases/                  ← 버전별 릴리스 안내
+│   ├── releasing.md               ← 버전 PR 병합으로 공개하는 방법
 │   ├── references.md              ← 표준과 구현에 사용한 근거
 │   ├── rename.md                  ← 이전 설치 ID와 CLI 전환
 │   └── upgrade-0.2.md             ← 설치·이전·사례별 SQL과 경계 조건
@@ -410,6 +411,7 @@ EPCIS-CBV/                         ← 저장소 루트
 │   ├── install.cjs                ← CJS file
 │   ├── epcis.cjs                  ← 명령줄 진입점
 │   ├── pg-trace.cjs               ← v0.3 이하 호환 명령
+│   ├── release.cjs                ← 릴리스 파일 생성·대조·공개 (release.yml이 실행)
 │   ├── verify-cbv.cjs             ← CBV 판정과 거부 사유 재현
 │   ├── verify-planted.cjs         ← 규칙에 심은 오류를 시험이 잡는지 확인
 │   ├── verify-epcis.cjs           ← 수집·조회·정정과 로컬 HTTP 검증
@@ -439,6 +441,8 @@ EPCIS-CBV/                         ← 저장소 루트
 └── SECURITY.md                    ← 보안 경계 및 취약점 보고 정책
 ```
 <!-- md-viz:end:repo-tree -->
+
+**버전을 올리는 PR을 `main`에 병합하면 곧 전체 공개됩니다.** 병합 전에 [릴리스하기](docs/releasing.md)를 확인하세요.
 
 ---
 
