@@ -147,24 +147,16 @@ v0.8.0은 아래 두 공개 자료의 **패턴만** 옵트인(opt-in, 기본 꺼
 | 참고 자료 | 이번에 적용한 내용 |
 |---|---|
 | [ASTRA spec](https://github.com/astra-project/astra-spec) | invalid 케이스가 정확히 하나의 규칙만 위반하고 기대 (오류 코드, JSON Pointer) 쌍을 선언하는 적합성 스위트 설계를 패턴으로 재구현했습니다. 스키마 자체는 가져오지 않았습니다. |
-| [Lean exports of OpenAI's proofs of weak BSD and related results](https://math.mit.edu/~drew/openai-bsd/) | 자료 사본에 오류 19종을 심어 검사가 실패할 수 있는지 확인한 방식을 참고했습니다. [심은 오류 시험](cbv.md#planted-errors)의 오류 종류와 대상 파일은 이 프로젝트에서 정했습니다. |
 | [Anthropic FlashProve](https://www.anthropic.com/research/progress-on-flashprove) | 규칙셋 커밋과 선택적 공개 패턴만 축소 적용했습니다. zk 증명기는 포함하지 않으며, 영수증은 SHA-256 해시 커밋입니다. 증명이 보장하지 않는 범위(규칙 준수와 현실 이동의 구분)를 영수증에 명시합니다. |
 | [SpannerCG](https://github.com/cloudspannerecosystem/spannercg) | census식 사전 제외, 정확도 티어링, 출력 예산 패턴을 로컬 그래프 탐색에 적용했습니다. Spanner 서비스는 도입하지 않았습니다. |
 
-<a id="evidence-receipt-binding"></a>
-## 검증 영수증의 해시 범위
+<a id="evidence-v0110"></a>
+## v0.11.0 영수증 대조와 철회 기록
 
-[회귀 시험](../test/receipt-binding.test.cjs)의 설계 근거입니다.
+다음 표는 [영수증](../test/receipt-binding.test.cjs), [심은 오류](../test/planted-errors.test.cjs), [철회 기록](../test/withdrawal.test.cjs) 회귀 시험의 설계 근거입니다. 외부 프로젝트를 런타임 의존성으로 설치하지 않습니다.
 
 | 참고 자료 | 이번에 적용한 내용 |
 |---|---|
 | [Lean exports of OpenAI's proofs of weak BSD and related results](https://math.mit.edu/~drew/openai-bsd/) | 검사 대상 파일과 결과물의 SHA-256을 남기고, 검사 기계에서 받은 파일이 읽은 파일과 같은지 먼저 대조하는 절차를 참고했습니다. 영수증에 문서, 판정, 검사 코드의 해시를 묶고 원본으로 다시 검사합니다. 수학 증명이나 Lean 도구는 가져오지 않았습니다. |
-
-<a id="evidence-withdrawals"></a>
-## 철회 기록
-
-[회귀 시험](../test/withdrawal.test.cjs)의 설계 근거입니다.
-
-| 참고 자료 | 이번에 적용한 내용 |
-|---|---|
+| [Lean exports of OpenAI's proofs of weak BSD and related results](https://math.mit.edu/~drew/openai-bsd/) | 자료 사본에 오류 19종을 심어 검사가 실패할 수 있는지 확인한 방식을 참고했습니다. [심은 오류 시험](cbv.md#planted-errors)의 오류 종류와 대상 파일은 이 프로젝트에서 정했습니다. |
 | [openai/math 변경 이력](https://github.com/openai/math/blob/main/history.md) | 오류가 난 논문을 이유와 함께 철회하고 거기에 기댄 논문도 같은 기록에서 다루는 방식을 참고했습니다. 규칙을 철회하면 기댄 규칙과 영수증을 찾고, 옛 판정은 지우지 않습니다. 논문의 수학 내용은 가져오지 않았습니다. |
