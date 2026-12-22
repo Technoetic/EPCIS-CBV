@@ -15,8 +15,9 @@ const files = assetNames(release.version).map(name => ({ name, bytes: Buffer.fro
 const quiet = { log() {}, wait: 0, pause: 0 };
 
 // An in-memory GitHub with the calls release.cjs makes. fault(method, url) returns 'before' (nothing happens),
-// 'after' (the change is made, the answer is lost) or nothing. compare is how COMMIT stands to the last change of package.json.
-function fake({ fault = () => {}, conclusion = 'success', jobs = ['success', 'success'], status = 'completed', compare = 'ahead' } = {}) {
+// 'after' (the change is made, the answer is lost) or nothing. compare is how COMMIT stands to the last change
+// of package.json on main, and onMain is the version there.
+function fake({ fault = () => {}, conclusion = 'success', jobs = ['success', 'success'], status = 'completed', compare = 'ahead', onMain = release.version } = {}) {
   const hub = { fault, releases: [], refs: {}, tags: {}, files: {}, writes: [], next: 1,
     runs: [{ id: 5, run_number: 5, head_sha: COMMIT, event: 'push', head_branch: 'main', status, conclusion }] };
   const reply = (code, body) => ({ code, body });
@@ -48,6 +49,7 @@ function fake({ fault = () => {}, conclusion = 'success', jobs = ['success', 'su
       hub.releases = hub.releases.filter(r => r !== byId(id));
       return reply(204);
     }],
+    ['GET', /^\/contents\/package\.json\?ref=main$/, () => reply(200, { content: Buffer.from(JSON.stringify({ version: onMain })).toString('base64') })],
     ['GET', /^\/commits\?sha=main&path=package\.json&per_page=1$/, () => reply(200, [{ sha: 'e'.repeat(40) }])],
     ['GET', /^\/compare\/e{40}\.\.\.[0-9a-f]{40}$/, () => reply(200, { status: compare })],
     ['GET', /^\/git\/ref\/tags\/(.+)$/, ([tag]) => reply(hub.refs[tag] ? 200 : 404, { object: hub.refs[tag] })],
@@ -183,9 +185,9 @@ test('undoing never removes a tag or release that a person made during the run',
 });
 
 test('a commit whose package.json was changed on main since is not released', async () => {
-  for (const compare of ['behind', 'diverged']) {
-    const hub = fake({ compare });
-    await assert.rejects(hub.publish(), /package\.json changed on main/);
+  for (const options of [{ compare: 'behind' }, { compare: 'diverged' }, { onMain: '9.8.6' }]) {
+    const hub = fake(options);
+    await assert.rejects(hub.publish(), /package\.json on main .* has moved on/);
     assert.deepEqual(hub.writes, []);
   }
   const same = fake({ compare: 'identical' });
@@ -242,7 +244,7 @@ test('the check step asks to publish only an unpublished version', { skip: !fs.e
     await main(['check'], { GITHUB_SHA: sha, GITHUB_REPOSITORY: 'o/r', GITHUB_OUTPUT: output }, hub.fetch);
     return fs.readFileSync(output, 'utf8');
   };
-  const absent = fake();
+  const absent = fake({ onMain: version });
   absent.runs[0].head_sha = head;
   assert.equal(await check(absent), 'publish=true\n');
   const done = fake({ conclusion: 'failure' });
@@ -252,7 +254,7 @@ test('the check step asks to publish only an unpublished version', { skip: !fs.e
   await assert.rejects(check(done, OTHER), /not GITHUB_SHA/);
   await assert.rejects(main(['publish', 'x'], { GITHUB_SHA: OTHER }, absent.fetch), /not GITHUB_SHA/);
   for (const options of [{ conclusion: 'failure' }, { compare: 'behind' }]) {
-    const hub = fake(options);
+    const hub = fake({ onMain: version, ...options });
     hub.runs[0].head_sha = head;
     await assert.rejects(check(hub));
   }

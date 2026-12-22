@@ -114,10 +114,12 @@ async function requireChecks(call, commit, { wait = 40 * 60000, pause = 15000, l
 // Re-runs keep their old commit. Once package.json changed on main after it (a revert, a later version),
 // releasing the old commit would publish code that main has moved on from.
 async function requireCurrent(call, release, commit) {
+  const { content } = await call('GET', '/contents/package.json?ref=main');
+  const { version } = JSON.parse(Buffer.from(content, 'base64').toString('utf8'));
   const [newest] = await call('GET', '/commits?sha=main&path=package.json&per_page=1');
   const { status } = await call('GET', `/compare/${newest.sha}...${commit}`);
-  if (status !== 'ahead' && status !== 'identical') {
-    throw new Error(`package.json changed on main after ${commit}, so ${release.tag} is not released from it`);
+  if (version !== release.version || (status !== 'ahead' && status !== 'identical')) {
+    throw new Error(`package.json on main (${version}) has moved on from ${commit}, so ${release.tag} is not released from it`);
   }
 }
 
