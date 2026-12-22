@@ -79,17 +79,19 @@ function readLedgers(ledgers) {
   return all.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : a.id < b.id ? -1 : 1);
 }
 
-// A receipt that contradicts itself cannot clear a withdrawal: findings that
-// no code accounts for, a ruleset hash that is not the hash of its parts, or a
-// printed report other than the one it describes.
+// A receipt that contradicts itself cannot clear a withdrawal: a verdict that
+// its counts do not support, findings that no known code accounts for, a
+// ruleset hash that is not the hash of its parts, or a printed report other
+// than the one it describes.
 function contradicts({ receipt, legacy, seal, report }) {
   if (seal === 'mismatch' || report === 'mismatch') return true;
   if (digestOf(receipt.ruleset.components ?? null) !== receipt.ruleset.digest) return true;
-  const { codes, errors, warnings, omittedFindings } = receipt.verdict || {};
+  const { valid, codes, errors, warnings, omittedFindings } = receipt.verdict || {};
   const count = n => Number.isSafeInteger(n) && n >= 0;
-  if (!count(errors) || !count(warnings)) return true;
+  if (!count(errors) || !count(warnings) || valid !== (errors === 0)) return true;
   if (legacy) return false;
   if (!codes || typeof codes !== 'object' || Array.isArray(codes) || !count(omittedFindings)) return true;
+  if (!Object.keys(codes).every(code => RULES.includes(code))) return true;
   const named = Object.values(codes);
   return !named.every(count) || named.reduce((a, b) => a + b, omittedFindings) !== errors + warnings;
 }

@@ -100,6 +100,9 @@ test('receipts that cannot show their findings stay candidates', () => {
   const legacy = (errors, warnings) => ({ schema: 'epcis/validation-receipt/1.0', profile: 'epcis/cbv/2.0/compliant',
     ruleset: { digest: digestOf({ terms: 'x' }), components: { terms: 'x' } }, verdict: { valid: !errors, documents: 1, events: 1, errors, warnings } });
   assert.equal(impact(legacy(0, 0), record()).tier, null);
+  const edited = legacy(1, 0);
+  edited.verdict.errors = 0;
+  assert.equal(impact(edited, record()).matches[0].because, 'receipt-inconsistent');
   assert.equal(impact(legacy(0, 1), record()).matches[0].because, 'findings-not-named');
   assert.equal(impact(legacy(1, 0), record({ rulesets: [digestOf({ terms: 'x' })] })).tier, 'estimated');
 });
@@ -110,7 +113,8 @@ test('a receipt that contradicts itself is never cleared, even with a fresh hash
   const units = record({ subject: 'data:unitTable' });
   assert.equal(impact(reseal(good), units).tier, null);
   for (const verdict of [{ codes: {} }, { codes: null }, { codes: 'x' }, { codes: ['ReceivingInTransit'] }, { codes: undefined },
-    { codes: { ReceivingInTransit: '1' } }, { warnings: 0 }, { errors: 1 }, { errors: undefined }, { omittedFindings: 1 }, { omittedFindings: null }]) {
+    { codes: { ReceivingInTransit: '1' } }, { warnings: 0 }, { errors: 1 }, { errors: undefined }, { omittedFindings: 1 }, { omittedFindings: null },
+    { valid: false }, { valid: undefined }, { valid: false, warnings: 0, codes: {} }, { codes: { NewRule: 1 } }]) {
     const hit = impact(reseal({ ...good, verdict: { ...good.verdict, ...verdict } }), units);
     assert.deepEqual([hit.consistent, hit.tier], [false, 'estimated'], JSON.stringify(verdict));
   }
