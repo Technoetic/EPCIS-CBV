@@ -18,6 +18,7 @@ const {
 } = require('./contracts.cjs');
 const { runConformance, validationReceipt, verifyReceipt, openReceipt, blastRadius } = require('./assurance.cjs');
 const { withdrawalImpact } = require('./withdrawal.cjs');
+const { weightedBlastRadius, judge, checkJudgment } = require('./lineage.cjs');
 
 function output(value) {
   console.log(JSON.stringify(value, null, 2));
@@ -220,7 +221,7 @@ function numberOpt(opts, key) {
 
 function runContracts(args) {
   check(args.length > 0, 'contracts',
-    'use contracts lotCooccurrence|identifierRetirementChain|queryWindowDisclosure|sensorTraceAnomaly|lineageLeadTime|conformanceSuite|validationReceipt|verifyReceipt|withdrawalImpact|blastRadius', 'InvalidInput');
+    'use contracts lotCooccurrence|identifierRetirementChain|queryWindowDisclosure|sensorTraceAnomaly|lineageLeadTime|conformanceSuite|validationReceipt|verifyReceipt|withdrawalImpact|blastRadius|weightedBlastRadius|judgmentProfile|judgmentStaleness', 'InvalidInput');
   const name = args[0], rest = args.slice(1);
   if (name === 'conformanceSuite') {
     parseArgs(rest, { bools: ['json'] });
@@ -286,6 +287,51 @@ function runContracts(args) {
     output(blastRadius(docs, { root: opts.root,
       ...(budget !== undefined ? { budget } : {}),
       ...(reps.exclude?.length ? { exclude: reps.exclude } : {}) }));
+    return;
+  }
+  if (name === 'weightedBlastRadius') {
+    const { opts, reps } = parseArgs(rest, {
+      values: ['file', 'root', 'budget', 'exclude', 'tolerance', 'max-depth'],
+      bools: ['json'], repeat: ['file', 'exclude'],
+    });
+    check(opts.root, 'root', 'supply --root <URI>', 'InvalidInput');
+    const docs = readFiles(reps.file || []).map(x => x.doc);
+    const budget = numberOpt(opts, 'budget');
+    const tolerance = numberOpt(opts, 'tolerance');
+    const maxDepth = numberOpt(opts, 'max-depth');
+    output(weightedBlastRadius(docs, { root: opts.root,
+      ...(budget !== undefined ? { budget } : {}),
+      ...(tolerance !== undefined ? { tolerance } : {}),
+      ...(maxDepth !== undefined ? { maxDepth } : {}),
+      ...(reps.exclude?.length ? { exclude: reps.exclude } : {}) }));
+    return;
+  }
+  if (name === 'judgmentProfile') {
+    const { opts, reps } = parseArgs(rest, {
+      values: ['file', 'root', 'profile', 'profile-file', 'budget', 'exclude'],
+      bools: ['json'], repeat: ['file', 'exclude'],
+    });
+    check(opts.root, 'root', 'supply --root <URI>', 'InvalidInput');
+    check(!(opts.profile && opts['profile-file']), 'profile',
+      'supply --profile or --profile-file, not both', 'InvalidInput');
+    const docs = readFiles(reps.file || []).map(x => x.doc);
+    const budget = numberOpt(opts, 'budget');
+    output(judge(docs, { root: opts.root,
+      profile: opts['profile-file'] ? readJSON(opts['profile-file']) : opts.profile || 'baseline',
+      ...(budget !== undefined ? { budget } : {}),
+      ...(reps.exclude?.length ? { exclude: reps.exclude } : {}) }));
+    return;
+  }
+  if (name === 'judgmentStaleness') {
+    const { opts, reps } = parseArgs(rest, {
+      values: ['judgment', 'file'], bools: ['json'], repeat: ['file'],
+    });
+    check(opts.judgment, 'judgment', 'supply --judgment <judgment.json>', 'InvalidInput');
+    const documents = reps.file ? readFiles(reps.file).map(x => x.doc) : undefined;
+    const result = checkJudgment(readJSON(opts.judgment),
+      { ...(documents ? { documents } : {}) });
+    output(result);
+    if (result.status !== 'current') process.exitCode = 2;
     return;
   }
   if (name === 'lineageLeadTime' || name === 'criticalPathLeadTime') {

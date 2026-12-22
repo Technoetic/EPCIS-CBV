@@ -24,7 +24,7 @@ const HELP = [
   '  epcis dl translate --value IDENTIFIER --to dl|urn [--gcp-length N] [--gcp-prefix P=L]',
   '  epcis dl validate --value IDENTIFIER [--gcp-length N]',
   '  epcis dte wrap|verify|mask|prove [--help]',
-  '  epcis contracts lotCooccurrence|identifierRetirementChain|queryWindowDisclosure|sensorTraceAnomaly|lineageLeadTime|conformanceSuite|validationReceipt|verifyReceipt|withdrawalImpact|blastRadius',
+  '  epcis contracts lotCooccurrence|identifierRetirementChain|queryWindowDisclosure|sensorTraceAnomaly|lineageLeadTime|conformanceSuite|validationReceipt|verifyReceipt|withdrawalImpact|blastRadius|weightedBlastRadius|judgmentProfile|judgmentStaleness',
   '  epcis capture --file document.json [--policy rollback|proceed] [--cbv compliant|compatible] DB',
   '  epcis serve [--port 0] [--cbv compliant|compatible] DB',
   'DB = --db postgresql://user@127.0.0.1:port/database --plant ID [--pg-bin directory]',

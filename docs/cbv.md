@@ -139,6 +139,32 @@ node scripts/epcis.cjs contracts withdrawalImpact --receipt a.json --receipt b.j
 
 다시 볼 영수증이 있으면 종료 코드 2를 반환합니다. 옛 영수증은 고치지 않습니다. 영수증에는 서명이 없어서, 앞뒤가 맞게 고친 영수증은 이 명령으로 가려낼 수 없습니다. 원본 문서로 `cbv validate --receipt`를 다시 실행해 새로 발행하세요. 전달한 영수증만 찾으므로, 영수증 없이 `--cbv`로 저장한 사건은 나오지 않습니다.
 
+<a id="weighted-lineage"></a>
+### 수량 가중 계보와 판정 프로파일
+
+`weightedBlastRadius`는 blast radius의 도달 범위에 기여 분율을 더합니다. 혼합 변환에서는 출력이 각 입력의 수량 비율을 이어받는 균일 혼합을 가정하고, 변환마다 단위별 입력·출력 합계를 질량 수지로 검사합니다. `--tolerance`는 상대 허용오차입니다.
+
+```sh
+node scripts/epcis.cjs contracts weightedBlastRadius --file kits/full/examples/epcis/r7.json --root https://id.gs1.org/01/09520123456795/10/R7 --tolerance 0.01
+```
+
+| 결과 | 뜻 |
+|---|---|
+| `fraction` | 루트가 해당 노드의 몇 분율을 설명하는지. 회계상의 몫이며 개별 단위의 측정값이 아닙니다. |
+| `tier: unknown` | 입력 단위가 섞여 환산할 수 없거나, 공급 단계 하나가 문서에 없어 분율을 정할 수 없습니다. 하한만 `fractionLowerBound`에 남습니다. |
+| `populationCollapse` | 미수집 입력 단계가 경로에 있어 포함 범위를 모집단 전체 아래로 좁힐 수 없습니다. |
+| `massBalance[].status` | 단위별 수지가 `balanced`, `imbalanced`, 수량을 알 수 없어 `unknown` 중 하나입니다. 서로 다른 단위는 환산하지 않습니다. |
+| `custody.model` | `identity-preservation`, `segregation`, `mass-balance`, `unknown` 중 하나와 분율이 알려진 노드의 비율인 `provenanceCoverage`를 함께 표시합니다. |
+
+`judgmentProfile`은 판정 뒤의 선택을 선언으로 고정합니다. 결정은 허용오차(`tolerance`), 마스킹 수준(`masking`), 그래프 깊이(`graphDepth`), 센서 임계(`sensorThreshold`) 네 가지이며, 이름 있는 프로파일 `baseline`, `strict`, `recall` 중 하나를 고르거나 `--profile-file`로 네 결정을 모두 선언합니다. 일부만 선언하면 거절합니다. 판정에는 프로파일, 입력 문서, 규칙셋, 영수증의 해시가 남습니다.
+
+```sh
+node scripts/epcis.cjs contracts judgmentProfile --file kits/full/examples/epcis/r7.json --root https://id.gs1.org/01/09520123456795/10/R7 --profile strict > judgment.json
+node scripts/epcis.cjs contracts judgmentStaleness --judgment judgment.json --file kits/full/examples/epcis/r7.json
+```
+
+`judgmentStaleness`는 입력이나 규칙셋이 판정 당시와 달라졌으면 `stale`과 이유(`inputs-changed`, `ruleset-changed`)를 표시하고 종료 코드 2를 반환합니다. stale은 판정이 틀렸다는 뜻이 아니라 지금 입력으로 다시 판정하라는 뜻입니다. 규칙이 틀려서 철회한 경우는 위의 `withdrawalImpact`가 찾습니다. 판정에도 서명은 없습니다.
+
 ## 3. 원본을 보존하며 표기 바꾸기
 
 ```sh
