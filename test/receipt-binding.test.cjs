@@ -39,7 +39,7 @@ test('an untouched receipt verifies alone and against its documents', () => {
   const alone = verifyReceipt(receipt);
   assert.equal(alone.valid, true);
   assert.deepEqual(alone.checks, { ruleset: 'match', seal: 'match', report: 'not-checked',
-    documents: 'not-checked', verdict: 'not-checked' });
+    documents: 'not-checked', verdict: 'not-checked', masked: 'absent' });
   const full = verifyReceipt(receipt, {}, { documents: [r7] });
   assert.equal(full.valid, true);
   assert.equal(full.checks.documents, 'match');
@@ -80,6 +80,25 @@ test('a recomputed seal is caught only by running the review on the documents ag
   assert.deepEqual(checked.mismatches, ['verdict']);
   const profile = reseal({ ...receipt, profile: 'epcis/cbv/2.0/other' });
   assert.deepEqual(verifyReceipt(profile, {}, { documents: [r7] }).mismatches, ['verdict']);
+});
+
+test('forged side fields fail when the documents are supplied', () => {
+  const { receipt } = issue(r7, 'compatible', { mask: true });
+  const verify = changes => verifyReceipt(reseal({ ...receipt, ...changes }), {}, { documents: [r7] });
+  assert.equal(verify({}).checks.masked, 'match');
+  assert.equal(verify({}).valid, true);
+  assert.deepEqual(verify({ masked: { events: [{ fake: 1 }] } }).mismatches, ['masked']);
+  assert.deepEqual(verify({ ruleset: { ...receipt.ruleset, algorithm: 'md5' } }).mismatches, ['ruleset']);
+  const components = { ...receipt.ruleset.components, extra: 1 };
+  assert.deepEqual(verify({ ruleset: { ...receipt.ruleset, components } }).mismatches, ['ruleset']);
+  // A field nothing checks is refused even without the documents.
+  assert.deepEqual(verifyReceipt(reseal({ ...receipt, note: 'certified' })).mismatches, ['unknownField']);
+  for (const profile of [['epcis/cbv/2.0/compatible'], { toString: 1 }, null]) {
+    assert.deepEqual(verify({ profile }).mismatches, ['verdict'], JSON.stringify(profile));
+  }
+  assert.deepEqual(verifyReceipt(receipt, {}, { documents: [{ epcisBody: {}, type: 'EPCISDocument' }] }).mismatches,
+    ['documents', 'verdict', 'masked']);
+  assert.equal(verifyReceipt(receipt, null, null).valid, true);
 });
 
 test('another document cannot be presented with the receipt', () => {
@@ -168,6 +187,26 @@ test('v0.10.0 receipts are refused unless the caller accepts what they cannot pr
   assert.equal(verifyReceipt(old, {}, { allowLegacy: true }).valid, true);
   assert.deepEqual(verifyReceipt(old, {}, { allowLegacy: true, documents: [r7] }).mismatches, ['verdict']);
 });
+
+test('a receipt issued by v0.10.0 is judged by what it holds', () => {
+  // Captured from the released code with r7.json and the compatible profile.
+  const old = require('./receipt-v0.10.0.json');
+  assert.ok(verifyReceipt(old).mismatches.includes('legacyFormat'));
+  const result = verifyReceipt(old, {}, { allowLegacy: true, documents: [r7] });
+  assert.equal(result.checks.verdict, 'reproduced');
+  assert.equal(result.checks.seal, 'absent');
+  // Later releases may change the tables or add conformance cases.
+  assert.deepEqual(result.mismatches.filter(x => !['terms', 'unitTable', 'validator', 'conformanceCases'].includes(x)), []);
+});
+
+test('a masked receipt larger than an event document can still be read back', () => withDir(dir => {
+  const { readReceipt, readJSON, MAX_BYTES } = require('../kits/full/epcis/input.cjs');
+  const file = path.join(dir, 'large.json');
+  fs.writeFileSync(file, JSON.stringify({ padding: 'x'.repeat(MAX_BYTES) }));
+  assert.equal(readReceipt(file).padding.length, MAX_BYTES);
+  assert.throws(() => readJSON(file), /at most 4 MiB/);
+  assert.throws(() => [file].map(readJSON), /at most 4 MiB/);
+}));
 
 test('relabelling a current receipt as an old one does not skip the new checks', () => {
   const { receipt } = issue();

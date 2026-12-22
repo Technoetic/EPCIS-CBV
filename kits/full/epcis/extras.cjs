@@ -2,7 +2,7 @@
 
 const path = require('node:path');
 const { check, ProfileError } = require('./profile.cjs');
-const { readJSON } = require('./input.cjs');
+const { readJSON, readReceipt } = require('./input.cjs');
 const { history } = require('./history.cjs');
 const { foldState } = require('./fold.cjs');
 const { compile, queryDocument } = require('./query.cjs');
@@ -245,7 +245,7 @@ function runContracts(args) {
     });
     check(opts.receipt, 'receipt', 'supply --receipt <receipt.json>', 'InvalidInput');
     const documents = reps.file ? readFiles(reps.file).map(x => x.doc) : undefined;
-    const result = verifyReceipt(readJSON(opts.receipt), {},
+    const result = verifyReceipt(readReceipt(opts.receipt), {},
       { ...(documents ? { documents } : {}), ...(opts['allow-legacy'] ? { allowLegacy: true } : {}) });
     output(result);
     if (!result.valid) process.exitCode = 2;

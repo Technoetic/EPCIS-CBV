@@ -66,11 +66,22 @@ function decimalKey(value) {
   return (base.startsWith('-') ? '-' : '') + digits.slice(0, end) + 'e' + (Number(power) - fraction.length + digits.length - end);
 }
 
-function readJSON(file) {
+function readLimited(file, limit) {
   check(typeof file === 'string' && ['.json', '.jsonld'].includes(path.extname(file).toLowerCase()), 'file', 'supply a local .json or .jsonld file');
   const stat = fs.lstatSync(file);
-  check(stat.isFile() && stat.size <= MAX_BYTES, 'file', 'expected a regular JSON file of at most 4 MiB');
-  return parseJSON(fs.readFileSync(file));
+  check(stat.isFile() && stat.size <= limit, 'file', 'expected a regular JSON file of at most ' + limit / 1024 / 1024 + ' MiB');
+  return parseJSON(fs.readFileSync(file), limit);
+}
+
+// Callers pass readJSON to map(), so it takes no second argument.
+function readJSON(file) {
+  return readLimited(file, MAX_BYTES);
+}
+
+// A masked receipt repeats every event with longer identifiers, so it can be
+// larger than the documents it was issued for.
+function readReceipt(file) {
+  return readLimited(file, 16 * MAX_BYTES);
 }
 
 async function capture(store, doc, policy = 'rollback', cbv) {
@@ -98,4 +109,4 @@ async function capture(store, doc, policy = 'rollback', cbv) {
   return { ...stats, rejected: errors.length, errors: errors.sort((a, b) => a.index - b.index) };
 }
 
-module.exports = { MAX_BYTES, parseJSON, readJSON, capture };
+module.exports = { MAX_BYTES, parseJSON, readJSON, readReceipt, capture };

@@ -17,7 +17,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
-const { check, uri } = require('./profile.cjs');
+const { check, uri, ProfileError } = require('./profile.cjs');
 const { review } = require('./cbv/review.cjs');
 const { history } = require('./history.cjs');
 const { canonicalJson, maskEvents } = require('./dte.cjs');
@@ -230,7 +230,12 @@ function validationReceipt(documents, mode = 'compliant', options = {}) {
   return { ...verdict, receipt };
 }
 
-// Accepts a receipt or the whole `cbv validate --receipt` output.
+const RECEIPT_FIELDS = ['schema', 'profile', 'ruleset', 'documents', 'verdict', 'limits', 'masked', 'digest'];
+const sameSummary = (legacy, verdict, report) => legacy ? COUNTS.every(k => verdict?.[k] === report[k])
+  : canonicalJson(verdict) === canonicalJson(verdictSummary(report));
+
+// Accepts a receipt or the whole `cbv validate --receipt` output, where the
+// report printed around the receipt must be the one it describes.
 function openReceipt(input) {
   const { receipt: inner, ...outer } = input && typeof input === 'object' ? input : {};
   const wrapped = !!inner && typeof inner === 'object' && !outer.ruleset;
@@ -239,57 +244,66 @@ function openReceipt(input) {
     'receipt', 'supply a validation receipt with a ruleset commitment');
   const legacy = receipt.schema === LEGACY_RECEIPT_SCHEMA;
   check(legacy || receipt.schema === RECEIPT_SCHEMA, 'receipt.schema', 'unsupported validation receipt version');
-  return { receipt, legacy, printed: wrapped ? outer : null,
+  const same = wrapped && (legacy ? sameSummary(legacy, receipt.verdict, outer) : receipt.verdict?.report === digestOf(outer));
+  return { receipt, legacy, report: !wrapped ? 'not-checked' : same ? 'match' : 'mismatch',
     seal: legacy ? 'absent' : receipt.digest === sealOf(receipt) ? 'match' : 'mismatch' };
+}
+
+function maskedMatches(masked, documents, maskOptions) {
+  try {
+    return canonicalJson(masked) === canonicalJson(maskEvents(documents, maskOptions || {}));
+  } catch (e) {
+    // Documents that cannot be masked were not the ones behind this receipt.
+    if (!(e instanceof ProfileError)) throw e;
+    return false;
+  }
 }
 
 // Without options.documents only the receipt itself and the current ruleset
 // can be compared. With them the review runs again and must agree.
 function verifyReceipt(input, overrides = {}, options = {}) {
-  const { receipt, legacy, printed, seal } = openReceipt(input);
+  const { receipt, legacy, report, seal } = openReceipt(input);
   const claimed = receipt.ruleset;
-  const current = rulesetCommitment(overrides);
+  const current = rulesetCommitment(overrides || {});
+  options = options || {};
   const mismatches = [];
 
   // v0.10.0 receipts hold no hash of the documents, the verdict or the code.
   // They fail unless the caller accepts that, or a current receipt could be
   // relabelled as an old one to skip every new check.
   const { code, ...oldComponents } = current.components;
-  const expected = legacy ? oldComponents : current.components;
-  const expectedDigest = legacy ? digestOf(oldComponents) : current.digest;
+  const expected = !legacy ? current : { schema: 'epcis/ruleset-commitment/1.0', algorithm: 'sha256',
+    digest: digestOf(oldComponents), components: oldComponents };
   if (legacy && options.allowLegacy !== true) mismatches.push('legacyFormat');
   const beforeRules = mismatches.length;
-  for (const key of Object.keys(expected)) {
-    if (canonicalJson(claimed.components?.[key]) !== canonicalJson(expected[key])) mismatches.push(key);
+  for (const [key, value] of Object.entries(expected.components)) {
+    if (canonicalJson(claimed.components?.[key]) !== canonicalJson(value)) mismatches.push(key);
   }
-  if (claimed.digest !== expectedDigest && mismatches.length === beforeRules) mismatches.push('digest');
+  if (mismatches.length === beforeRules && canonicalJson(claimed) !== canonicalJson(expected)) mismatches.push('ruleset');
   const rulesetMatches = mismatches.length === beforeRules;
   const oldCode = claimed.components?.code || {};
   const changedCode = legacy ? [] : [...new Set([...Object.keys(oldCode), ...Object.keys(code)])]
     .filter(rel => oldCode[rel] !== code[rel]).sort();
 
-  const verdict = receipt.verdict || {};
-  const sameVerdict = report => legacy ? COUNTS.every(k => verdict[k] === report[k])
-    : canonicalJson(verdict) === canonicalJson(verdictSummary(report));
-  const checks = { ruleset: rulesetMatches ? 'match' : 'mismatch', seal, report: 'not-checked',
-    documents: legacy ? 'absent' : 'not-checked', verdict: 'not-checked' };
+  const masked = receipt.masked === undefined ? 'absent' : 'not-checked';
+  const checks = { ruleset: rulesetMatches ? 'match' : 'mismatch', seal, report,
+    documents: legacy ? 'absent' : 'not-checked', verdict: 'not-checked', masked };
   if (seal === 'mismatch') mismatches.push('seal');
-  if (printed) {
-    // The printed report around the receipt must be the one it describes.
-    const same = legacy ? sameVerdict(printed) : verdict.report === digestOf(printed);
-    checks.report = same ? 'match' : 'mismatch';
-    if (!same) mismatches.push('report');
-  }
+  if (report === 'mismatch') mismatches.push('report');
+  // A field that nothing checks could carry any claim.
+  if (!Object.keys(receipt).every(k => RECEIPT_FIELDS.includes(k))) mismatches.push('unknownField');
   if (options.documents !== undefined) {
-    check(Array.isArray(options.documents) && options.documents.length > 0, 'documents', 'supply at least one document');
-    if (!legacy) {
-      const same = canonicalJson(receipt.documents) === canonicalJson(options.documents.map(digestOf));
-      checks.documents = same ? 'match' : 'mismatch';
-      if (!same) mismatches.push('documents');
-    }
-    const mode = /^epcis\/cbv\/2\.0\/(compliant|compatible)$/.exec(receipt.profile)?.[1];
-    checks.verdict = mode && sameVerdict(review(options.documents, mode)) ? 'reproduced' : 'mismatch';
-    if (checks.verdict === 'mismatch') mismatches.push('verdict');
+    const { documents } = options;
+    check(Array.isArray(documents) && documents.length > 0, 'documents', 'supply at least one document');
+    const compare = (key, same, yes = 'match') => {
+      checks[key] = same ? yes : 'mismatch';
+      if (!same) mismatches.push(key);
+    };
+    if (!legacy) compare('documents', canonicalJson(receipt.documents) === canonicalJson(documents.map(digestOf)));
+    const mode = typeof receipt.profile === 'string' &&
+      /^epcis\/cbv\/2\.0\/(compliant|compatible)$/.exec(receipt.profile)?.[1];
+    compare('verdict', !!mode && sameSummary(legacy, receipt.verdict, review(documents, mode)), 'reproduced');
+    if (masked !== 'absent') compare('masked', maskedMatches(receipt.masked, documents, options.maskOptions));
   }
   return {
     schema: 'epcis/receipt-verification/1.1',
@@ -297,7 +311,7 @@ function verifyReceipt(input, overrides = {}, options = {}) {
     receiptSchema: receipt.schema,
     mismatches, changedCode, checks,
     claimedDigest: claimed.digest ?? null,
-    currentDigest: expectedDigest,
+    currentDigest: expected.digest,
     limits: RECEIPT_LIMITS,
   };
 }
