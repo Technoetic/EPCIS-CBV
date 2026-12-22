@@ -84,7 +84,7 @@ function readLedgers(ledgers) {
 // printed report other than the one it describes.
 function contradicts({ receipt, legacy, seal, report }) {
   if (seal === 'mismatch' || report === 'mismatch') return true;
-  if (digestOf(receipt.ruleset.components) !== receipt.ruleset.digest) return true;
+  if (digestOf(receipt.ruleset.components ?? null) !== receipt.ruleset.digest) return true;
   const { codes, errors, warnings, omittedFindings } = receipt.verdict || {};
   const count = n => Number.isSafeInteger(n) && n >= 0;
   if (!count(errors) || !count(warnings)) return true;

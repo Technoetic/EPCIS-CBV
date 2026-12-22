@@ -117,6 +117,9 @@ test('a receipt that contradicts itself is never cleared, even with a fresh hash
   // Claiming a corrected ruleset without its components clears nothing.
   const claimed = reseal({ ...good, ruleset: { ...good.ruleset, digest: HEX(2) } });
   assert.equal(impact(claimed, record({ correctedRulesets: [HEX(2)] })).tier, 'estimated');
+  for (const schema of ['epcis/validation-receipt/1.0', 'epcis/validation-receipt/1.1']) {
+    for (const ruleset of [{}, { digest: 'x' }, { components: null }]) assert.equal(impact({ schema, ruleset }, record()).tier, 'estimated');
+  }
   const printed = validationReceipt([clean], 'compliant');
   assert.equal(impact(printed, record()).tier, null);
   assert.equal(impact({ ...printed, warnings: 1 }, record()).tier, 'estimated');
