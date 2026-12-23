@@ -58,6 +58,8 @@ function totalsByUom(list) {
   return totals;
 }
 
+const LINEAGE_CALCULATION = 'transformation-only/1';
+
 function weightedBlastRadius(documents, options = {}) {
   const root = options.root;
   uri(root, 'root');
@@ -140,8 +142,8 @@ function weightedBlastRadius(documents, options = {}) {
       const children = entries(ev.childEPCs, ev.childQuantityList);
       for (const child of children) {
         captured.add(child.id);
-        link(ev.parentID, child.id, ev.eventID, 'aggregation', 1);
-        link(child.id, ev.parentID, ev.eventID, 'aggregation', 1);
+        link(ev.parentID, child.id, ev.eventID, 'aggregation', null);
+        link(child.id, ev.parentID, ev.eventID, 'aggregation', null);
       }
     } else {
       for (const e of entries(ev.epcList, ev.quantityList)) captured.add(e.id);
@@ -181,7 +183,8 @@ function weightedBlastRadius(documents, options = {}) {
   }
 
   // Contribution fractions. A node's known share is the sum over incoming
-  // edges of the source share times the edge coefficient, capped at 1.
+  // material edges of the source share times the edge coefficient, capped at 1.
+  // Aggregation and association are historical reachability, not mass transfer.
   // An unknown coefficient or an unknown source share leaves a lower bound
   // and marks the node unknown: the true share can be anything up to 1.
   const share = new Map([[root, { known: 1, unknown: false }]]);
@@ -194,7 +197,7 @@ function weightedBlastRadius(documents, options = {}) {
       for (const [from, edges] of adjacency) {
         if (!seen.has(from)) continue;
         for (const edge of edges) {
-          if (edge.to !== node.id) continue;
+          if (edge.via !== 'transformation' || edge.to !== node.id) continue;
           const source = share.get(from);
           if (!source) continue;
           reached = true;
@@ -258,7 +261,8 @@ function weightedBlastRadius(documents, options = {}) {
     affected,
     limits: [
       'A fraction assumes homogeneous mixing inside a transformation and the quantities the documents state; it is an accounting share, not a measurement of any single unit.',
-      'Unknown means a quantity or a whole supply tier is missing from the supplied documents, so containment cannot be bounded below the whole population.',
+      'Physical links can establish historical reachability, not material contribution or current containment. Without a material path the fraction is unknown, not zero.',
+      'Missing quantities or supply tiers can also leave the contribution unbounded below the whole population.',
       'Mass balance compares stated input and output quantities per unit; different units are never converted.',
     ],
   };
@@ -328,11 +332,11 @@ function judge(documents, options = {}) {
     rulesetDigest: receipt.ruleset.digest,
     receiptDigest: receipt.digest,
     verdict: { valid, errors, warnings },
-    lineage: { counts: lineage.counts, custody: lineage.custody,
+    lineage: { calculation: LINEAGE_CALCULATION, counts: lineage.counts, custody: lineage.custody,
       massBalance: lineage.massBalance.map(({ eventID, uom, status }) => ({ eventID, uom, status })) },
     limits: [
       'A judgment records the profile, inputs and ruleset it was made under; it does not prove the recorded movement happened.',
-      'Stale means the inputs or the ruleset changed since the judgment. It does not mean the judgment was wrong; judge again on the current inputs.',
+      'Stale means the inputs, ruleset or lineage calculation changed since the judgment. Judge again on the current inputs.',
       'The judgment is not signed. Anyone who edits it can recompute its digest.',
     ],
   };
@@ -355,7 +359,9 @@ function checkJudgment(judgment, options = {}) {
   } catch {
     reasons.push('profile-changed');
   }
-  const checks = { seal: reasons.includes('seal-mismatch') ? 'mismatch' : 'match',
+  const lineageChanged = judgment.lineage?.calculation !== LINEAGE_CALCULATION;
+  if (lineageChanged) reasons.push('lineage-calculation-changed');
+  const checks = { lineageCalculation: lineageChanged ? 'changed' : 'match', seal: reasons.includes('seal-mismatch') ? 'mismatch' : 'match',
     profile: reasons.includes('profile-changed') ? 'mismatch' : 'match',
     inputs: 'not-checked', ruleset: 'not-checked' };
   if (options.documents !== undefined) {
@@ -377,7 +383,7 @@ function checkJudgment(judgment, options = {}) {
     claimedRulesetDigest: judgment.rulesetDigest ?? null,
     currentRulesetDigest: currentRuleset,
     limits: [
-      'Current means the supplied inputs and the installed ruleset are the ones the judgment records.',
+      'Current means the supplied inputs, installed ruleset and lineage calculation are the ones the judgment records.',
       'Without the original documents only the seal, profile and ruleset can be checked.',
     ],
   };

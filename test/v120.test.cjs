@@ -187,3 +187,56 @@ test('weighted lineage and judgment run through the CLI', () => {
     '--judgment', judgmentFile, '--file', file]),
     e => e.status === 2 && JSON.parse(e.stdout).status === 'stale');
 });
+
+test('CLI keeps historical packing neighbors separate from material shares and flags legacy judgments', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'epcis-material-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'events.json');
+  const judgmentFile = path.join(dir, 'judgment.json');
+  const pallet = 'urn:epc:id:sscc:0614141.1234567890';
+  const sibling = serial(2002);
+  const d = commingled();
+  const run = (name, args = []) => JSON.parse(execFileSync(process.execPath,
+    [path.join(ROOT, 'scripts/epcis.cjs'), 'contracts', name, '--file', file, ...args],
+    { encoding: 'utf8' }));
+  const opts = ['--root', lot('A')];
+  const events = d.epcisBody.eventList;
+  const packing = (type, action, children) => event({ type, action, parentID: pallet, childEPCs: children });
+  for (const [add, expectedPhysical] of [
+    [null, []],
+    [packing('AggregationEvent', 'ADD', [serial(1001)]), [pallet]],
+    [packing('AggregationEvent', 'ADD', [sibling]), [pallet, sibling]],
+    [packing('AggregationEvent', 'DELETE', [serial(1001), sibling]), [pallet, sibling]],
+    [packing('AssociationEvent', 'OBSERVE', [serial(1001), serial(2003)]), [pallet, sibling]],
+  ]) {
+    if (add) events.push(add);
+    fs.writeFileSync(file, JSON.stringify(d));
+    const result = run('weightedBlastRadius', opts);
+    const byId = new Map(result.affected.map(row => [row.id, row]));
+    for (const id of [lot('C'), serial(1001)]) assert.equal(byId.get(id).fraction, 0.75);
+    assert.deepEqual([...byId.keys()].filter(id => ![lot('C'), serial(1001)].includes(id)).sort(),
+      [...expectedPhysical].sort());
+    for (const id of expectedPhysical) {
+      const row = byId.get(id);
+      assert.deepEqual([row.tier, row.fraction, row.fractionLowerBound, row.fractionUpperBound],
+        ['unknown', null, 0, 1]);
+    }
+  }
+
+  const fresh = run('judgmentProfile', opts);
+  assert.equal(fresh.lineage.counts.unknown, 2);
+  assert.equal(fresh.lineage.custody.provenanceCoverage, 0.5);
+  const legacy = JSON.parse(JSON.stringify(fresh));
+  delete legacy.lineage.calculation;
+  delete legacy.digest;
+  legacy.digest = require('../kits/full/epcis/assurance.cjs').digestOf(legacy);
+  fs.writeFileSync(judgmentFile, JSON.stringify(legacy));
+  assert.throws(() => run('judgmentStaleness', ['--judgment', judgmentFile]), err => {
+    assert.equal(err.status, 2);
+    const old = JSON.parse(err.stdout);
+    assert.deepEqual(old.reasons, ['lineage-calculation-changed']);
+    assert.equal(old.checks.seal, 'match');
+    assert.equal(old.checks.ruleset, 'match');
+    return true;
+  });
+});
