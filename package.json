@@ -1,6 +1,6 @@
 {
   "name": "epcis",
-  "version": "0.12.1",
+  "version": "0.13.0",
   "private": true,
   "description": "EPCIS & CBV validates GS1 EPCIS 2.0 events against 180 CBV terms, replays shipments and corrections, and audits 24 PostgreSQL 17 traceability controls. Includes Full and Lite kits.",
   "license": "MIT",

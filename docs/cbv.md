@@ -165,6 +165,27 @@ node scripts/epcis.cjs contracts judgmentStaleness --judgment judgment.json --fi
 
 `judgmentStaleness`는 입력이나 규칙셋이 판정 당시와 달라졌으면 `stale`과 이유(`inputs-changed`, `ruleset-changed`)를 표시하고 종료 코드 2를 반환합니다. stale은 판정이 틀렸다는 뜻이 아니라 지금 입력으로 다시 판정하라는 뜻입니다. 규칙이 틀려서 철회한 경우는 위의 `withdrawalImpact`가 찾습니다. 판정에도 서명은 없습니다.
 
+<a id="evidence-tiers"></a>
+### 증거 층위와 표 보고서
+
+검증 케이스가 많다고 근거가 고른 것은 아닙니다. `evidenceCoverage`는 케이스마다 무엇과 대조했는지를 층위로 나눠 보여 줍니다.
+
+```sh
+node scripts/epcis.cjs contracts evidenceCoverage
+node scripts/epcis.cjs contracts tableReport
+```
+
+| 층위 | 뜻 | 케이스 |
+|---|---|---:|
+| `standard-clause` | EPCIS 2.0.1·CBV 2.0.0 본문이 규칙을 직접 정합니다. | 적합성 스위트 24개 |
+| `synthetic-fixture` | 이 프로젝트의 프로파일·정책 선택을 합성 케이스로 고정합니다. | 적합성 스위트 14개, 센서 벤치마크 18개 |
+| `planted-error` | 규칙 파일 사본에 오류를 하나씩 심고 검사가 알아채는지 봅니다. | 401개 |
+| `external-reference` | 외부 표·등록부 스냅샷이 기대값을 정합니다. | 적합성 스위트 4개, 표준 스냅샷 대조 2건 |
+
+적합성 스위트 출력의 케이스마다 `evidenceTier`가 붙고, 층위별 합계가 `evidenceTiers`에 나옵니다. 심은 오류와 센서 벤치마크 수치는 레지스트리 기록이며, 시험이 실제 스크립트로 다시 세어 대조하므로 낡은 기록은 빌드에서 실패합니다. **층위는 근거의 출처이지 강도 등급이 아닙니다.** 합성 fixture가 지역 정책을 정확히 고정할 수도 있고, 표준 조항을 잘못 읽었을 수도 있습니다. 외부 참조 항목은 고정한 스냅샷을 가리킬 뿐 이 명령이 다시 받아 대조하지 않으므로, 원본이 그 뒤로 움직인 것은 드러나지 않습니다.
+
+`tableReport`는 판정이 기대는 두 표 자체를 검사합니다. 어휘표는 그룹별 개수와 합계 180개, 두 어휘에 같은 철자가 있는 경우, 한국어 라벨과 사건 필드가 빠진 항목을 보고합니다. 단위표는 측정 유형 72개, 단위 코드 112개, 검토한 조합 127개와 함께, 한 코드가 두 차원에 걸친 경우와 차원 벡터 모양이 틀린 경우를 찾습니다. 에너지와 토크처럼 차원이 같은 측정 유형 묶음도 표시하지만, 차원이 같다고 서로 바꿔 쓸 수 있는 것은 아닙니다. 두 표의 해시는 [검증 영수증](#receipt)이 고정하는 `terms`, `unitTable` 값과 같아서, 보고서가 어느 표를 검사했는지 영수증과 대조할 수 있습니다. 다만 이 보고서는 표를 자기 자신과 대조할 뿐 GS1·QUDT 원본과 다시 맞추지 않습니다. 원본 대조는 `verify-standards.py`와 `verify-unit-table.py`가 맡습니다. 무결성 발견이 있으면 종료 코드 2를 반환합니다.
+
 ## 3. 원본을 보존하며 표기 바꾸기
 
 ```sh
