@@ -171,3 +171,12 @@ v0.8.0은 아래 두 공개 자료의 **패턴만** 옵트인(opt-in, 기본 꺼
 | [UNTP Chain of Custody](https://untp.unece.org/docs/design-patterns/ChainOfCustody/) | custody 모델 구분(identity preservation부터 mass balance까지)과 provenanceCoverage 표기를 패턴으로 참고했습니다. 스키마는 가져오지 않았습니다. |
 | [ASTRA spec](https://github.com/astra-project/astra-spec) | decisions를 선언하고 이름 있는 universe로 묶는 방식을 판정 프로파일로 재구현했습니다. 입력이 바뀐 하류 결과를 stale로 표시하는 것도 같은 계열입니다. 스키마 자체는 가져오지 않았습니다. |
 | 혼합·질량 수지 추적성 연구 | 간선에 수량 분율을 붙이고, 혼합 지점의 해상도 손실과 미수집 단계에서의 포함 범위 붕괴를 표시하는 설계를 참고했습니다. |
+
+<a id="evidence-v0130"></a>
+## v0.13.0 증거 층위와 표 보고서
+
+다음 표는 [회귀 시험](../test/v130.test.cjs)의 설계 근거입니다. 외부 프로젝트를 런타임 의존성으로 설치하지 않으며, 코드는 가져오지 않았습니다.
+
+| 참고 자료 | 이번에 적용한 내용 |
+|---|---|
+| [axionMultiPhysics](https://github.com/bsafdi/axionMultiPhysics) | 검증 케이스가 무엇과 대조됐는지 층위로 구분하고 기록을 레지스트리로 관리하는 방식, 검사된 표와 표 보고서, 품질 게이트 실패를 명시적 상태로 분리하는 규율을 패턴으로 재구현했습니다. 유한요소 솔버와 물리 모델은 도메인이 달라 가져오지 않았습니다. BSD-3-Clause이며 코드 복사는 없습니다. |

@@ -3,7 +3,7 @@
 // Opt-in assurance layer (v0.10.0). Nothing here runs unless a caller asks:
 // the default validate/trace output stays byte-identical to v0.9.0.
 //
-// Three patterns, reimplemented locally:
+// Patterns, reimplemented locally:
 //  1. ASTRA-style conformance cases: each invalid document violates exactly
 //     one rule and declares the expected (error code, JSON Pointer) pair.
 //  2. FlashProve-style ruleset commitment: a validation receipt pins the
@@ -13,6 +13,10 @@
 //  3. SpannerCG-style blast radius: deterministic graph reachability with
 //     exact/estimated accuracy tiers, census exclusion and an output
 //     budget. No external graph service is involved.
+//  4. Evidence tiers (v0.13.0, after the verification-layer discipline in
+//     axionMultiPhysics): every conformance case names what its expectation
+//     was checked against, so a reader can tell a standard clause from a
+//     local policy fixture. The tier is provenance, not a strength grade.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -226,6 +230,63 @@ const CASES = [
     mutate: doc => { doc.epcisBody.eventList.push({ ...ev(doc), disposition: 'in_progress' }); } },
 ];
 
+// What each case's expectation was checked against (v0.13.0):
+//  standard-clause    the EPCIS 2.0.1 / CBV 2.0.0 text states the rule
+//  synthetic-fixture  a local profile or policy choice of this project
+//  external-reference an outside table or registry snapshot decides it
+// The planted-error tier lives in the planted registry, not in this suite:
+// those cases mutate the rules, not a document. See evidence.cjs.
+const EVIDENCE_TIERS = ['standard-clause', 'synthetic-fixture', 'planted-error', 'external-reference'];
+const CASE_TIERS = {
+  'unknown-bizstep': 'standard-clause',
+  'wrong-vocabulary-disposition': 'standard-clause',
+  'missing-bizstep': 'synthetic-fixture',
+  'unit-dimension-mismatch': 'external-reference',
+  'component-without-unit': 'standard-clause',
+  'unknown-event-type': 'standard-clause',
+  'duplicate-epc': 'synthetic-fixture',
+  'negative-quantity': 'standard-clause',
+  'lot-in-epclist': 'standard-clause',
+  'receiving-in-transit': 'synthetic-fixture',
+  'empty-bizstep': 'standard-clause',
+  'removed-bizstep': 'standard-clause',
+  'typed-urn-bizstep': 'standard-clause',
+  'minted-gs1-term': 'synthetic-fixture',
+  'prefix-into-gs1-namespace': 'synthetic-fixture',
+  'undeclared-prefix': 'standard-clause',
+  'unsupported-prefix': 'synthetic-fixture',
+  'curie-bizstep': 'synthetic-fixture',
+  'private-bizstep': 'synthetic-fixture',
+  'deprecated-disposition': 'standard-clause',
+  'legacy-voc-measurement': 'standard-clause',
+  'urn-measurement': 'synthetic-fixture',
+  'short-sscc': 'standard-clause',
+  'party-named-by-sgln': 'synthetic-fixture',
+  'opaque-event-id': 'standard-clause',
+  'inferred-current-completeness': 'standard-clause',
+  'verified-without-inspection': 'standard-clause',
+  'inferred-without-observation': 'standard-clause',
+  'aggregation-persistent-state': 'synthetic-fixture',
+  'deviation-without-mean': 'standard-clause',
+  'percentile-without-rank': 'standard-clause',
+  'unit-without-quantity': 'standard-clause',
+  'unreviewed-unit': 'external-reference',
+  'organism-and-substance': 'standard-clause',
+  'unregistered-substance': 'external-reference',
+  'unregistered-organism': 'external-reference',
+  'alert-without-value': 'standard-clause',
+  'invalid-creation-date': 'standard-clause',
+  'did-not-occur-with-correction': 'standard-clause',
+  'declaration-without-original': 'synthetic-fixture',
+  'missing-replacement': 'synthetic-fixture',
+  'event-id-reused': 'synthetic-fixture',
+};
+for (const c of CASES) {
+  if (!EVIDENCE_TIERS.includes(CASE_TIERS[c.id])) {
+    throw new Error('Conformance case without an evidence tier: ' + c.id);
+  }
+}
+
 function pointerOf(findingPath) {
   // documents[0].eventList[0].bizStep -> /epcisBody/eventList/0/bizStep
   // documents[0].creationDate -> /creationDate. A finding about the combined
@@ -242,7 +303,13 @@ function pointerOf(findingPath) {
 
 function conformanceCases() {
   return CASES.map(({ id, rule, expect, severity }) =>
-    ({ id, rule, expect, severity: severity || 'error' }));
+    ({ id, rule, expect, severity: severity || 'error', evidenceTier: CASE_TIERS[id] }));
+}
+
+function tierCounts(cases) {
+  const counts = Object.fromEntries(EVIDENCE_TIERS.map(tier => [tier, 0]));
+  for (const c of cases) counts[c.evidenceTier]++;
+  return counts;
 }
 
 function runConformance() {
@@ -258,7 +325,7 @@ function runConformance() {
       pointerOf(hits[0].path) === c.expect.pointer;
     // Single-rule isolation: no other finding of either severity.
     const isolated = hits.length === 1 && others.length === 0;
-    return { id: c.id, rule: c.rule, expect: c.expect, severity,
+    return { id: c.id, rule: c.rule, expect: c.expect, severity, evidenceTier: CASE_TIERS[c.id],
       actual: hits.map(f => ({ code: f.code, pointer: pointerOf(f.path) })),
       extraFindings: others.map(f => ({ severity: f.severity, code: f.code, pointer: pointerOf(f.path) })),
       pass: matched && isolated };
@@ -269,6 +336,7 @@ function runConformance() {
     baseValid: base.valid && base.errors === 0 && base.warnings === 0,
     cases: results.length,
     passed: results.filter(r => r.pass).length,
+    evidenceTiers: tierCounts(results),
     results,
   };
 }
@@ -551,7 +619,8 @@ function blastRadius(documents, options = {}) {
 }
 
 module.exports = {
-  conformanceCases, runConformance,
+  conformanceCases, runConformance, EVIDENCE_TIERS, tierCounts,
   rulesetCommitment, validationReceipt, verifyReceipt, openReceipt, digestOf, RECEIPT_LIMITS, RULE_FILES,
+  TERMS_DIGEST, UNIT_TABLE_DIGEST,
   blastRadius, identifierKind,
 };

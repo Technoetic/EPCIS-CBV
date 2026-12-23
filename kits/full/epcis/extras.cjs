@@ -18,6 +18,7 @@ const {
 } = require('./contracts.cjs');
 const { runConformance, validationReceipt, verifyReceipt, openReceipt, blastRadius } = require('./assurance.cjs');
 const { withdrawalImpact } = require('./withdrawal.cjs');
+const { evidenceCoverage, tableReport } = require('./evidence.cjs');
 const { weightedBlastRadius, judge, checkJudgment } = require('./lineage.cjs');
 
 function output(value) {
@@ -221,13 +222,25 @@ function numberOpt(opts, key) {
 
 function runContracts(args) {
   check(args.length > 0, 'contracts',
-    'use contracts lotCooccurrence|identifierRetirementChain|queryWindowDisclosure|sensorTraceAnomaly|lineageLeadTime|conformanceSuite|validationReceipt|verifyReceipt|withdrawalImpact|blastRadius|weightedBlastRadius|judgmentProfile|judgmentStaleness', 'InvalidInput');
+    'use contracts lotCooccurrence|identifierRetirementChain|queryWindowDisclosure|sensorTraceAnomaly|lineageLeadTime|conformanceSuite|validationReceipt|verifyReceipt|withdrawalImpact|blastRadius|weightedBlastRadius|judgmentProfile|judgmentStaleness|evidenceCoverage|tableReport', 'InvalidInput');
   const name = args[0], rest = args.slice(1);
   if (name === 'conformanceSuite') {
     parseArgs(rest, { bools: ['json'] });
     const result = runConformance();
     output(result);
     if (!result.baseValid || result.passed !== result.cases) process.exitCode = 2;
+    return;
+  }
+  if (name === 'evidenceCoverage') {
+    parseArgs(rest, { bools: ['json'] });
+    output(evidenceCoverage());
+    return;
+  }
+  if (name === 'tableReport') {
+    parseArgs(rest, { bools: ['json'] });
+    const result = tableReport();
+    output(result);
+    if (!result.ok) process.exitCode = 2;
     return;
   }
   if (name === 'validationReceipt') {
