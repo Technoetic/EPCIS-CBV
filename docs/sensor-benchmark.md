@@ -59,3 +59,11 @@ npm run --silent benchmark:sensor -- --input labeled.json > sensor-benchmark.jso
 기본 점수는 구간 안에서만 정규화하고 유클리드 또는 DTW 거리를 계산합니다. 구간마다 `minPoints`와 이웃 수 조건을 적용하고 경보 병합도 구간 안에서 끝냅니다. `series[].segments`에 구간의 길이, 상태와 창 수가 남습니다. 일부 구간이 충분해도 다른 구간은 `insufficient`일 수 있습니다. 모든 구간의 표본이 부족하면 상위 `insufficient`도 참입니다.
 
 선택 기능 `--score-axes`에서 분리된 시계열의 `axes.L`은 `null`입니다. 개별 구간과 이상 구간은 각 구간의 길이를 사용합니다. 보조 지표 `z`의 보정 분포에는 같은 호출의 여러 구간 또는 명시한 보정 표본이 들어갈 수 있습니다. 기본 점수와 경보에는 영향을 주지 않습니다. 이 합성 사례로 현장 오탐률을 추정할 수 없습니다.
+
+## v0.14.0 접두사 단조 FOCuS 온라인 탐지와 간격 가중 통계
+
+기존 k-NN 및 이동 중앙값/MAD 메서드의 임계값과 수치는 그대로 유지하면서, 인과형 온라인 변화점 탐지기 **`focus-online`**(Dilillo 외 `arXiv:2312.08817` Poisson-FOCuS 및 Romano 외 `arXiv:2102.07557` / JMLR 2023 Gaussian-FOCuS 패턴)과 불규칙 표본용 **`--interval-weighted`** 통계(`arXiv:1304.6616`)를 옵트인으로 추가했습니다.
+
+- **`focus-online`**: 초반 `warmup`(기본 6) 표본으로만 중앙값·MAD 기준선을 고정하고, 이후 매 시점마다 과거 정보만으로 2차 로그우도 상한 포락선(FOCuS)을 갱신하며 경보 후 즉시 재무장합니다. `benchmark-sensor.cjs`의 `focusPrefixMonotonicity` 블록은 holdout 12건의 모든 접두사 길이 `1..N-1`(총 420회)에서 소급 경보 생성·취소가 **0건**임을 검증합니다.
+- **합성 holdout 비교 (`focus-online`, 보정 임계값 10)**: 이탈 재현율 1.0000(4/4), 중앙 탐지 지연 0분, 경보 중첩 정밀도 0.4000(출하당 오경보 0.5000 — 주기적 제상 구간 `+2.3°C`가 기준선 대비 실제 평균 이동으로 감지됨). 제상 패턴 모델링은 범위 밖이며, 이 수치는 현장 성능이나 제품 적합성 판정이 아닙니다.
+- **`--interval-weighted`**: 사다리꼴 인접 시간 간격 가중치로 시간 가중 평균·표준편차·Kish 유효 표본 수(`effectiveSampleSize`)와 표본 불규칙도(`samplingIrregularity`)를 보고해 군집 표본 편향을 정량화합니다. 기본 k-NN 경보 집합에는 영향을 주지 않습니다.

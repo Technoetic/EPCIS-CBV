@@ -12,11 +12,19 @@
 // pin a local policy exactly, and a standard clause can still be read
 // wrongly; the label only says where the expectation came from.
 
+const fs = require('node:fs');
+const path = require('node:path');
+const { createHash } = require('node:crypto');
 const { conformanceCases, EVIDENCE_TIERS, tierCounts, TERMS_DIGEST, UNIT_TABLE_DIGEST } =
   require('./assurance.cjs');
 const catalog = require('./cbv/catalog.cjs');
 const terms = require('./cbv/terms.json');
 const unitTable = require('./cbv/unit-table.json');
+const unitConversions = require('./cbv/unit-conversions.json');
+
+const UNIT_CONVERSIONS_DIGEST = 'sha256:' + createHash('sha256')
+  .update(fs.readFileSync(path.join(__dirname, 'cbv/unit-conversions.json'), 'utf8').replace(/\r\n/g, '\n'))
+  .digest('hex');
 
 const TIER_MEANING = {
   'standard-clause': 'The EPCIS 2.0.1 / CBV 2.0.0 text states the rule.',
@@ -199,12 +207,94 @@ const TABLE_LIMITS = [
   'Measurements that share a dimension vector are not interchangeable. The verdict still needs the reviewed pair.',
 ];
 
+function unitConversionsReport(findings) {
+  const units = unitConversions.units || {};
+  const expectedByCode = new Map();
+  for (const [name, entry] of Object.entries(unitTable.measurements)) {
+    for (const code of entry.codes) {
+      if (!expectedByCode.has(code)) expectedByCode.set(code, { dimension: entry.dimension, measurements: new Set() });
+      expectedByCode.get(code).measurements.add(name);
+    }
+  }
+  if (!unitConversions.attribution?.license || !Array.isArray(unitConversions.attribution?.sources) ||
+      !unitConversions.attribution.sources.length) {
+    findings.push({ table: 'unitConversions', code: 'MissingAttribution',
+      detail: 'unit-conversions.json names no sources or license' });
+  }
+  const convCodes = Object.keys(units);
+  for (const code of expectedByCode.keys()) {
+    if (!Object.hasOwn(units, code)) {
+      findings.push({ table: 'unitConversions', code: 'MissingConversionCode', detail: code + ' missing from unit-conversions.json' });
+    }
+  }
+  const affineCodes = [];
+  for (const [code, entry] of Object.entries(units)) {
+    const expected = expectedByCode.get(code);
+    if (!expected) {
+      findings.push({ table: 'unitConversions', code: 'ExtraConversionCode', detail: code + ' is not in unit-table.json' });
+      continue;
+    }
+    if (entry.dimension !== expected.dimension) {
+      findings.push({ table: 'unitConversions', code: 'DimensionMismatch', detail: code + ' dimension disagrees with unit-table.json' });
+    }
+    const actualMeas = Array.isArray(entry.measurements) ? sorted(entry.measurements) : [];
+    const expectedMeas = sorted([...expected.measurements]);
+    if (actualMeas.length !== expectedMeas.length || actualMeas.some((m, idx) => m !== expectedMeas[idx])) {
+      findings.push({ table: 'unitConversions', code: 'MeasurementsMismatch', detail: code + ' measurements disagree with unit-table.json' });
+    }
+    const mult = Number(entry.multiplier);
+    const off = Number(entry.offset);
+    if (!Number.isFinite(mult) || mult <= 0) {
+      findings.push({ table: 'unitConversions', code: 'InvalidMultiplier', detail: code + ' has non-positive or non-finite multiplier' });
+    }
+    if (!Number.isFinite(off)) {
+      findings.push({ table: 'unitConversions', code: 'InvalidOffset', detail: code + ' has non-finite offset' });
+    }
+    if (entry.affine !== (entry.offset !== '0')) {
+      findings.push({ table: 'unitConversions', code: 'AffineFlagMismatch', detail: code + ' affine flag disagrees with offset' });
+    }
+    if (entry.affine) affineCodes.push(code);
+  }
+  const depD = unitConversions.deprecatedCodes?.D || [];
+  const depX = unitConversions.deprecatedCodes?.X || [];
+  const setD = new Set(depD);
+  const setX = new Set(depX);
+  if (setD.size !== depD.length) {
+    findings.push({ table: 'unitConversions', code: 'DuplicateDeprecatedCode', detail: 'deprecatedCodes.D repeats a code' });
+  }
+  if (setX.size !== depX.length) {
+    findings.push({ table: 'unitConversions', code: 'DuplicateDeprecatedCode', detail: 'deprecatedCodes.X repeats a code' });
+  }
+  for (const code of setD) {
+    if (setX.has(code)) {
+      findings.push({ table: 'unitConversions', code: 'DeprecatedStatusOverlap', detail: code + ' appears in both deprecatedCodes.D and deprecatedCodes.X' });
+    }
+  }
+  for (const code of [...depD, ...depX]) {
+    if (expectedByCode.has(code)) {
+      findings.push({ table: 'unitConversions', code: 'DeprecatedOverlap', detail: code + ' appears in both active unit-table and deprecatedCodes' });
+    }
+  }
+  return {
+    file: 'cbv/unit-conversions.json',
+    digest: UNIT_CONVERSIONS_DIGEST,
+    schema: unitConversions.schema,
+    version: unitConversions.version,
+    attribution: unitConversions.attribution,
+    codes: convCodes.length,
+    affineCodes: sorted(affineCodes),
+    deprecatedD: depD.length,
+    deprecatedX: depX.length,
+  };
+}
+
 function tableReport() {
   const findings = [];
   const report = {
     schema: 'epcis/table-report/1.0',
     terms: termsReport(findings),
     unitTable: unitTableReport(findings),
+    unitConversions: unitConversionsReport(findings),
     findings,
     limits: TABLE_LIMITS,
   };

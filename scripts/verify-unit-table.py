@@ -41,14 +41,28 @@ def verify(folder=None):
     rec = json.loads(read("rec20.jsonld", folder))["@graph"]
     codes = {r["rdf:value"] for r in rec if r.get("@type") == "uncefact:UNECERec20Code"
              and not r.get("uncefact:status")}
-    # Extract only two properties from the exact snapshot above. This is
-    # deliberately not a parser for arbitrary Turtle or a unit converter.
+    dep_d = sorted({r["rdf:value"] for r in rec if r.get("@type") == "uncefact:UNECERec20Code"
+                    and r.get("uncefact:status") == "D"})
+    dep_x = sorted({r["rdf:value"] for r in rec if r.get("@type") == "uncefact:UNECERec20Code"
+                    and r.get("uncefact:status") == "X"})
+    # Extract dimension vector, conversionMultiplier and conversionOffset from the
+    # exact snapshot above. This is deliberately not a parser for arbitrary Turtle.
+    ttl = read("VOCAB_QUDT-UNITS-ALL.ttl", folder)
     dimensions = {}
-    for block in re.split(r"(?m)^unit:", read("VOCAB_QUDT-UNITS-ALL.ttl", folder)):
+    qudt_factors = {}
+    for block in re.split(r"(?m)^unit:", ttl)[1:]:
+        uid = block.split()[0]
         vectors = re.findall(r"qudt:hasDimensionVector qkdv:([A-Za-z0-9_-]+)", block)
+        mults = re.findall(r"qudt:conversionMultiplier\s+([0-9eE.+\-]+)", block)
+        offs = re.findall(r"qudt:conversionOffset\s+([0-9eE.+\-]+)", block)
+        dim = vectors[0] if vectors else None
+        mult = mults[0] if mults else None
+        off = offs[0] if offs else "0"
         for code in re.findall(r'qudt:uneceCommonCode "([^"]+)"', block):
             dimensions.setdefault(code, set()).update(vectors)
+            qudt_factors.setdefault(code, []).append((uid, dim, mult, off))
     unique = set()
+    by_code_measurements = {}
     pairs = 0
     for name, row in rows.items():
         units = row["codes"]
@@ -58,9 +72,40 @@ def verify(folder=None):
             if code not in codes or dimensions.get(code) != {row["dimension"]}:
                 raise ValueError(f"Check the Rec 20 code and QUDT dimension of {name}/{code}")
             unique.add(code)
+            by_code_measurements.setdefault(code, set()).add(name)
             pairs += 1
+
+    # Verify companion unit-conversions.json (v0.14.0) against the same pinned files.
+    conv_path = ROOT / "unit-conversions.json"
+    if not conv_path.exists():
+        raise ValueError("Missing required companion table: unit-conversions.json")
+    conv_checked = 0
+    conv = json.loads(conv_path.read_bytes())
+    conv_units = conv.get("units", {})
+    if set(conv_units) != unique:
+        raise ValueError("unit-conversions.json must cover the exact same 112 reviewed codes as unit-table.json")
+    for code, entry in conv_units.items():
+        factors = qudt_factors.get(code, [])
+        triples = {(d, m, o) for _, d, m, o in factors}
+        if len(triples) != 1:
+            raise ValueError(f"Ambiguous QUDT conversion factors for {code}")
+        dim, mult, off = next(iter(triples))
+        expected_units = sorted({u for u, _, _, _ in factors})
+        expected_meas = sorted(by_code_measurements[code])
+        if (entry.get("dimension") != dim or entry.get("multiplier") != mult or
+                entry.get("offset") != off or entry.get("affine") != (off != "0") or
+                entry.get("qudtUnits") != expected_units or entry.get("measurements") != expected_meas):
+            raise ValueError(f"unit-conversions.json mismatch against pinned QUDT for {code}")
+        conv_checked += 1
+    dep_block = conv.get("deprecatedCodes", {})
+    if dep_block.get("D") != dep_d or dep_block.get("X") != dep_x:
+        raise ValueError("unit-conversions.json deprecatedCodes must match pinned rec20.jsonld status D and X")
+    if (set(dep_d) | set(dep_x)) & unique:
+        raise ValueError("Deprecated or deleted Rec 20 code overlaps with active unit-table.json")
+
     return dict(version=table["version"], measurements=len(rows), codes=len(unique), pairs=pairs,
-                scope="Code existence and dimensions only. Semantic pair selection is local.")
+                conversions=conv_checked, deprecatedD=len(dep_d), deprecatedX=len(dep_x),
+                scope="Code existence, QUDT dimensions, conversion factors and Rec 20 status D/X. Semantic pair selection is local.")
 
 
 if __name__ == "__main__":

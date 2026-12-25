@@ -20,6 +20,13 @@ const { runConformance, validationReceipt, verifyReceipt, openReceipt, blastRadi
 const { withdrawalImpact } = require('./withdrawal.cjs');
 const { evidenceCoverage, tableReport } = require('./evidence.cjs');
 const { weightedBlastRadius, judge, checkJudgment } = require('./lineage.cjs');
+const { readKeyFile, signDataIntegrity, verifyDataIntegrity } = require('./signing.cjs');
+const {
+  createTransparencyLog, transparencyReceipt, verifyTransparencyReceipt,
+  transparencyConsistencyProof, verifyTransparencyConsistency,
+} = require('./transparency.cjs');
+const { auditUnitCodes, auditDocumentUnits, convertUnit } = require('./cbv/unit-convert.cjs');
+const { statusBasis } = require('./basis.cjs');
 
 function output(value) {
   console.log(JSON.stringify(value, null, 2));
@@ -144,13 +151,42 @@ function runFold(args) {
   if (folded.unresolved.length || folded.absentOriginals.length) process.exitCode = 2;
 }
 
+function signingOptions(opts) {
+  if (opts['sign-key'] === undefined) {
+    check(opts['verification-method'] === undefined && opts.created === undefined && opts['proof-purpose'] === undefined,
+      'sign-key', '--verification-method, --created and --proof-purpose require --sign-key', 'InvalidInput');
+    return {};
+  }
+  check(opts['verification-method'], 'verification-method', 'supply --verification-method <URI> with --sign-key', 'InvalidInput');
+  return {
+    signKey: readKeyFile(opts['sign-key'], 'private'),
+    verificationMethod: opts['verification-method'],
+    ...(opts.created !== undefined ? { created: opts.created } : {}),
+    ...(opts['proof-purpose'] !== undefined ? { proofPurpose: opts['proof-purpose'] } : {}),
+  };
+}
+
+function verifyKeyOptions(opts) {
+  if (opts['verify-key'] === undefined) {
+    check(opts['verification-method'] === undefined && opts['proof-purpose'] === undefined,
+      'verify-key', '--verification-method and --proof-purpose require --verify-key', 'InvalidInput');
+    return {};
+  }
+  return {
+    verifyKey: readKeyFile(opts['verify-key'], 'public'),
+    ...(opts['proof-purpose'] !== undefined ? { expectedProofPurpose: opts['proof-purpose'] } : {}),
+    ...(opts['verification-method'] !== undefined ? { expectedVerificationMethod: opts['verification-method'] } : {}),
+  };
+}
+
 function runDte(args) {
   check(args.length > 0, 'dte', 'use dte wrap|verify|mask|prove', 'InvalidInput');
   const sub = args[0];
   const rest = args.slice(1);
   if (sub === 'wrap') {
     const { opts, reps } = parseArgs(rest, {
-      values: ['file', 'id', 'issuer', 'issuer-name', 'valid-from', 'valid-until', 'name', 'untp-context'],
+      values: ['file', 'id', 'issuer', 'issuer-name', 'valid-from', 'valid-until', 'name', 'untp-context',
+        'sign-key', 'verification-method', 'created', 'proof-purpose'],
       bools: ['json', 'budget-milestones'], repeat: ['file'],
     });
     check(reps.file && reps.file.length, 'file', 'supply 1..16 EPCIS documents', 'InvalidInput');
@@ -163,13 +199,15 @@ function runDte(args) {
       name: opts.name, validFrom: opts['valid-from'], validUntil: opts['valid-until'],
       untpContext: opts['untp-context'],
       ...(opts['budget-milestones'] ? { budgetMilestones: true } : {}),
+      ...signingOptions(opts),
     });
     output(credential);
     return;
   }
   if (sub === 'verify') {
     const { opts, reps } = parseArgs(rest, {
-      values: ['file', 'source'], bools: ['json', 'envelope', 'budget-milestones'], repeat: ['file', 'source'],
+      values: ['file', 'source', 'verify-key', 'verification-method', 'proof-purpose'],
+      bools: ['json', 'envelope', 'budget-milestones'], repeat: ['file', 'source'],
     });
     const files = reps.file || [];
     readFiles(files, 1, 1);
@@ -177,7 +215,8 @@ function runDte(args) {
     const sourceDocs = reps.source && reps.source.length ? readFiles(reps.source).map(x => x.doc) : undefined;
     const report = verifyDte(credential, { ...(sourceDocs ? { documents: sourceDocs } : {}),
       ...(opts.envelope ? { envelope: 'source-advisory' } : {}),
-      ...(opts['budget-milestones'] ? { budgetMilestones: true } : {}) });
+      ...(opts['budget-milestones'] ? { budgetMilestones: true } : {}),
+      ...verifyKeyOptions(opts) });
     output(report);
     if (!report.valid && !(report.summary && report.summary.valid)) process.exitCode = 2;
     return;
@@ -215,6 +254,7 @@ function runDte(args) {
 
 function numberOpt(opts, key) {
   if (opts[key] === undefined) return undefined;
+  check(typeof opts[key] === 'string' && opts[key].trim().length > 0, key, 'expected a number', 'InvalidInput');
   const n = Number(opts[key]);
   check(Number.isFinite(n), key, 'expected a number', 'InvalidInput');
   return n;
@@ -222,7 +262,7 @@ function numberOpt(opts, key) {
 
 function runContracts(args) {
   check(args.length > 0, 'contracts',
-    'use contracts lotCooccurrence|identifierRetirementChain|queryWindowDisclosure|sensorTraceAnomaly|lineageLeadTime|conformanceSuite|validationReceipt|verifyReceipt|withdrawalImpact|blastRadius|weightedBlastRadius|judgmentProfile|judgmentStaleness|evidenceCoverage|tableReport', 'InvalidInput');
+    'use contracts lotCooccurrence|identifierRetirementChain|queryWindowDisclosure|sensorTraceAnomaly|lineageLeadTime|conformanceSuite|validationReceipt|verifyReceipt|withdrawalImpact|blastRadius|weightedBlastRadius|judgmentProfile|judgmentStaleness|evidenceCoverage|tableReport|signArtifact|verifyArtifact|transparencyLog|transparencyReceipt|transparencyConsistency|verifyTransparency|convertUnit|auditUnit|statusBasis', 'InvalidInput');
   const name = args[0], rest = args.slice(1);
   if (name === 'conformanceSuite') {
     parseArgs(rest, { bools: ['json'] });
@@ -245,25 +285,181 @@ function runContracts(args) {
   }
   if (name === 'validationReceipt') {
     const { opts, reps } = parseArgs(rest, {
-      values: ['file', 'profile'], bools: ['json', 'mask'], repeat: ['file'],
+      values: ['file', 'profile', 'sign-key', 'verification-method', 'created', 'proof-purpose'],
+      bools: ['json', 'mask'], repeat: ['file'],
     });
     const docs = readFiles(reps.file || []).map(x => x.doc);
     const result = validationReceipt(docs, opts.profile || 'compliant',
-      { ...(opts.mask ? { mask: true } : {}) });
+      { ...(opts.mask ? { mask: true } : {}), ...signingOptions(opts) });
     console.log(receiptText(result));
     if (!result.valid) process.exitCode = 2;
     return;
   }
   if (name === 'verifyReceipt') {
     const { opts, reps } = parseArgs(rest, {
-      values: ['receipt', 'file'], bools: ['json', 'allow-legacy'], repeat: ['file'],
+      values: ['receipt', 'file', 'verify-key', 'verification-method', 'proof-purpose'],
+      bools: ['json', 'allow-legacy'], repeat: ['file'],
     });
     check(opts.receipt, 'receipt', 'supply --receipt <receipt.json>', 'InvalidInput');
     const documents = reps.file ? readFiles(reps.file).map(x => x.doc) : undefined;
     const result = verifyReceipt(readReceipt(opts.receipt), {},
-      { ...(documents ? { documents } : {}), ...(opts['allow-legacy'] ? { allowLegacy: true } : {}) });
+      { ...(documents ? { documents } : {}), ...(opts['allow-legacy'] ? { allowLegacy: true } : {}),
+        ...verifyKeyOptions(opts) });
     output(result);
     if (!result.valid) process.exitCode = 2;
+    return;
+  }
+  if (name === 'signArtifact') {
+    const { opts } = parseArgs(rest, {
+      values: ['file', 'sign-key', 'verification-method', 'created', 'proof-purpose'],
+      bools: ['json'],
+    });
+    check(opts.file, 'file', 'supply --file <artifact.json>', 'InvalidInput');
+    check(opts['sign-key'], 'sign-key', 'supply --sign-key <key.pem|jwk>', 'InvalidInput');
+    const artifact = readReceipt(opts.file);
+    output(signDataIntegrity(artifact, signingOptions(opts)));
+    return;
+  }
+  if (name === 'verifyArtifact') {
+    const { opts } = parseArgs(rest, {
+      values: ['file', 'verify-key', 'verification-method', 'proof-purpose'],
+      bools: ['json'],
+    });
+    check(opts.file, 'file', 'supply --file <signed.json>', 'InvalidInput');
+    check(opts['verify-key'], 'verify-key', 'supply --verify-key <pub.pem|jwk>', 'InvalidInput');
+    const artifact = readReceipt(opts.file);
+    const result = verifyDataIntegrity(artifact, verifyKeyOptions(opts));
+    output(result);
+    if (!result.verified) process.exitCode = 2;
+    return;
+  }
+  if (name === 'transparencyLog') {
+    const { opts, reps } = parseArgs(rest, {
+      values: ['file', 'existing-log', 'timestamp', 'sign-key', 'verification-method', 'created', 'proof-purpose'],
+      bools: ['json'], repeat: ['file'],
+    });
+    const files = reps.file || [];
+    check(files.length > 0 || opts['existing-log'] !== undefined, 'file', 'supply at least one --file or --existing-log', 'InvalidInput');
+    check(files.length <= 256, 'file', 'supply at most 256 artifacts per call', 'InvalidInput');
+    const artifacts = files.map(readReceipt);
+    const existingLog = opts['existing-log'] !== undefined ? readReceipt(opts['existing-log']) : undefined;
+    output(createTransparencyLog(artifacts, {
+      ...(existingLog !== undefined ? { existingLog } : {}),
+      ...(opts.timestamp !== undefined ? { timestamp: opts.timestamp } : {}),
+      ...signingOptions(opts),
+    }));
+    return;
+  }
+  if (name === 'transparencyReceipt') {
+    const { opts } = parseArgs(rest, {
+      values: ['log', 'index'], bools: ['json'],
+    });
+    check(opts.log, 'log', 'supply --log <log.json>', 'InvalidInput');
+    const index = numberOpt(opts, 'index');
+    check(index !== undefined, 'index', 'supply --index <N>', 'InvalidInput');
+    output(transparencyReceipt(readReceipt(opts.log), index));
+    return;
+  }
+  if (name === 'transparencyConsistency') {
+    const { opts } = parseArgs(rest, {
+      values: ['log', 'old-size'], bools: ['json'],
+    });
+    check(opts.log, 'log', 'supply --log <log.json>', 'InvalidInput');
+    const oldSize = numberOpt(opts, 'old-size');
+    check(oldSize !== undefined, 'old-size', 'supply --old-size <M>', 'InvalidInput');
+    output(transparencyConsistencyProof(readReceipt(opts.log), oldSize));
+    return;
+  }
+  if (name === 'verifyTransparency') {
+    const { opts } = parseArgs(rest, {
+      values: ['entry', 'receipt', 'verify-key', 'verification-method', 'proof-purpose',
+        'consistency', 'old-size', 'old-root', 'new-size', 'new-root'],
+      bools: ['json'],
+    });
+    const inclusionMode = opts.entry !== undefined || opts.receipt !== undefined;
+    const consistencyMode = opts.consistency !== undefined;
+    check(inclusionMode !== consistencyMode, 'verifyTransparency',
+      'use either --entry + --receipt or --consistency + --old-size/--old-root/--new-size/--new-root', 'InvalidInput');
+    if (inclusionMode) {
+      check(opts['old-size'] === undefined && opts['old-root'] === undefined &&
+        opts['new-size'] === undefined && opts['new-root'] === undefined,
+        'verifyTransparency', '--old-size/--old-root/--new-size/--new-root require --consistency', 'InvalidInput');
+      check(opts.entry && opts.receipt, 'verifyTransparency', 'supply both --entry and --receipt', 'InvalidInput');
+      const result = verifyTransparencyReceipt(readReceipt(opts.entry), readReceipt(opts.receipt),
+        verifyKeyOptions(opts));
+      output(result);
+      if (!result.valid) process.exitCode = 2;
+      return;
+    }
+    check(opts['verify-key'] === undefined && opts['verification-method'] === undefined &&
+      opts['proof-purpose'] === undefined,
+      'verifyTransparency', '--verify-key, --verification-method and --proof-purpose are only valid with --entry + --receipt', 'InvalidInput');
+    const oldSize = numberOpt(opts, 'old-size');
+    const newSize = numberOpt(opts, 'new-size');
+    check(oldSize !== undefined && newSize !== undefined && opts['old-root'] && opts['new-root'],
+      'verifyTransparency', 'supply --consistency, --old-size, --old-root, --new-size and --new-root', 'InvalidInput');
+    const result = verifyTransparencyConsistency(oldSize, opts['old-root'], newSize, opts['new-root'],
+      readReceipt(opts.consistency));
+    output(result);
+    if (!result.valid) process.exitCode = 2;
+    return;
+  }
+  if (name === 'convertUnit') {
+    const { opts } = parseArgs(rest, {
+      values: ['value', 'from', 'to', 'measurement'],
+      bools: ['json', 'no-affine'],
+    });
+    const value = numberOpt(opts, 'value');
+    check(value !== undefined && opts.from && opts.to, 'convertUnit',
+      'supply --value, --from and --to', 'InvalidInput');
+    try {
+      output(convertUnit(value, opts.from, opts.to, {
+        ...(opts.measurement !== undefined ? { measurement: opts.measurement } : {}),
+        ...(opts['no-affine'] ? { allowAffine: false } : {}),
+      }));
+    } catch (e) {
+      if (!(e instanceof ProfileError)) throw e;
+      if (['DEPRECATED_UNIT', 'UNKNOWN_UNIT', 'INCOMPATIBLE_DIMENSION',
+        'INCOMPATIBLE_MEASUREMENT', 'AFFINE_RATIO_DISALLOWED'].includes(e.code)) {
+        output({ ok: false, code: e.code, reason: e.reason || e.message });
+        process.exitCode = 2;
+        return;
+      }
+      throw e;
+    }
+    return;
+  }
+  if (name === 'auditUnit') {
+    const { opts, reps } = parseArgs(rest, {
+      values: ['code', 'file'], bools: ['json'], repeat: ['code', 'file'],
+    });
+    const hasCodes = reps.code && reps.code.length > 0;
+    const hasFiles = reps.file && reps.file.length > 0;
+    check(hasCodes !== hasFiles, 'auditUnit', 'supply either --code or --file, not both', 'InvalidInput');
+    if (hasCodes) {
+      const result = auditUnitCodes(reps.code);
+      output(result);
+      if (!result.ok) process.exitCode = 2;
+      return;
+    }
+    const result = auditDocumentUnits(readFiles(reps.file).map(x => x.doc));
+    output(result);
+    if (!result.ok) process.exitCode = 2;
+    return;
+  }
+  if (name === 'statusBasis') {
+    const { opts, reps } = parseArgs(rest, {
+      values: ['file', 'root', 'at', 'as-of-record-time'],
+      bools: ['json', 'no-retracted'], repeat: ['file'],
+    });
+    check(opts.root, 'root', 'supply --root <URI>', 'InvalidInput');
+    const docs = readFiles(reps.file || []).map(x => x.doc);
+    output(statusBasis(docs, {
+      root: opts.root,
+      ...(opts.at !== undefined ? { at: opts.at } : {}),
+      ...(opts['as-of-record-time'] !== undefined ? { recordTime: opts['as-of-record-time'] } : {}),
+      ...(opts['no-retracted'] ? { includeRetracted: false } : {}),
+    }));
     return;
   }
   if (name === 'withdrawalImpact') {
@@ -305,7 +501,7 @@ function runContracts(args) {
   if (name === 'weightedBlastRadius') {
     const { opts, reps } = parseArgs(rest, {
       values: ['file', 'root', 'budget', 'exclude', 'tolerance', 'max-depth'],
-      bools: ['json'], repeat: ['file', 'exclude'],
+      bools: ['json', 'convert-units'], repeat: ['file', 'exclude'],
     });
     check(opts.root, 'root', 'supply --root <URI>', 'InvalidInput');
     const docs = readFiles(reps.file || []).map(x => x.doc);
@@ -316,12 +512,14 @@ function runContracts(args) {
       ...(budget !== undefined ? { budget } : {}),
       ...(tolerance !== undefined ? { tolerance } : {}),
       ...(maxDepth !== undefined ? { maxDepth } : {}),
+      ...(opts['convert-units'] ? { convertUnits: true } : {}),
       ...(reps.exclude?.length ? { exclude: reps.exclude } : {}) }));
     return;
   }
   if (name === 'judgmentProfile') {
     const { opts, reps } = parseArgs(rest, {
-      values: ['file', 'root', 'profile', 'profile-file', 'budget', 'exclude'],
+      values: ['file', 'root', 'profile', 'profile-file', 'budget', 'exclude',
+        'sign-key', 'verification-method', 'created', 'proof-purpose'],
       bools: ['json'], repeat: ['file', 'exclude'],
     });
     check(opts.root, 'root', 'supply --root <URI>', 'InvalidInput');
@@ -332,17 +530,19 @@ function runContracts(args) {
     output(judge(docs, { root: opts.root,
       profile: opts['profile-file'] ? readJSON(opts['profile-file']) : opts.profile || 'baseline',
       ...(budget !== undefined ? { budget } : {}),
-      ...(reps.exclude?.length ? { exclude: reps.exclude } : {}) }));
+      ...(reps.exclude?.length ? { exclude: reps.exclude } : {}),
+      ...signingOptions(opts) }));
     return;
   }
   if (name === 'judgmentStaleness') {
     const { opts, reps } = parseArgs(rest, {
-      values: ['judgment', 'file'], bools: ['json'], repeat: ['file'],
+      values: ['judgment', 'file', 'verify-key', 'verification-method', 'proof-purpose'],
+      bools: ['json'], repeat: ['file'],
     });
     check(opts.judgment, 'judgment', 'supply --judgment <judgment.json>', 'InvalidInput');
     const documents = reps.file ? readFiles(reps.file).map(x => x.doc) : undefined;
     const result = checkJudgment(readJSON(opts.judgment),
-      { ...(documents ? { documents } : {}) });
+      { ...(documents ? { documents } : {}), ...verifyKeyOptions(opts) });
     output(result);
     if (result.status !== 'current') process.exitCode = 2;
     return;
@@ -443,14 +643,15 @@ function runContracts(args) {
     const { opts, reps } = parseArgs(rest, {
       values: ['file', 'root', 'ge-event-time', 'lt-event-time', 'window-size', 'step', 'k',
         'distance', 'normalize', 'min-points', 'threshold', 'time-gap-factor', 'at', 'as-of-record-time',
-        'score-band-high', 'score-band-medium', 'calibration'],
-      bools: ['json', 'classify', 'score-axes', 'content-key-order', 'envelope'], repeat: ['file'],
+        'score-band-high', 'score-band-medium', 'calibration', 'method', 'warmup', 'min-shift', 'scale-floor'],
+      bools: ['json', 'classify', 'score-axes', 'content-key-order', 'envelope', 'interval-weighted'], repeat: ['file'],
     });
     const docs = readFiles(reps.file || []).map(x => x.doc);
     const window = (opts['ge-event-time'] || opts['lt-event-time'])
       ? { ge: opts['ge-event-time'], lt: opts['lt-event-time'] } : undefined;
     const numeric = {};
-    for (const key of ['window-size', 'step', 'k', 'min-points', 'threshold', 'time-gap-factor']) {
+    for (const key of ['window-size', 'step', 'k', 'min-points', 'threshold', 'time-gap-factor',
+      'warmup', 'min-shift', 'scale-floor']) {
       const v = numberOpt(opts, key);
       if (v !== undefined) numeric[key.replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = v;
     }
@@ -462,9 +663,11 @@ function runContracts(args) {
     const result = sensorTraceAnomaly(docs, {
       root: opts.root, window,
       distance: opts.distance, normalize: opts.normalize,
+      ...(opts.method !== undefined ? { method: opts.method } : {}),
       ...numeric,
       ...(opts.classify ? { classify: true } : {}),
       ...(opts['score-axes'] ? { scoreAxes: true } : {}),
+      ...(opts['interval-weighted'] ? { intervalWeighted: true } : {}),
       ...(scoreBands !== undefined ? { scoreBands } : {}),
       ...(calibration !== undefined ? { calibration } : {}),
       ...(opts['content-key-order'] ? { contentKeyOrder: true } : {}),

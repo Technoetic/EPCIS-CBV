@@ -11,6 +11,7 @@ const { lookup, entries, groups } = require('./cbv/catalog.cjs');
 const { inspectIdentifier, toDigitalLink } = require('./digitallink.cjs');
 const { canonicalJson } = require('./dte.cjs');
 const { contentKey } = require('./hash.cjs');
+const { focusOnlineDetect, intervalWeightedStatistics } = require('./sensor-focus.cjs');
 
 const COOCCURRENCE_CAVEAT =
   'Co-occurrence is not proof of causation or contamination; zero co-occurrences do not establish safety.';
@@ -919,14 +920,20 @@ function shortComponent(value) {
 }
 
 function sensorTraceAnomaly(documents, options = {}) {
+  const method = options.method === undefined ? 'knn' : options.method;
+  check(['knn', 'focus-online'].includes(method), 'method', 'expected knn or focus-online', 'InvalidInput');
+  const intervalWeighted = options.intervalWeighted === true;
   const windowSize = options.windowSize === undefined ? 4 : Number(options.windowSize);
   const step = options.step === undefined ? 1 : Number(options.step);
   const k = options.k === undefined ? 2 : Number(options.k);
   const excludeOverlappingNeighbors = options.excludeOverlappingNeighbors === true;
   const distanceName = options.distance || 'euclidean';
   const normalize = options.normalize || 'zscore';
-  const threshold = options.threshold === undefined ? 2.5 : Number(options.threshold);
+  const threshold = options.threshold === undefined ? (method === 'focus-online' ? 15 : 2.5) : Number(options.threshold);
   const timeGapFactor = options.timeGapFactor === undefined ? 3 : Number(options.timeGapFactor);
+  const warmup = options.warmup === undefined ? 6 : Number(options.warmup);
+  const minShift = options.minShift === undefined ? 1.5 : Number(options.minShift);
+  const scaleFloor = options.scaleFloor === undefined ? 0.25 : Number(options.scaleFloor);
   const classify = options.classify === true;
   const scoreAxes = options.scoreAxes === true;
   const contentKeyOrder = options.contentKeyOrder === true;
@@ -936,14 +943,25 @@ function sensorTraceAnomaly(documents, options = {}) {
   check(Number.isSafeInteger(k) && k >= 1, 'k', 'expected an integer >= 1', 'InvalidInput');
   check(['euclidean', 'dtw'].includes(distanceName), 'distance', 'expected euclidean or dtw', 'InvalidInput');
   check(['zscore', 'none'].includes(normalize), 'normalize', 'expected zscore or none', 'InvalidInput');
+  if (method === 'focus-online') {
+    check(!scoreAxes, 'scoreAxes', 'scoreAxes is only supported with method knn', 'InvalidInput');
+    check(Number.isSafeInteger(warmup) && warmup >= 3, 'warmup', 'expected an integer >= 3', 'InvalidInput');
+    check(Number.isFinite(minShift) && minShift >= 0, 'minShift', 'expected a non-negative number', 'InvalidInput');
+    check(Number.isFinite(scaleFloor) && scaleFloor > 0, 'scaleFloor', 'expected a positive number', 'InvalidInput');
+  } else {
+    check(options.warmup === undefined && options.minShift === undefined && options.scaleFloor === undefined,
+      'method', 'warmup, minShift and scaleFloor require method focus-online', 'InvalidInput');
+  }
   if (scoreAxes && scoreBands !== undefined) {
     check(scoreBands !== null && typeof scoreBands === 'object' && !Array.isArray(scoreBands) &&
       Number.isFinite(scoreBands.high) && Number.isFinite(scoreBands.medium) &&
       scoreBands.high >= scoreBands.medium, 'scoreBands', 'expected { high, medium } with high >= medium', 'InvalidInput');
   }
   const minPoints = options.minPoints === undefined ? windowSize + k : Number(options.minPoints);
-  check(Number.isSafeInteger(minPoints) && minPoints >= windowSize + k, 'minPoints',
-    'expected minPoints >= windowSize + k', 'InvalidInput');
+  if (method !== 'focus-online') {
+    check(Number.isSafeInteger(minPoints) && minPoints >= windowSize + k, 'minPoints',
+      'expected minPoints >= windowSize + k', 'InvalidInput');
+  }
   check(Number.isFinite(threshold) && threshold > 0, 'threshold', 'expected a positive number', 'InvalidInput');
   check(Number.isFinite(timeGapFactor) && timeGapFactor > 0, 'timeGapFactor', 'expected a positive number', 'InvalidInput');
 
@@ -1114,6 +1132,54 @@ function sensorTraceAnomaly(documents, options = {}) {
       a.sensorReportIndex - b.sensorReportIndex);
     const gapAllowed = !unitGapKeys.has(series.baseKey);
     const ordered = points.every((p, i) => !i || p.t > points[i - 1].t);
+    if (method === 'focus-online') {
+      let focusResult = { scored: false, baseline: null, intervals: [], causalTimeGaps: [] };
+      if (ordered && gapAllowed) {
+        focusResult = focusOnlineDetect(points, { warmup, threshold, minShift, scaleFloor, timeGapFactor });
+        for (const gap of focusResult.causalTimeGaps) {
+          anomalies.push({
+            key,
+            interval: { start: gap.startT, end: gap.endT },
+            score: gap.ratio,
+            kthDistance: null,
+            nearestEventIDs: [],
+            reason: 'TIME_GAP',
+            evidenceEventIDs: gap.evidenceEventIDs,
+            ...(classify ? { class: 'data_gap' } : {}),
+          });
+        }
+        for (const item of focusResult.intervals) {
+          anomalies.push({
+            key,
+            interval: { start: item.startT, end: item.endT },
+            score: item.score,
+            kthDistance: null,
+            nearestEventIDs: [],
+            direction: item.direction,
+            reason: 'FOCUS_CHANGEPOINT',
+            evidenceEventIDs: item.evidenceEventIDs,
+            ...(classify ? { class: 'deviation' } : {}),
+          });
+        }
+      }
+      const scored = focusResult.scored;
+      const status = !ordered ? 'unordered' : (!scored && (gapAllowed || points.length <= warmup)) ? 'insufficient' : 'ok';
+      const output = {
+        key,
+        eventIDs: [...new Set(points.map(p => p.eventID))].sort(),
+        points: points.map(p => ({
+          t: p.tRaw, value: p.value, eventID: p.eventID,
+          sensorElementIndex: p.sensorElementIndex, sensorReportIndex: p.sensorReportIndex,
+        })),
+        status, scored,
+        ...(focusResult.baseline ? { baseline: focusResult.baseline } : {}),
+        ...(intervalWeighted && ordered ? { intervalStats: intervalWeightedStatistics(points, { timeGapFactor }) } : {}),
+        ...(status === 'insufficient' ? { insufficient: true } : {}),
+        ...(classify ? { class: scored ? 'scored' : 'data_gap' } : {}),
+      };
+      seriesOut.push(output);
+      continue;
+    }
     const cuts = [0];
     if (ordered && gapAllowed) {
       // Time gap anomalies are independent of the k-NN feature vectors.
@@ -1154,7 +1220,8 @@ function sensorTraceAnomaly(documents, options = {}) {
       scoredCount += data.windowInfo.length;
       const segment = { start: part[0].tRaw, end: part.at(-1).tRaw, points: part.length,
         windows: data.windows, scoredWindows: data.windowInfo.length,
-        status: data.windowInfo.length ? 'ok' : 'insufficient' };
+        status: data.windowInfo.length ? 'ok' : 'insufficient',
+        ...(intervalWeighted && ordered ? { intervalStats: intervalWeightedStatistics(part, { timeGapFactor }) } : {}) };
       segments.push(segment);
       data.target = segment;
       axesData.push(data);
@@ -1170,6 +1237,7 @@ function sensorTraceAnomaly(documents, options = {}) {
         sensorElementIndex: p.sensorElementIndex, sensorReportIndex: p.sensorReportIndex,
       })),
       status, scored,
+      ...(intervalWeighted && ordered ? { intervalStats: intervalWeightedStatistics(points, { timeGapFactor }) } : {}),
       ...(status === 'insufficient' ? { insufficient: true } : {}),
       ...(classify ? { class: scored ? 'scored' : 'data_gap' } : {}),
     };
@@ -1315,14 +1383,23 @@ function sensorTraceAnomaly(documents, options = {}) {
   }
 
   const anyScored = seriesOut.some(s => s.scored);
+  const focusPrefixMonotonic = method === 'focus-online'
+    ? (seriesOut.length > 0 && seriesOut.every(s => s.status !== 'unordered') && unitGapKeys.size === 0)
+    : undefined;
+  const parameters = method === 'focus-online'
+    ? { method, warmup, minShift, scaleFloor, threshold, timeGapFactor,
+        ...(intervalWeighted ? { intervalWeighted: true } : {}) }
+    : { windowSize, step, k, distance: distanceName, normalize, minPoints, threshold, timeGapFactor,
+        ...(intervalWeighted ? { intervalWeighted: true } : {}),
+        ...(scoreAxes ? { scoreAxes: { enabled: true, L: seriesOut.some(row => row.segments) ? 'contiguous segment length' : 'series.points.length',
+          calibrationSamples: calibrationSampleCount, calibrated: axesCalibrated,
+          scoreBands: scoreBands ?? null } } : {}) };
   const base = {
     schema: 'epcis/sensor-trace-anomaly/1.0',
     caveat: SENSOR_CAVEAT,
     insufficient: !anyScored,
-    parameters: { windowSize, step, k, distance: distanceName, normalize, minPoints, threshold, timeGapFactor,
-      ...(scoreAxes ? { scoreAxes: { enabled: true, L: seriesOut.some(row => row.segments) ? 'contiguous segment length' : 'series.points.length',
-        calibrationSamples: calibrationSampleCount, calibrated: axesCalibrated,
-        scoreBands: scoreBands ?? null } } : {}) },
+    parameters,
+    ...(method === 'focus-online' ? { prefixMonotonic: focusPrefixMonotonic } : {}),
     series: seriesOut,
     anomalies,
     ...(classification ? { classification } : {}),
@@ -1333,7 +1410,9 @@ function sensorTraceAnomaly(documents, options = {}) {
       ],
       eventWindow: window?.raw ?? null,
       effective: true,
-      limits: { windowSize, step, k, minPoints },
+      limits: method === 'focus-online'
+        ? { warmup, minShift, scaleFloor, threshold, timeGapFactor }
+        : { windowSize, step, k, minPoints },
       truncated: false,
       appliedBy: 'cli',
       warnings: h.unresolved?.length ? [{ code: 'UNRESOLVED_CORRECTIONS', eventIDs: h.unresolved }] : [],

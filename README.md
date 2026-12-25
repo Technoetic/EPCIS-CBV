@@ -1,7 +1,7 @@
 # EPCIS & CBV
 
 <div align="center">
-  <a href="https://github.com/Technoetic/EPCIS-CBV/releases/tag/v0.13.0"><img src="docs/art/badge-release.svg" alt="릴리스 v0.13.0"></a>
+  <a href="https://github.com/Technoetic/EPCIS-CBV/releases/tag/v0.14.0"><img src="docs/art/badge-release.svg" alt="릴리스 v0.14.0"></a>
   <a href="docs/pg17-adaptation.md"><img src="docs/art/badge-pg17.svg" alt="PostgreSQL 17 네이티브"></a>
   <a href="docs/controls.md"><img src="docs/art/badge-controls.svg" alt="24개 정적 통제 항목"></a>
   <a href="#profiles"><img src="docs/art/badge-profiles.svg" alt="Full 14개 및 Lite 3개 핵심 테이블 프로파일"></a>
@@ -20,7 +20,7 @@
 | 다섯 가지 사건 수집·조회, 출하와 정정 이력 재현 | [epcis](skills/epcis/SKILL.md) | `node scripts/epcis.cjs demo` |
 | 제조 이력 데이터베이스 24개 통제 점검 | [traceability](skills/traceability/SKILL.md) | `node scripts/epcis.cjs check --project kits/full --profile full` |
 
-**EPCIS & CBV v0.13.0**의 저장소는 [Technoetic/EPCIS-CBV](https://github.com/Technoetic/EPCIS-CBV)입니다. Antigravity CLI, Claude Code, Codex의 설치 ID와 CLI 명령은 `epcis`입니다. PostgreSQL 17 스키마를 유지합니다. [설치와 이전 안내](docs/rename.md) · [릴리스 안내](docs/releases/v0.13.0.md) · [개발 근거](docs/references.md)
+**EPCIS & CBV v0.14.0**의 저장소는 [Technoetic/EPCIS-CBV](https://github.com/Technoetic/EPCIS-CBV)입니다. Antigravity CLI, Claude Code, Codex의 설치 ID와 CLI 명령은 `epcis`입니다. PostgreSQL 17 스키마를 유지합니다. [설치와 이전 안내](docs/rename.md) · [릴리스 안내](docs/releases/v0.14.0.md) · [개발 근거](docs/references.md)
 
 <p align="center">
   <img src="docs/art/kpi-overview.svg" alt="정적 통제 24건, Full 핵심 14개/Lite 핵심 3개 프로파일, 확장 라이브 DB 검증 45개 시나리오, 외부 npm 의존성 0개 요약 지표">
@@ -98,14 +98,30 @@ node scripts/epcis.cjs contracts tableReport
 - **증거 층위 라벨링**은 검증 케이스마다 무엇과 대조했는지를 표시합니다. 적합성 스위트 42개는 표준 조항 직접(`standard-clause`) 24개, 합성 fixture(`synthetic-fixture`) 14개, 외부 참조 대조(`external-reference`) 4개로 나뉘고, 심은 오류 401개(`planted-error`)와 센서 벤치마크 합성 사례 18개, 표준 스냅샷 대조 2건까지 층위별 커버리지를 한 번에 보여 줍니다. 층위는 근거의 출처이지 강도 등급이 아닙니다.
 - **표 보고서**는 CBV 어휘표(180개)와 단위표(측정 유형 72개, 단위 코드 112개, 검토한 조합 127개)의 커버리지, 중복, 단위 차원 정합을 검사합니다. 표 해시는 검증 영수증이 고정하는 값과 같아서 보고서와 영수증을 서로 대조할 수 있습니다. GS1이나 QUDT를 다시 받아 대조하지는 않으므로, 원본에서 벗어난 표도 이 보고서만으로는 드러나지 않습니다. [증거 층위와 표 보고서](docs/cbv.md#evidence-tiers)
 
+## v0.14.0 오프라인 서명 · 투명성 로그 · 단위 환산 · 접두사 단조 센서 · 상태 근거
+
+기본 출력은 v0.13.0과 같습니다. 아래 계약은 명시적으로 켤 때만 동작하며 외부 npm 의존성 0개를 유지합니다.
+
+```sh
+node scripts/epcis.cjs contracts convertUnit --value 1500 --from GRM --to KGM
+node scripts/epcis.cjs contracts auditUnit --code KGM --code 84
+node scripts/epcis.cjs contracts weightedBlastRadius --file kits/full/examples/epcis/r7.json --root https://id.gs1.org/01/09520123456795/10/R7 --convert-units
+node scripts/epcis.cjs contracts sensorTraceAnomaly --file kits/full/examples/epcis/cold-chain.json --method focus-online --interval-weighted --warmup 3
+node scripts/epcis.cjs contracts statusBasis --file kits/full/examples/epcis/r7.json --root https://id.gs1.org/01/09520123456795/10/R7
+```
+
+- **오프라인 서명·투명성 로그**: RFC 8785(JCS)와 Node 22 내장 Ed25519로 W3C `eddsa-jcs-2022` 서명·검증(`dte wrap/verify`, `validationReceipt/verifyReceipt`, `judgmentProfile/judgmentStaleness`, `signArtifact/verifyArtifact`)과 SCITT형 머클 투명성 로그·포함 영수증·일관성 증명(`transparencyLog`, `transparencyReceipt`, `transparencyConsistency`, `verifyTransparency`)을 제공합니다.
+- **동일 차원 단위 환산·폐기 단위 감사**: 고정된 QUDT 계수(112개)와 Rec 20 폐기(`D` 71건)·삭제 예정(`X` 309건) 목록을 `verify-unit-table.py`와 `tableReport`가 대조합니다. `weightedBlastRadius --convert-units`는 동일 물리량의 가법적 외연 단위(`Mass`·`Volume`·`Length`·`Area`·`Time`·`Energy`·`AmountOfSubstance`·`ElectricCharge`)만 SI로 환산하며, 교차 차원·강도량·무차원·물리량 불일치(`JOU`↔`NU`, `DD`↔`P1`)는 차단합니다.
+- **접두사 단조 FOCuS 센서·간격 가중 통계·상태 근거 분해**: `--method focus-online`은 미래 표본 도착 시 이전 경보가 흔들리지 않는 접두사 단조(420/420 위반 0건) 온라인 탐지를 제공하며, `--interval-weighted`는 불규칙 표본의 시간 간격 가중 평균과 유효 표본 수를 보고합니다. `statusBasis`는 직접 스캔·변환 산출·포장 추론·철회 근거를 분리해 약한 근거 승격을 드러냅니다. [릴리스 안내](docs/releases/v0.14.0.md) · [개발 근거](docs/references.md#evidence-v0140)
+
 ## 출하 전에 거래처와 같은 뜻으로 읽히는지 확인하기
 
-[오프라인 실습 HTML 받기](https://github.com/Technoetic/EPCIS-CBV/releases/download/v0.13.0/epcis-cbv-v0.13.0.html) · [CBV 사용법과 한계](docs/cbv.md) · [합성 예제](kits/full/examples/cbv)
+[오프라인 실습 HTML 받기](https://github.com/Technoetic/EPCIS-CBV/releases/download/v0.14.0/epcis-cbv-v0.14.0.html) · [CBV 사용법과 한계](docs/cbv.md) · [합성 예제](kits/full/examples/cbv)
 
 예를 들어 `shipping`은 업무 단계이고 `in_transit`은 상태입니다. 두 값을 바꾸거나, 온도에 질량 단위 `KGM`을 쓰거나, 물건에 당사자 식별자를 쓰면 어느 필드에 문제가 있는지 알려 줍니다. 사전에 없는 사설 상태는 발신 검사에서 보류하고 수신 검사에서 경고합니다.
 
 ```sh
-git clone --branch v0.13.0 https://github.com/Technoetic/EPCIS-CBV.git
+git clone --branch v0.14.0 https://github.com/Technoetic/EPCIS-CBV.git
 cd EPCIS-CBV
 node scripts/epcis.cjs cbv lookup shipping
 node scripts/epcis.cjs cbv validate --file kits/full/examples/cbv/route.json
@@ -125,7 +141,7 @@ node scripts/epcis.cjs demo
 node scripts/epcis.cjs demo --out r7.html
 ```
 
-Node.js 22.16 이상에서 동작합니다. `npm run epcis -- demo`로도 실행할 수 있습니다. `epcis` 명령을 PATH에 등록하려면 [CLI 설치](docs/rename.md#cli)를 참고하세요. `--out`에는 새 파일명을 지정하세요. `r7.html`을 열어 **해체 기록 지연**과 **출하 도크 정정**을 선택하면 같은 원료의 출하 후보와 그 근거가 어떻게 바뀌는지 볼 수 있습니다. [오프라인 실습 파일 받기](https://github.com/Technoetic/EPCIS-CBV/releases/download/v0.13.0/epcis-r7-v0.13.0.html)
+Node.js 22.16 이상에서 동작합니다. `npm run epcis -- demo`로도 실행할 수 있습니다. `epcis` 명령을 PATH에 등록하려면 [CLI 설치](docs/rename.md#cli)를 참고하세요. `--out`에는 새 파일명을 지정하세요. `r7.html`을 열어 **해체 기록 지연**과 **출하 도크 정정**을 선택하면 같은 원료의 출하 후보와 그 근거가 어떻게 바뀌는지 볼 수 있습니다. [오프라인 실습 파일 받기](https://github.com/Technoetic/EPCIS-CBV/releases/download/v0.14.0/epcis-r7-v0.14.0.html)
 
 | 이력 | 결과 | 확인할 근거 |
 |---|---|---|
@@ -191,7 +207,7 @@ Lite에서도 `FIN-300`과 20단계 제한을 제거했습니다. 출하 이력�
 저장소를 이미 받았다면 해당 폴더에서 시작합니다. 플러그인과 대상 애플리케이션은 서로 다른 폴더에 두세요.
 
 ```sh
-git clone --branch v0.13.0 https://github.com/Technoetic/EPCIS-CBV.git
+git clone --branch v0.14.0 https://github.com/Technoetic/EPCIS-CBV.git
 cd EPCIS-CBV
 ```
 
@@ -221,7 +237,7 @@ node scripts/install.cjs --host claude --project "../my-mes-db" --scaffold --pro
 **Codex (`codex`)**
 
 ```sh
-codex plugin marketplace add Technoetic/EPCIS-CBV@v0.13.0
+codex plugin marketplace add Technoetic/EPCIS-CBV@v0.14.0
 codex plugin add epcis@epcis-local
 ```
 

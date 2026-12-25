@@ -1,0 +1,1765 @@
+{
+  "schema": "epcis/cbv-unit-conversions/1.0",
+  "version": "2026-12-25",
+  "attribution": {
+    "creator": "QUDT.org (https://qudt.org) and UN/CEFACT Recommendation 20",
+    "sources": [
+      "https://github.com/qudt/qudt-public-repo/blob/843d71a798ea18b13fbee69ce8d47da8363b6c8c/src/main/rdf/vocab/unit/VOCAB_QUDT-UNITS-ALL.ttl",
+      "https://github.com/mgh128/UnitUnity/blob/63d7988bc6bb5ad6734680f5bda560865769929b/rec20.jsonld"
+    ],
+    "license": "https://creativecommons.org/licenses/by/4.0/",
+    "changes": "Exact QUDT conversionMultiplier and conversionOffset values for the 112 reviewed CBV unit codes, plus UN/CEFACT Rec 20 deprecated (D) and marked-for-deletion (X) status lists."
+  },
+  "formula": "si = (value + offset) * multiplier; target = si / targetMultiplier - targetOffset",
+  "units": {
+    "28": {
+      "dimension": "A0E0L-2I0M1H0T0D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "KiloGM-PER-M2"
+      ],
+      "measurements": [
+        "SurfaceDensity"
+      ]
+    },
+    "2A": {
+      "dimension": "A0E0L0I0M0H0T-1D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "RAD-PER-SEC"
+      ],
+      "measurements": [
+        "AngularVelocity"
+      ]
+    },
+    "2B": {
+      "dimension": "A0E0L0I0M0H0T-2D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "RAD-PER-SEC2"
+      ],
+      "measurements": [
+        "AngularAcceleration"
+      ]
+    },
+    "2Z": {
+      "dimension": "A0E-1L2I0M1H0T-3D0",
+      "multiplier": "0.001",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "MilliV"
+      ],
+      "measurements": [
+        "Voltage"
+      ]
+    },
+    "4K": {
+      "dimension": "A0E1L0I0M0H0T0D0",
+      "multiplier": "0.001",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "MilliA"
+      ],
+      "measurements": [
+        "ElectricCurrent"
+      ]
+    },
+    "4P": {
+      "dimension": "A0E0L0I0M1H0T-2D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "N-PER-M"
+      ],
+      "measurements": [
+        "SurfaceTension"
+      ]
+    },
+    "59": {
+      "dimension": "A0E0L0I0M0H0T0D1",
+      "multiplier": "0.000001",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "PPM"
+      ],
+      "measurements": [
+        "Dimensionless",
+        "VolumeFraction"
+      ]
+    },
+    "61": {
+      "dimension": "A0E0L0I0M0H0T0D1",
+      "multiplier": "0.000000001",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "PPB"
+      ],
+      "measurements": [
+        "Dimensionless",
+        "VolumeFraction"
+      ]
+    },
+    "81": {
+      "dimension": "A0E-2L2I0M1H0T-2D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "H"
+      ],
+      "measurements": [
+        "Inductance"
+      ]
+    },
+    "A24": {
+      "dimension": "A0E0L-2I1M0H0T0D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "CD-PER-M2"
+      ],
+      "measurements": [
+        "Luminance"
+      ]
+    },
+    "A39": {
+      "dimension": "A0E0L3I0M-1H0T0D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "M3-PER-KiloGM"
+      ],
+      "measurements": [
+        "SpecificVolume"
+      ]
+    },
+    "A40": {
+      "dimension": "A-1E0L3I0M0H0T0D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "M3-PER-MOL"
+      ],
+      "measurements": [
+        "MolarVolume"
+      ]
+    },
+    "A41": {
+      "dimension": "A0E1L-2I0M0H0T0D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "A-PER-M2"
+      ],
+      "measurements": [
+        "ElectricCurrentDensity"
+      ]
+    },
+    "A93": {
+      "dimension": "A0E0L-3I0M1H0T0D0",
+      "multiplier": "0.001",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "GM-PER-M3"
+      ],
+      "measurements": [
+        "AbsoluteHumidity",
+        "Density",
+        "MassConcentration"
+      ]
+    },
+    "A94": {
+      "dimension": "A-1E0L0I0M1H0T0D0",
+      "multiplier": "0.001",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "GM-PER-MOL"
+      ],
+      "measurements": [
+        "MolarMass"
+      ]
+    },
+    "A95": {
+      "dimension": "A0E0L2I0M0H0T-2D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "GRAY"
+      ],
+      "measurements": [
+        "AbsorbedDose"
+      ]
+    },
+    "A96": {
+      "dimension": "A0E0L2I0M0H0T-3D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "GRAY-PER-SEC"
+      ],
+      "measurements": [
+        "AbsorbedDoseRate"
+      ]
+    },
+    "A99": {
+      "dimension": "A0E0L0I0M0H0T0D1",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "BIT"
+      ],
+      "measurements": [
+        "MemoryCapacity"
+      ]
+    },
+    "AD": {
+      "dimension": "A0E0L0I0M0H0T0D1",
+      "multiplier": "8.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "BYTE"
+      ],
+      "measurements": [
+        "MemoryCapacity"
+      ]
+    },
+    "AMH": {
+      "dimension": "A0E1L0I0M0H0T1D0",
+      "multiplier": "3600.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "A-HR"
+      ],
+      "measurements": [
+        "ElectricCharge"
+      ]
+    },
+    "AMP": {
+      "dimension": "A0E1L0I0M0H0T0D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "A"
+      ],
+      "measurements": [
+        "ElectricCurrent"
+      ]
+    },
+    "B15": {
+      "dimension": "A-1E0L2I0M1H0T-2D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "J-PER-MOL"
+      ],
+      "measurements": [
+        "MolarEnergy"
+      ]
+    },
+    "B31": {
+      "dimension": "A0E0L1I0M1H0T-1D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "KiloGM-M-PER-SEC"
+      ],
+      "measurements": [
+        "LinearMomentum"
+      ]
+    },
+    "B33": {
+      "dimension": "A0E0L2I0M1H0T-1D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "KiloGM-M2-PER-SEC"
+      ],
+      "measurements": [
+        "AngularMomentum"
+      ]
+    },
+    "B45": {
+      "dimension": "A1E0L0I0M0H0T0D0",
+      "multiplier": "1000.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "KiloMOL"
+      ],
+      "measurements": [
+        "AmountOfSubstance"
+      ]
+    },
+    "B63": {
+      "dimension": "A0E0L-2I1M0H0T1D0",
+      "multiplier": "3600.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "LUX-HR"
+      ],
+      "measurements": [
+        "Exposure"
+      ]
+    },
+    "B64": {
+      "dimension": "A0E0L-2I1M0H0T1D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "LUX-SEC"
+      ],
+      "measurements": [
+        "Exposure"
+      ]
+    },
+    "BAR": {
+      "dimension": "A0E0L-1I0M1H0T-2D0",
+      "multiplier": "100000.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "BAR"
+      ],
+      "measurements": [
+        "Pressure"
+      ]
+    },
+    "BQL": {
+      "dimension": "A0E0L0I0M0H0T-1D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "BQ"
+      ],
+      "measurements": [
+        "Radioactivity"
+      ]
+    },
+    "C13": {
+      "dimension": "A0E0L2I0M0H0T-2D0",
+      "multiplier": "0.001",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "MilliGRAY"
+      ],
+      "measurements": [
+        "AbsorbedDose"
+      ]
+    },
+    "C19": {
+      "dimension": "A1E0L0I0M-1H0T0D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "MOL-PER-KiloGM"
+      ],
+      "measurements": [
+        "MolalityOfSolute"
+      ]
+    },
+    "C24": {
+      "dimension": "A0E0L-1I0M1H0T-1D0",
+      "multiplier": "0.001",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "MilliPA-SEC"
+      ],
+      "measurements": [
+        "DynamicViscosity"
+      ]
+    },
+    "C26": {
+      "dimension": "A0E0L0I0M0H0T1D0",
+      "multiplier": "0.001",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "MilliSEC"
+      ],
+      "measurements": [
+        "Time"
+      ]
+    },
+    "C28": {
+      "dimension": "A0E0L2I0M0H0T-2D0",
+      "multiplier": "0.001",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "MilliSV"
+      ],
+      "measurements": [
+        "DoseEquivalent"
+      ]
+    },
+    "C34": {
+      "dimension": "A1E0L0I0M0H0T0D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "MOL"
+      ],
+      "measurements": [
+        "AmountOfSubstance"
+      ]
+    },
+    "C36": {
+      "dimension": "A1E0L-3I0M0H0T0D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "MOL-PER-M3"
+      ],
+      "measurements": [
+        "AmountOfSubstancePerUnitVolume"
+      ]
+    },
+    "C57": {
+      "dimension": "A0E0L1I0M1H0T-1D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "N-SEC"
+      ],
+      "measurements": [
+        "LinearMomentum"
+      ]
+    },
+    "C61": {
+      "dimension": "A0E-2L3I0M1H0T-3D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "OHM-M"
+      ],
+      "measurements": [
+        "Resistivity"
+      ]
+    },
+    "C62": {
+      "dimension": "A0E0L0I0M0H0T0D1",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "ONE",
+        "UNITLESS"
+      ],
+      "measurements": [
+        "Count",
+        "Dimensionless"
+      ]
+    },
+    "C65": {
+      "dimension": "A0E0L-1I0M1H0T-1D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "PA-SEC"
+      ],
+      "measurements": [
+        "DynamicViscosity"
+      ]
+    },
+    "C81": {
+      "dimension": "A0E0L0I0M0H0T0D1",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "RAD"
+      ],
+      "measurements": [
+        "Angle"
+      ]
+    },
+    "C92": {
+      "dimension": "A0E0L-1I0M0H0T0D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "PER-M"
+      ],
+      "measurements": [
+        "Wavenumber"
+      ]
+    },
+    "CDL": {
+      "dimension": "A0E0L0I1M0H0T0D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "CD"
+      ],
+      "measurements": [
+        "LuminousIntensity"
+      ]
+    },
+    "CEL": {
+      "dimension": "A0E0L0I0M0H1T0D0",
+      "multiplier": "1.0",
+      "offset": "273.15",
+      "affine": true,
+      "qudtUnits": [
+        "DEG_C"
+      ],
+      "measurements": [
+        "Temperature"
+      ]
+    },
+    "CMK": {
+      "dimension": "A0E0L2I0M0H0T0D0",
+      "multiplier": "0.0001",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "CentiM2"
+      ],
+      "measurements": [
+        "Area"
+      ]
+    },
+    "CMT": {
+      "dimension": "A0E0L1I0M0H0T0D0",
+      "multiplier": "0.01",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "CentiM"
+      ],
+      "measurements": [
+        "Altitude",
+        "Length"
+      ]
+    },
+    "COU": {
+      "dimension": "A0E1L0I0M0H0T1D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "C"
+      ],
+      "measurements": [
+        "ElectricCharge"
+      ]
+    },
+    "D10": {
+      "dimension": "A0E2L-3I0M-1H0T3D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "S-PER-M"
+      ],
+      "measurements": [
+        "Conductivity"
+      ]
+    },
+    "D13": {
+      "dimension": "A0E0L2I0M0H0T-2D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "SV"
+      ],
+      "measurements": [
+        "DoseEquivalent"
+      ]
+    },
+    "D27": {
+      "dimension": "A0E0L0I0M0H0T0D1",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "SR"
+      ],
+      "measurements": [
+        "SolidAngle"
+      ]
+    },
+    "D33": {
+      "dimension": "A0E-1L0I0M1H0T-2D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "T"
+      ],
+      "measurements": [
+        "MagneticFluxDensity"
+      ]
+    },
+    "D50": {
+      "dimension": "A0E-1L1I0M1H0T-3D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "V-PER-M"
+      ],
+      "measurements": [
+        "ElectricFieldStrength"
+      ]
+    },
+    "D54": {
+      "dimension": "A0E0L0I0M1H0T-3D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "W-PER-M2"
+      ],
+      "measurements": [
+        "Irradiance"
+      ]
+    },
+    "D57": {
+      "dimension": "A0E0L2I0M1H0T-3D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "W-PER-SR"
+      ],
+      "measurements": [
+        "RadiantIntensity"
+      ]
+    },
+    "D59": {
+      "dimension": "A0E-1L1I0M1H0T-2D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "WB-PER-M"
+      ],
+      "measurements": [
+        "MagneticVectorPotential"
+      ]
+    },
+    "D74": {
+      "dimension": "A-1E0L0I0M1H0T0D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "KiloGM-PER-MOL"
+      ],
+      "measurements": [
+        "MolarMass"
+      ]
+    },
+    "DAY": {
+      "dimension": "A0E0L0I0M0H0T1D0",
+      "multiplier": "86400.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "DAY"
+      ],
+      "measurements": [
+        "Time"
+      ]
+    },
+    "DD": {
+      "dimension": "A0E0L0I0M0H0T0D1",
+      "multiplier": "0.01745329251994329576923690768488613",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "DEG"
+      ],
+      "measurements": [
+        "Angle"
+      ]
+    },
+    "E93": {
+      "dimension": "A0E0L0I0M1H0T-1D0",
+      "multiplier": "0.0002777777777777777777777777777777778",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "KiloGM-PER-HR"
+      ],
+      "measurements": [
+        "MassFlowRate"
+      ]
+    },
+    "FAH": {
+      "dimension": "A0E0L0I0M0H1T0D0",
+      "multiplier": "0.5555555555555555555555555555555556",
+      "offset": "459.67",
+      "affine": true,
+      "qudtUnits": [
+        "DEG_F"
+      ],
+      "measurements": [
+        "Temperature"
+      ]
+    },
+    "FAR": {
+      "dimension": "A0E2L-2I0M-1H0T4D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "FARAD"
+      ],
+      "measurements": [
+        "Capacitance"
+      ]
+    },
+    "GL": {
+      "dimension": "A0E0L-3I0M1H0T0D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "GM-PER-L"
+      ],
+      "measurements": [
+        "Density",
+        "MassConcentration"
+      ]
+    },
+    "GRM": {
+      "dimension": "A0E0L0I0M1H0T0D0",
+      "multiplier": "0.001",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "GM"
+      ],
+      "measurements": [
+        "Mass"
+      ]
+    },
+    "H56": {
+      "dimension": "A0E0L-2I0M1H0T-1D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "KiloGM-PER-M2-SEC",
+        "KiloGM-PER-SEC-M2"
+      ],
+      "measurements": [
+        "MassPerAreaTime"
+      ]
+    },
+    "H60": {
+      "dimension": "A0E0L0I0M0H0T0D1",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "M3-PER-M3"
+      ],
+      "measurements": [
+        "VolumeFraction"
+      ]
+    },
+    "HTZ": {
+      "dimension": "A0E0L0I0M0H0T-1D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "HZ"
+      ],
+      "measurements": [
+        "Frequency"
+      ]
+    },
+    "HUR": {
+      "dimension": "A0E0L0I0M0H0T1D0",
+      "multiplier": "3600.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "HR"
+      ],
+      "measurements": [
+        "Time"
+      ]
+    },
+    "JOU": {
+      "dimension": "A0E0L2I0M1H0T-2D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "J"
+      ],
+      "measurements": [
+        "Energy"
+      ]
+    },
+    "KEL": {
+      "dimension": "A0E0L0I0M0H1T0D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "K"
+      ],
+      "measurements": [
+        "Temperature"
+      ]
+    },
+    "KGM": {
+      "dimension": "A0E0L0I0M1H0T0D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "KiloGM"
+      ],
+      "measurements": [
+        "Mass"
+      ]
+    },
+    "KGS": {
+      "dimension": "A0E0L0I0M1H0T-1D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "KiloGM-PER-SEC"
+      ],
+      "measurements": [
+        "MassFlowRate"
+      ]
+    },
+    "KHZ": {
+      "dimension": "A0E0L0I0M0H0T-1D0",
+      "multiplier": "1000.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "KiloHZ"
+      ],
+      "measurements": [
+        "Frequency"
+      ]
+    },
+    "KMH": {
+      "dimension": "A0E0L1I0M0H0T-1D0",
+      "multiplier": "0.2777777777777777777777777777777778",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "KiloM-PER-HR"
+      ],
+      "measurements": [
+        "Speed"
+      ]
+    },
+    "KMQ": {
+      "dimension": "A0E0L-3I0M1H0T0D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "KiloGM-PER-M3"
+      ],
+      "measurements": [
+        "AbsoluteHumidity",
+        "Density",
+        "MassConcentration"
+      ]
+    },
+    "KMT": {
+      "dimension": "A0E0L1I0M0H0T0D0",
+      "multiplier": "1000.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "KiloM"
+      ],
+      "measurements": [
+        "Altitude",
+        "Length"
+      ]
+    },
+    "KPA": {
+      "dimension": "A0E0L-1I0M1H0T-2D0",
+      "multiplier": "1000.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "KiloPA"
+      ],
+      "measurements": [
+        "Pressure"
+      ]
+    },
+    "KVT": {
+      "dimension": "A0E-1L2I0M1H0T-3D0",
+      "multiplier": "1000.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "KiloV"
+      ],
+      "measurements": [
+        "Voltage"
+      ]
+    },
+    "KWH": {
+      "dimension": "A0E0L2I0M1H0T-2D0",
+      "multiplier": "3600000.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "KiloW-HR"
+      ],
+      "measurements": [
+        "Energy"
+      ]
+    },
+    "KWT": {
+      "dimension": "A0E0L2I0M1H0T-3D0",
+      "multiplier": "1000.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "KiloW"
+      ],
+      "measurements": [
+        "Power"
+      ]
+    },
+    "L2": {
+      "dimension": "A0E0L3I0M0H0T-1D0",
+      "multiplier": "0.00001666666666666666666666666666666667",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "L-PER-MIN"
+      ],
+      "measurements": [
+        "VolumeFlowRate"
+      ]
+    },
+    "LBR": {
+      "dimension": "A0E0L0I0M1H0T0D0",
+      "multiplier": "0.45359237",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "LB",
+        "LB_M"
+      ],
+      "measurements": [
+        "Mass"
+      ]
+    },
+    "LTR": {
+      "dimension": "A0E0L3I0M0H0T0D0",
+      "multiplier": "0.001",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "L"
+      ],
+      "measurements": [
+        "Volume"
+      ]
+    },
+    "LUM": {
+      "dimension": "A0E0L0I1M0H0T0D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "LM"
+      ],
+      "measurements": [
+        "LuminousFlux"
+      ]
+    },
+    "LUX": {
+      "dimension": "A0E0L-2I1M0H0T0D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "LUX"
+      ],
+      "measurements": [
+        "Illuminance"
+      ]
+    },
+    "MGM": {
+      "dimension": "A0E0L0I0M1H0T0D0",
+      "multiplier": "0.000001",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "MilliGM"
+      ],
+      "measurements": [
+        "Mass"
+      ]
+    },
+    "MHZ": {
+      "dimension": "A0E0L0I0M0H0T-1D0",
+      "multiplier": "1000000.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "MegaHZ"
+      ],
+      "measurements": [
+        "Frequency"
+      ]
+    },
+    "MIN": {
+      "dimension": "A0E0L0I0M0H0T1D0",
+      "multiplier": "60.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "MIN"
+      ],
+      "measurements": [
+        "Time"
+      ]
+    },
+    "MLT": {
+      "dimension": "A0E0L3I0M0H0T0D0",
+      "multiplier": "0.000001",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "MilliL"
+      ],
+      "measurements": [
+        "Volume"
+      ]
+    },
+    "MMK": {
+      "dimension": "A0E0L2I0M0H0T0D0",
+      "multiplier": "0.000001",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "MilliM2"
+      ],
+      "measurements": [
+        "Area"
+      ]
+    },
+    "MMT": {
+      "dimension": "A0E0L1I0M0H0T0D0",
+      "multiplier": "0.001",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "MilliM"
+      ],
+      "measurements": [
+        "Altitude",
+        "Length"
+      ]
+    },
+    "MPA": {
+      "dimension": "A0E0L-1I0M1H0T-2D0",
+      "multiplier": "1000000.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "MegaPA"
+      ],
+      "measurements": [
+        "Pressure"
+      ]
+    },
+    "MQS": {
+      "dimension": "A0E0L3I0M0H0T-1D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "M3-PER-SEC"
+      ],
+      "measurements": [
+        "VolumeFlowRate"
+      ]
+    },
+    "MSK": {
+      "dimension": "A0E0L1I0M0H0T-2D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "M-PER-SEC2"
+      ],
+      "measurements": [
+        "Acceleration"
+      ]
+    },
+    "MTK": {
+      "dimension": "A0E0L2I0M0H0T0D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "M2"
+      ],
+      "measurements": [
+        "Area"
+      ]
+    },
+    "MTQ": {
+      "dimension": "A0E0L3I0M0H0T0D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "M3"
+      ],
+      "measurements": [
+        "Volume"
+      ]
+    },
+    "MTR": {
+      "dimension": "A0E0L1I0M0H0T0D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "M"
+      ],
+      "measurements": [
+        "Altitude",
+        "Length"
+      ]
+    },
+    "MTS": {
+      "dimension": "A0E0L1I0M0H0T-1D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "M-PER-SEC"
+      ],
+      "measurements": [
+        "Speed"
+      ]
+    },
+    "NEW": {
+      "dimension": "A0E0L1I0M1H0T-2D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "N"
+      ],
+      "measurements": [
+        "Force"
+      ]
+    },
+    "NU": {
+      "dimension": "A0E0L2I0M1H0T-2D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "N-M"
+      ],
+      "measurements": [
+        "Torque"
+      ]
+    },
+    "OHM": {
+      "dimension": "A0E-2L2I0M1H0T-3D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "OHM"
+      ],
+      "measurements": [
+        "Resistance"
+      ]
+    },
+    "P1": {
+      "dimension": "A0E0L0I0M0H0T0D1",
+      "multiplier": "0.01",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "PERCENT"
+      ],
+      "measurements": [
+        "Dimensionless",
+        "RelativeHumidity",
+        "VolumeFraction"
+      ]
+    },
+    "P65": {
+      "dimension": "A0E0L2I0M0H0T-3D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "SV-PER-SEC"
+      ],
+      "measurements": [
+        "DoseEquivalentRate"
+      ]
+    },
+    "P87": {
+      "dimension": "A0E0L1I0M0H0T-1D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "M3-PER-SEC-M2"
+      ],
+      "measurements": [
+        "VolumetricFlux"
+      ]
+    },
+    "PAL": {
+      "dimension": "A0E0L-1I0M1H0T-2D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "PA"
+      ],
+      "measurements": [
+        "Pressure"
+      ]
+    },
+    "S4": {
+      "dimension": "A0E0L2I0M0H0T-1D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "M2-PER-SEC"
+      ],
+      "measurements": [
+        "KinematicViscosity"
+      ]
+    },
+    "SEC": {
+      "dimension": "A0E0L0I0M0H0T1D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "SEC"
+      ],
+      "measurements": [
+        "Time"
+      ]
+    },
+    "SIE": {
+      "dimension": "A0E2L-2I0M-1H0T3D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "S"
+      ],
+      "measurements": [
+        "Conductance"
+      ]
+    },
+    "TNE": {
+      "dimension": "A0E0L0I0M1H0T0D0",
+      "multiplier": "1000.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "TONNE",
+        "TON_Metric"
+      ],
+      "measurements": [
+        "Mass"
+      ]
+    },
+    "VLT": {
+      "dimension": "A0E-1L2I0M1H0T-3D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "V"
+      ],
+      "measurements": [
+        "Voltage"
+      ]
+    },
+    "WEB": {
+      "dimension": "A0E-1L2I0M1H0T-2D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "WB"
+      ],
+      "measurements": [
+        "MagneticFlux"
+      ]
+    },
+    "WHR": {
+      "dimension": "A0E0L2I0M1H0T-2D0",
+      "multiplier": "3600.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "W-HR"
+      ],
+      "measurements": [
+        "Energy"
+      ]
+    },
+    "WTT": {
+      "dimension": "A0E0L2I0M1H0T-3D0",
+      "multiplier": "1.0",
+      "offset": "0",
+      "affine": false,
+      "qudtUnits": [
+        "W"
+      ],
+      "measurements": [
+        "Power",
+        "RadiantFlux"
+      ]
+    }
+  },
+  "deprecatedCodes": {
+    "D": [
+      "64",
+      "66",
+      "76",
+      "78",
+      "84",
+      "A1",
+      "A25",
+      "A50",
+      "A51",
+      "A52",
+      "A57",
+      "A58",
+      "A60",
+      "A61",
+      "A62",
+      "A63",
+      "A64",
+      "A65",
+      "A66",
+      "A67",
+      "A77",
+      "A78",
+      "A79",
+      "A80",
+      "A81",
+      "A82",
+      "A83",
+      "ARE",
+      "ATT",
+      "B36",
+      "B37",
+      "B38",
+      "B39",
+      "B40",
+      "B51",
+      "B65",
+      "D35",
+      "D37",
+      "D38",
+      "D39",
+      "D70",
+      "D71",
+      "D72",
+      "D75",
+      "D76",
+      "D9",
+      "DU",
+      "DX",
+      "E11",
+      "GRT",
+      "GT",
+      "H78",
+      "HAR",
+      "HJ",
+      "HN",
+      "HP",
+      "J89",
+      "J94",
+      "K24",
+      "K25",
+      "K5",
+      "NPR",
+      "NQ",
+      "NR",
+      "NTT",
+      "OZ",
+      "PT",
+      "QT",
+      "SHT",
+      "UA",
+      "WW"
+    ],
+    "X": [
+      "05",
+      "06",
+      "08",
+      "16",
+      "17",
+      "18",
+      "19",
+      "1A",
+      "1B",
+      "1C",
+      "1D",
+      "1E",
+      "1F",
+      "1G",
+      "1H",
+      "1J",
+      "1K",
+      "1L",
+      "1M",
+      "1X",
+      "26",
+      "29",
+      "2V",
+      "2W",
+      "30",
+      "31",
+      "32",
+      "36",
+      "3E",
+      "3G",
+      "3H",
+      "3I",
+      "43",
+      "44",
+      "45",
+      "46",
+      "47",
+      "48",
+      "4A",
+      "4B",
+      "4E",
+      "53",
+      "54",
+      "5C",
+      "5F",
+      "5G",
+      "5H",
+      "5I",
+      "5K",
+      "5P",
+      "5Q",
+      "62",
+      "63",
+      "69",
+      "71",
+      "72",
+      "73",
+      "90",
+      "92",
+      "93",
+      "94",
+      "95",
+      "96",
+      "97",
+      "98",
+      "AJ",
+      "AM",
+      "AP",
+      "AR",
+      "AV",
+      "AW",
+      "B0",
+      "B2",
+      "B5",
+      "B6",
+      "B9",
+      "BD",
+      "BE",
+      "BG",
+      "BH",
+      "BJ",
+      "BK",
+      "BL",
+      "BO",
+      "BR",
+      "BT",
+      "BW",
+      "BX",
+      "BZ",
+      "C1",
+      "C2",
+      "C4",
+      "C5",
+      "C6",
+      "C77",
+      "C98",
+      "CA",
+      "CH",
+      "CJ",
+      "CK",
+      "CL",
+      "CO",
+      "CQ",
+      "CR",
+      "CS",
+      "CT",
+      "CU",
+      "CV",
+      "CY",
+      "CZ",
+      "D14",
+      "D28",
+      "D40",
+      "D64",
+      "D66",
+      "D67",
+      "D7",
+      "D79",
+      "D8",
+      "D90",
+      "D92",
+      "D96",
+      "D97",
+      "D98",
+      "D99",
+      "DC",
+      "DE",
+      "DI",
+      "DQ",
+      "DR",
+      "DRM",
+      "DS",
+      "DY",
+      "E2",
+      "E3",
+      "E5",
+      "EC",
+      "EP",
+      "EV",
+      "F1",
+      "F9",
+      "FB",
+      "FD",
+      "FE",
+      "FG",
+      "FM",
+      "G7",
+      "GC",
+      "GD",
+      "GH",
+      "GK",
+      "GN",
+      "GW",
+      "GY",
+      "GZ",
+      "H1",
+      "H2",
+      "HD",
+      "HE",
+      "HF",
+      "HI",
+      "HK",
+      "HL",
+      "HO",
+      "HS",
+      "HT",
+      "HY",
+      "IC",
+      "IF",
+      "II",
+      "IL",
+      "IM",
+      "IP",
+      "IT",
+      "JB",
+      "JG",
+      "JO",
+      "JR",
+      "KD",
+      "KF",
+      "KG",
+      "KS",
+      "KTM",
+      "L61",
+      "L62",
+      "LC",
+      "LE",
+      "LI",
+      "LJ",
+      "LX",
+      "M0",
+      "MA",
+      "MF",
+      "MK",
+      "MQ",
+      "MT",
+      "MV",
+      "N2",
+      "NB",
+      "NBB",
+      "NC",
+      "ND",
+      "NE",
+      "NG",
+      "NH",
+      "NI",
+      "NJ",
+      "NN",
+      "NPL",
+      "NRL",
+      "NV",
+      "NY",
+      "OP",
+      "P0",
+      "P3",
+      "P4",
+      "P6",
+      "P7",
+      "P8",
+      "P9",
+      "PA",
+      "PB",
+      "PE",
+      "PF",
+      "PG",
+      "PK",
+      "PL",
+      "PM",
+      "PN",
+      "PU",
+      "PV",
+      "PW",
+      "PY",
+      "PZ",
+      "QD",
+      "QH",
+      "QK",
+      "R4",
+      "RA",
+      "RD",
+      "RG",
+      "RK",
+      "RL",
+      "RN",
+      "RO",
+      "RS",
+      "RU",
+      "S5",
+      "S6",
+      "S7",
+      "S8",
+      "SA",
+      "SD",
+      "SE",
+      "SK",
+      "SL",
+      "SN",
+      "SO",
+      "SP",
+      "SS",
+      "SST",
+      "ST",
+      "SV",
+      "T1",
+      "T4",
+      "T5",
+      "T6",
+      "T7",
+      "T8",
+      "TA",
+      "TC",
+      "TD",
+      "TE",
+      "TF",
+      "TJ",
+      "TK",
+      "TL",
+      "TN",
+      "TQ",
+      "TR",
+      "TS",
+      "TSD",
+      "TSH",
+      "TT",
+      "TU",
+      "TV",
+      "TW",
+      "TY",
+      "UD",
+      "UE",
+      "UF",
+      "UH",
+      "UM",
+      "VI",
+      "VQ",
+      "VS",
+      "W4",
+      "WH",
+      "WI",
+      "WR",
+      "YL",
+      "YT",
+      "Z1",
+      "Z2",
+      "Z3",
+      "Z4",
+      "Z5",
+      "Z6",
+      "Z8"
+    ]
+  }
+}

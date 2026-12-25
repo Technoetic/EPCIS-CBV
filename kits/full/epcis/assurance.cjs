@@ -25,6 +25,7 @@ const { check, uri, ProfileError } = require('./profile.cjs');
 const { review } = require('./cbv/review.cjs');
 const { history } = require('./history.cjs');
 const { canonicalJson, maskEvents } = require('./dte.cjs');
+const { signDataIntegrity, verifyDataIntegrity, loadPublicKey, SIGNING_LIMITS } = require('./signing.cjs');
 
 const sha256Hex = text => createHash('sha256').update(text).digest('hex');
 const compareText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
@@ -354,6 +355,10 @@ const RECEIPT_LIMITS = [
   'This is a SHA-256 hash commitment, not a zero-knowledge proof.',
   'The receipt is not signed. Anyone who edits it can recompute its hashes, so verify against the original documents before relying on the verdict.',
 ];
+const SIGNED_RECEIPT_LIMITS = [
+  ...RECEIPT_LIMITS.slice(0, 3),
+  SIGNING_LIMITS[0],
+];
 
 // Every source file the verdict passes through: review.cjs and what it
 // requires. A hand-bumped version string cannot notice an edited rule.
@@ -407,12 +412,14 @@ function verdictSummary(report) {
 }
 
 function sealOf(receipt) {
-  const { digest, ...content } = receipt;
+  const { digest, proof, ...content } = receipt;
+  void digest; void proof;
   return digestOf(content);
 }
 
 function validationReceipt(documents, mode = 'compliant', options = {}) {
   const verdict = review(documents, mode);
+  const willSign = options.signKey !== undefined || options.privateKey !== undefined;
   const receipt = {
     schema: RECEIPT_SCHEMA,
     profile: verdict.profile,
@@ -421,7 +428,7 @@ function validationReceipt(documents, mode = 'compliant', options = {}) {
     // the documents does: findings refer to them by index.
     documents: documents.map(digestOf),
     verdict: verdictSummary(verdict),
-    limits: RECEIPT_LIMITS,
+    limits: willSign ? SIGNED_RECEIPT_LIMITS : RECEIPT_LIMITS,
   };
   if (options.mask === true) {
     // Selective disclosure pairing: identifiers stay hashed while the
@@ -429,11 +436,20 @@ function validationReceipt(documents, mode = 'compliant', options = {}) {
     receipt.masked = maskEvents(documents, options.maskOptions || {});
   }
   receipt.digest = sealOf(receipt);
+  if (willSign) {
+    const signed = signDataIntegrity(receipt, {
+      privateKey: options.privateKey ?? options.signKey,
+      verificationMethod: options.verificationMethod,
+      created: options.created,
+      proofPurpose: options.proofPurpose,
+    });
+    return { ...verdict, receipt: signed };
+  }
   return { ...verdict, receipt };
 }
 
 const LEGACY_FIELDS = ['schema', 'profile', 'ruleset', 'verdict', 'limits', 'masked'];
-const RECEIPT_FIELDS = [...LEGACY_FIELDS, 'documents', 'digest'];
+const RECEIPT_FIELDS = [...LEGACY_FIELDS, 'documents', 'digest', 'proof'];
 const legacySummary = report => Object.fromEntries(COUNTS.map(k => [k, report[k]]));
 const sameSummary = (legacy, verdict, report) =>
   canonicalJson(verdict) === canonicalJson(legacy ? legacySummary(report) : verdictSummary(report));
@@ -467,10 +483,12 @@ function maskedMatches(masked, documents, maskOptions) {
 // Without options.documents only the receipt itself and the current ruleset
 // can be compared. With them the review runs again and must agree.
 function verifyReceipt(input, overrides = {}, options = {}) {
+  options = options || {};
+  const pubKey = (options.verifyKey !== undefined || options.publicKey !== undefined)
+    ? loadPublicKey(options.publicKey ?? options.verifyKey) : null;
   const { receipt, legacy, report, seal } = openReceipt(input);
   const claimed = receipt.ruleset;
   const current = rulesetCommitment(overrides || {});
-  options = options || {};
   const mismatches = [];
 
   // v0.10.0 receipts hold no hash of the documents, the verdict or the code.
@@ -510,6 +528,28 @@ function verifyReceipt(input, overrides = {}, options = {}) {
     compare('verdict', !!mode && sameSummary(legacy, receipt.verdict, review(documents, mode)), 'reproduced');
     if (masked !== 'absent') compare('masked', maskedMatches(receipt.masked, documents, options.maskOptions));
   }
+  if (pubKey !== null || (!legacy && receipt.proof !== undefined)) {
+    if (pubKey !== null) {
+      if (receipt.proof === undefined) {
+        checks.signature = 'absent';
+        mismatches.push('signature');
+      } else {
+        const sigRes = verifyDataIntegrity(receipt, {
+          publicKey: pubKey,
+          expectedProofPurpose: options.expectedProofPurpose,
+          expectedVerificationMethod: options.expectedVerificationMethod,
+        });
+        checks.signature = sigRes.verified ? 'verified' : 'invalid';
+        if (!sigRes.verified) mismatches.push('signature');
+      }
+    } else if (receipt.proof !== null && typeof receipt.proof === 'object' && !Array.isArray(receipt.proof) &&
+        receipt.proof.type === 'DataIntegrityProof') {
+      checks.signature = 'unverified';
+    } else {
+      checks.signature = 'invalid';
+      mismatches.push('signature');
+    }
+  }
   return {
     schema: 'epcis/receipt-verification/1.1',
     valid: mismatches.length === 0,
@@ -517,7 +557,7 @@ function verifyReceipt(input, overrides = {}, options = {}) {
     mismatches, changedCode, checks,
     claimedDigest: claimed.digest ?? null,
     currentDigest: expected.digest,
-    limits: RECEIPT_LIMITS,
+    limits: checks.signature === 'verified' ? SIGNED_RECEIPT_LIMITS : RECEIPT_LIMITS,
   };
 }
 
