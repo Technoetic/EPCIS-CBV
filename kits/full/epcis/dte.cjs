@@ -3,14 +3,18 @@
 // Lightweight offline UNTP Digital Traceability Event (DTE) / W3C VC adapter.
 // Wraps unmodified EPCIS 2.0 events in a VC-shaped envelope and provides
 // deterministic structural verification, hash-URI masking for connectivity
-// proofs, and salted SHA-256 field commitments. No URL, context, DID document
-// or key is fetched; signatures are never reported as verified offline.
+// proofs, salted SHA-256 field commitments, and opt-in offline eddsa-jcs-2022
+// signing/verification against a caller-supplied Ed25519 key. No URL, context,
+// DID document or remote key is fetched; without verifyKey, proofs remain unverified.
 const { createHash, randomBytes, timingSafeEqual } = require('node:crypto');
 const { isDeepStrictEqual } = require('node:util');
 const {
   PINNED, CANONICAL, check, ProfileError, object, instant, uri, context,
 } = require('./profile.cjs');
 const { validateDocument, validateEvent, envelope } = require('./validate.cjs');
+const {
+  signDataIntegrity, verifyDataIntegrity, loadPublicKey, SIGNING_LIMITS,
+} = require('./signing.cjs');
 
 const CREDENTIAL_CONTEXT = 'https://www.w3.org/ns/credentials/v2';
 const UNTP_CONTEXT = 'https://vocabulary.uncefact.org/untp/0.8.0/context/';
@@ -122,6 +126,15 @@ function wrapDte(documents, options = {}) {
     const budget = budgetBlock(1000, events.length);
     if (budget) credential.budget = budget;
   }
+  if (options.signKey !== undefined || options.privateKey !== undefined) {
+    check(options.proof === undefined, 'proof', 'supply either proof or signKey, not both', 'Conflict');
+    return signDataIntegrity(credential, {
+      privateKey: options.privateKey ?? options.signKey,
+      verificationMethod: options.verificationMethod,
+      created: options.created,
+      proofPurpose: options.proofPurpose,
+    });
+  }
   return credential;
 }
 
@@ -155,12 +168,15 @@ function credentialContext(credential) {
 }
 
 function verifyDte(credential, options = {}) {
+  const pubKey = (options.verifyKey !== undefined || options.publicKey !== undefined)
+    ? loadPublicKey(options.publicKey ?? options.verifyKey) : null;
   const errors = [], warnings = [];
   const err = (code, path, message) => errors.push({ code, path, message });
   const warn = (code, path, message) => warnings.push({ code, path, message });
   let ctxInfo = null;
   let events = [];
   let sourceComparison = null;
+  let signatureResult = null;
   try {
     object(credential, 'credential');
     if (!Array.isArray(credential.type) || !credential.type.includes('DigitalTraceabilityEvent') ||
@@ -236,7 +252,21 @@ function verifyDte(credential, options = {}) {
       }
     }
     const proofPresent = credential.proof !== undefined;
-    if (proofPresent) {
+    if (pubKey !== null) {
+      if (!proofPresent) {
+        err('PROOF_MISSING', 'proof', 'verifyKey was supplied, but credential has no proof');
+      } else {
+        signatureResult = verifyDataIntegrity(credential, {
+          publicKey: pubKey,
+          expectedProofPurpose: options.expectedProofPurpose,
+          expectedVerificationMethod: options.expectedVerificationMethod,
+        });
+        if (!signatureResult.verified) {
+          err('PROOF_INVALID', 'proof',
+            signatureResult.errors.map(e => `${e.code}: ${e.detail}`).join('; ') || 'signature verification failed');
+        }
+      }
+    } else if (proofPresent) {
       warn('PROOF_NOT_VERIFIED', 'proof', 'offline structural verification does not validate signatures; supply a local verifier outside this adapter');
     } else {
       warn('UNSIGNED_ENVELOPE', 'credentialSubject', 'credential has no proof; authenticity is not established');
@@ -247,15 +277,28 @@ function verifyDte(credential, options = {}) {
   }
   const valid = errors.length === 0;
   const proofPresent = credential && typeof credential === 'object' && credential.proof !== undefined;
+  const signatureVerified = signatureResult !== null && signatureResult.verified === true;
+  const proofSummary = pubKey !== null && signatureResult !== null
+    ? {
+        present: proofPresent,
+        verified: signatureVerified,
+        cryptosuite: signatureResult.cryptosuite,
+        verificationMethod: signatureResult.verificationMethod,
+        ...(signatureVerified
+          ? { proofPurpose: signatureResult.proofPurpose, created: signatureResult.created }
+          : { errors: signatureResult.errors }),
+      }
+    : { present: proofPresent, verified: false };
   const report = {
     profile: 'epcis/dte/0.8-offline', valid, ok: valid, errors, warnings,
     events: valid ? events.map(e => structuredClone(e)) : [],
     subjectCount: Array.isArray(credential?.credentialSubject) ? credential.credentialSubject.length : 0,
     issuer: credential?.issuer ?? null,
     id: credential?.id ?? null,
-    proof: { present: proofPresent, verified: false },
-    authenticated: false,
-    reviewRequired: !valid || proofPresent,
+    proof: proofSummary,
+    authenticated: signatureVerified,
+    reviewRequired: !valid || (proofPresent && !signatureVerified),
+    ...(pubKey !== null ? { keyTrustCaveat: SIGNING_LIMITS[0] } : {}),
     ...(sourceComparison ? { sourceComparison } : {}),
   };
   if (options.budgetMilestones === true) {

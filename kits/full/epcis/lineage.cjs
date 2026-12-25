@@ -24,6 +24,10 @@ const { history } = require('./history.cjs');
 const {
   identifierKind, digestOf, validationReceipt, rulesetCommitment,
 } = require('./assurance.cjs');
+const { signDataIntegrity, verifyDataIntegrity, loadPublicKey, SIGNING_LIMITS } = require('./signing.cjs');
+const {
+  convertUnit, extensiveGroupForCodes, auditUnitCode,
+} = require('./cbv/unit-convert.cjs');
 
 const compareText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const round = x => Math.round(x * 1e12) / 1e12;
@@ -74,6 +78,7 @@ function weightedBlastRadius(documents, options = {}) {
   const exclude = options.exclude || [];
   check(Array.isArray(exclude) && exclude.every(x => typeof x === 'string' && x),
     'exclude', 'expected an array of identifier prefixes to exclude from the census');
+  const convertUnits = options.convertUnits === true;
   const excluded = id => exclude.some(prefix => id.startsWith(prefix));
   check(!excluded(root), 'root', 'the root identifier is excluded from the census');
 
@@ -90,6 +95,8 @@ function weightedBlastRadius(documents, options = {}) {
   const massBalance = [];
   const commingling = [];
   const uncapturedInputs = [];
+  const unitConversions = [];
+  const deprecatedUnits = [];
   function link(from, to, eventID, via, coefficient) {
     if (from === to) return;
     for (const id of [from, to]) if (excluded(id)) censusExcluded.add(id);
@@ -101,9 +108,50 @@ function weightedBlastRadius(documents, options = {}) {
 
   for (const ev of h.effective) {
     if (ev.type === 'TransformationEvent') {
-      const inputs = entries(ev.inputEPCList, ev.inputQuantityList);
-      const outputs = entries(ev.outputEPCList, ev.outputQuantityList);
+      let inputs = entries(ev.inputEPCList, ev.inputQuantityList);
+      let outputs = entries(ev.outputEPCList, ev.outputQuantityList);
       for (const o of outputs) captured.add(o.id);
+      if (convertUnits) {
+        // Audit any deprecated/deleted Rec 20 units and normalize same-measurement
+        // extensive non-affine units (e.g. KGM/GRM/TNE/LBR -> KGM, LTR/MLT -> MTQ).
+        for (const [role, list] of [['input', inputs], ['output', outputs]]) {
+          for (const item of list) {
+            if (!item.uom) continue;
+            const audited = auditUnitCode(item.uom);
+            if (audited.status === 'deprecated' || audited.status === 'marked-for-deletion') {
+              deprecatedUnits.push({ eventID: ev.eventID, id: item.id, role, uom: item.uom, status: audited.status });
+            }
+          }
+        }
+        const normalizeList = (list, role, group) => list.map(item => {
+          if (!item.uom || item.quantity === null || item.uom === group.siCode) return item;
+          const res = convertUnit(item.quantity, item.uom, group.siCode, {
+            measurement: group.measurement, allowAffine: false,
+          });
+          unitConversions.push({
+            eventID: ev.eventID, id: item.id, role,
+            fromUom: item.uom, toUom: group.siCode,
+            originalQuantity: item.quantity, convertedQuantity: round(res.value),
+            dimension: group.dimension, measurement: group.measurement,
+          });
+          return { ...item, quantity: res.value, uom: group.siCode };
+        });
+        const inUoms = inputs.map(e => e.uom).filter(Boolean);
+        const outUoms = outputs.map(e => e.uom).filter(Boolean);
+        const inHasPlain = inputs.some(e => e.uom === null);
+        const outHasPlain = outputs.some(e => e.uom === null);
+        const inGroup = !inHasPlain && inUoms.length > 0 ? extensiveGroupForCodes(inUoms) : null;
+        const outGroup = !outHasPlain && outUoms.length > 0 ? extensiveGroupForCodes(outUoms) : null;
+        const combinedGroup = !inHasPlain && !outHasPlain && inUoms.length > 0 && outUoms.length > 0
+          ? extensiveGroupForCodes([...inUoms, ...outUoms]) : null;
+        if (combinedGroup) {
+          inputs = normalizeList(inputs, 'input', combinedGroup);
+          outputs = normalizeList(outputs, 'output', combinedGroup);
+        } else {
+          if (inGroup) inputs = normalizeList(inputs, 'input', inGroup);
+          if (outGroup) outputs = normalizeList(outputs, 'output', outGroup);
+        }
+      }
       const inTotals = totalsByUom(inputs);
       const outTotals = totalsByUom(outputs);
       const uoms = [...new Set([...inTotals.keys(), ...outTotals.keys()])].sort();
@@ -258,12 +306,15 @@ function weightedBlastRadius(documents, options = {}) {
     commingling,
     uncapturedInputs,
     massBalance,
+    ...(convertUnits ? { convertUnits: true, unitConversions, deprecatedUnits } : {}),
     affected,
     limits: [
       'A fraction assumes homogeneous mixing inside a transformation and the quantities the documents state; it is an accounting share, not a measurement of any single unit.',
       'Physical links can establish historical reachability, not material contribution or current containment. Without a material path the fraction is unknown, not zero.',
       'Missing quantities or supply tiers can also leave the contribution unbounded below the whole population.',
-      'Mass balance compares stated input and output quantities per unit; different units are never converted.',
+      convertUnits
+        ? 'Same-measurement extensive physical units were normalized to coherent SI units via pinned QUDT factors; cross-dimension, dimensionless and affine units are never converted.'
+        : 'Mass balance compares stated input and output quantities per unit; different units are never converted.',
     ],
   };
 }
@@ -323,6 +374,7 @@ function judge(documents, options = {}) {
     options.mode || 'compliant',
     { ...(profile.decisions.masking === 'identifiers' ? { mask: true } : {}),
       ...(options.rulesetOverrides ? { rulesetOverrides: options.rulesetOverrides } : {}) });
+  const willSign = options.signKey !== undefined || options.privateKey !== undefined;
   const judgment = {
     schema: 'epcis/judgment/1.0',
     profile,
@@ -337,19 +389,32 @@ function judge(documents, options = {}) {
     limits: [
       'A judgment records the profile, inputs and ruleset it was made under; it does not prove the recorded movement happened.',
       'Stale means the inputs, ruleset or lineage calculation changed since the judgment. Judge again on the current inputs.',
-      'The judgment is not signed. Anyone who edits it can recompute its digest.',
+      willSign
+        ? SIGNING_LIMITS[0]
+        : 'The judgment is not signed. Anyone who edits it can recompute its digest.',
     ],
   };
-  return { ...judgment, digest: digestOf(judgment) };
+  const sealed = { ...judgment, digest: digestOf(judgment) };
+  if (willSign) {
+    return signDataIntegrity(sealed, {
+      privateKey: options.privateKey ?? options.signKey,
+      verificationMethod: options.verificationMethod,
+      created: options.created,
+      proofPurpose: options.proofPurpose,
+    });
+  }
+  return sealed;
 }
 
 // Stale propagation: the same judgment checked against current inputs and
 // the current ruleset. A withdrawn rule is withdrawalImpact's trigger;
 // changed input or rules are this one's.
 function checkJudgment(judgment, options = {}) {
+  const pubKey = (options.verifyKey !== undefined || options.publicKey !== undefined)
+    ? loadPublicKey(options.publicKey ?? options.verifyKey) : null;
   object(judgment, 'judgment');
   check(judgment.schema === 'epcis/judgment/1.0', 'judgment.schema', 'unsupported judgment version');
-  const { digest, ...content } = judgment;
+  const { digest, proof, ...content } = judgment;
   const reasons = [];
   if (digest !== digestOf(content)) reasons.push('seal-mismatch');
   let profile = null;
@@ -374,6 +439,28 @@ function checkJudgment(judgment, options = {}) {
   const currentRuleset = rulesetCommitment(options.rulesetOverrides || {}).digest;
   checks.ruleset = currentRuleset === judgment.rulesetDigest ? 'match' : 'changed';
   if (checks.ruleset === 'changed') reasons.push('ruleset-changed');
+  if (pubKey !== null || proof !== undefined) {
+    if (pubKey !== null) {
+      if (proof === undefined) {
+        checks.signature = 'absent';
+        reasons.push('signature-missing');
+      } else {
+        const sigRes = verifyDataIntegrity(judgment, {
+          publicKey: pubKey,
+          expectedProofPurpose: options.expectedProofPurpose,
+          expectedVerificationMethod: options.expectedVerificationMethod,
+        });
+        checks.signature = sigRes.verified ? 'verified' : 'invalid';
+        if (!sigRes.verified) reasons.push('signature-invalid');
+      }
+    } else if (proof !== null && typeof proof === 'object' && !Array.isArray(proof) &&
+        proof.type === 'DataIntegrityProof') {
+      checks.signature = 'unverified';
+    } else {
+      checks.signature = 'invalid';
+      reasons.push('signature-invalid');
+    }
+  }
   return {
     schema: 'epcis/judgment-staleness/1.0',
     status: reasons.length ? 'stale' : 'current',

@@ -6,6 +6,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { sensorTraceAnomaly } = require('../kits/full/epcis/contracts.cjs');
+const { checkFocusPrefixMonotonicity } = require('../kits/full/epcis/sensor-focus.cjs');
 const { canonicalJson } = require('../kits/full/epcis/dte.cjs');
 const { readJSON } = require('../kits/full/epcis/input.cjs');
 
@@ -102,11 +103,25 @@ function mad(points, threshold) {
     unscoredReason: points.length > window ? null : 'insufficient' };
 }
 
+function focusOnline(points, threshold) {
+  if (!points.length) return { alerts: [], scored: false, timeGaps: 0, unscoredReason: 'insufficient' };
+  const result = sensorTraceAnomaly([toDocument(points)], { method: 'focus-online', threshold });
+  return {
+    alerts: result.anomalies.filter(x => x.reason === 'FOCUS_CHANGEPOINT')
+      .map(x => ({ start: at(x.interval.start), end: at(x.interval.end) })),
+    scored: !result.insufficient,
+    timeGaps: result.anomalies.filter(x => x.reason === 'TIME_GAP').length,
+    unscoredReason: result.insufficient ? (result.series[0]?.status ?? 'insufficient') : null,
+  };
+}
+
 const methods = {
   'knn-current-default': { thresholds: [2.5], run: (p, t) => knn(p, t, false) },
   'knn-current-tuned': { thresholds: [1.75, 2, 2.5, 3, 3.5, 4], run: (p, t) => knn(p, t, false) },
   'knn-no-overlap': { thresholds: [1.75, 2, 2.5, 3, 3.5, 4], run: (p, t) => knn(p, t, true) },
   'rolling-median-mad': { thresholds: [2, 2.5, 3, 3.5, 4, 5], run: mad },
+  // Prefix-monotonic online Gaussian-FOCuS changepoint detector (v0.14.0).
+  'focus-online': { thresholds: [10, 15, 25, 40, 60, 100], run: focusOnline },
   // Report-only two-axis (score + z) comparison; same threshold and alerts as
   // knn-current-default. It never changes threshold selection for other methods.
   'knn-score-z': { thresholds: [2.5], reportOnly: true, run: (p, t) => knn(p, t, false, { scoreAxes: true }) },
@@ -422,6 +437,26 @@ function truncationMonotonicity(external) {
   };
 }
 
+function focusPrefixMonotonicity(external, threshold) {
+  const fixtures = [...heldout, ...external];
+  let checks = 0, violations = 0;
+  for (const f of fixtures) {
+    const r = checkFocusPrefixMonotonicity(f.points, { threshold });
+    checks += r.checks;
+    violations += r.violations;
+  }
+  return {
+    schema: 'epcis/sensor-focus-prefix-monotonicity/1.0',
+    method: 'focus-online',
+    threshold,
+    fixtures: fixtures.length,
+    prefixChecks: checks,
+    violations,
+    monotonic: violations === 0,
+    note: 'Point-level causal prefix check across every prefix 1..N-1 of each fixture: focus-online never retroactively adds or revokes an earlier alert when future points arrive.',
+  };
+}
+
 function benchmark(external = []) {
   const entries = Object.entries(methods);
   const built = {};
@@ -448,6 +483,7 @@ function benchmark(external = []) {
   }
   result.scoreAxes = scoreAxesObservation(external);
   result.truncationMonotonicity = truncationMonotonicity(external);
+  result.focusPrefixMonotonicity = focusPrefixMonotonicity(external, built['focus-online'].threshold);
   return result;
 }
 
@@ -465,5 +501,5 @@ if (require.main === module) {
     process.exitCode = 1;
   }
 }
-module.exports = { benchmark, evaluate, knn, mad, readExternal, replay, synthetic, toDocument,
-  leakageAudit, truncationMonotonicity, scoreAxesObservation };
+module.exports = { benchmark, evaluate, knn, mad, focusOnline, readExternal, replay, synthetic, toDocument,
+  leakageAudit, truncationMonotonicity, focusPrefixMonotonicity, scoreAxesObservation };
