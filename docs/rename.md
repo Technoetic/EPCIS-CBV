@@ -34,7 +34,7 @@ git fetch origin --tags
 ### Codex
 
 ```sh
-codex plugin marketplace add Technoetic/EPCIS-CBV@v0.14.0
+codex plugin marketplace add Technoetic/EPCIS-CBV@v0.14.1
 codex plugin add epcis@epcis-local
 codex plugin list
 ```
