@@ -2,7 +2,7 @@
 
 // Opt-in prefix-monotonic online changepoint detection (FOCuS / functional
 // online CUSUM pattern: Dilillo et al. arXiv:2312.08817 Poisson-FOCuS &
-// Romano et al. arXiv:2102.07557 / JMLR 2023 Gaussian-FOCuS) and irregular-
+// Romano et al. arXiv:2110.08205 / JMLR 2023 Gaussian-FOCuS) and irregular-
 // sampling interval-weighted statistics (arXiv:1304.6616) for EPCIS sensor
 // series (v0.14.0).
 //

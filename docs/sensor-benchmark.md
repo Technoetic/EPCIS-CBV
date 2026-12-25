@@ -62,7 +62,7 @@ npm run --silent benchmark:sensor -- --input labeled.json > sensor-benchmark.jso
 
 ## v0.14.0 접두사 단조 FOCuS 온라인 탐지와 간격 가중 통계
 
-기존 k-NN 및 이동 중앙값/MAD 메서드의 임계값과 수치는 그대로 유지하면서, 인과형 온라인 변화점 탐지기 **`focus-online`**(Dilillo 외 `arXiv:2312.08817` Poisson-FOCuS 및 Romano 외 `arXiv:2102.07557` / JMLR 2023 Gaussian-FOCuS 패턴)과 불규칙 표본용 **`--interval-weighted`** 통계(`arXiv:1304.6616`)를 옵트인으로 추가했습니다.
+기존 k-NN 및 이동 중앙값/MAD 메서드의 임계값과 수치는 그대로 유지하면서, 인과형 온라인 변화점 탐지기 **`focus-online`**(Dilillo 외 `arXiv:2312.08817` Poisson-FOCuS 및 Romano 외 `arXiv:2110.08205` / JMLR 2023 Gaussian-FOCuS 패턴)과 불규칙 표본용 **`--interval-weighted`** 통계(`arXiv:1304.6616`)를 옵트인으로 추가했습니다.
 
 - **`focus-online`**: 초반 `warmup`(기본 6) 표본으로만 중앙값·MAD 기준선을 고정하고, 이후 매 시점마다 과거 정보만으로 2차 로그우도 상한 포락선(FOCuS)을 갱신하며 경보 후 즉시 재무장합니다. `benchmark-sensor.cjs`의 `focusPrefixMonotonicity` 블록은 holdout 12건의 모든 접두사 길이 `1..N-1`(총 420회)에서 소급 경보 생성·취소가 **0건**임을 검증합니다.
 - **합성 holdout 비교 (`focus-online`, 보정 임계값 10)**: 이탈 재현율 1.0000(4/4), 중앙 탐지 지연 0분, 경보 중첩 정밀도 0.4000(출하당 오경보 0.5000 — 주기적 제상 구간 `+2.3°C`가 기준선 대비 실제 평균 이동으로 감지됨). 제상 패턴 모델링은 범위 밖이며, 이 수치는 현장 성능이나 제품 적합성 판정이 아닙니다.
