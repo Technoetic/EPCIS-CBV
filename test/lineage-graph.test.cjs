@@ -119,8 +119,10 @@ test('a container connects goods only while both are in it', () => {
   assert.deepEqual(view(blast(shared, S(1))), { [PALLET]: 'container estimated', [S(2)]: 'co-packed estimated' },
     'the neighbours of a neighbour are not followed');
   // What was made from a neighbour is still listed as co-packed.
-  const used = doc(pack('ADD', PALLET, S(1), S(2)), pack('DELETE', PALLET), make([S(2)], [S(9)]));
+  // It is not opened in its turn: a part fitted to it never met the root.
+  const used = doc(pack('ADD', PALLET, S(1), S(2)), pack('DELETE', PALLET), make([S(2)], [S(9)]), fit('ADD', S(9), S(7)));
   assert.equal(view(blast(used, S(1)))[S(9)], 'co-packed estimated');
+  assert.equal(S(7) in view(blast(used, S(1))), false);
   // A neighbour that was used before it met the root is no path.
   const early = doc(make([[LOT('N'), 1]], [S(8)]), pack('ADD', PALLET, S(1), [LOT('N'), 4]));
   assert.equal(S(8) in view(blast(early, S(1))), false);
