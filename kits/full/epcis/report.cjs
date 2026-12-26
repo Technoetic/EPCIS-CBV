@@ -27,7 +27,10 @@ function scenarios(doc, corrections) {
       label: id.split('/').at(-1), packed: members.includes(id),
       shipped: out.shipped.includes(id), flagged: out.flags.some(f => f.id === id),
     }));
+    const said = list => list.map(x => x.reason + (x.count ? ' ' + x.count : ''));
     return {
+      alerts: said(out.alerts), notices: said(out.notices),
+      lots: out.lots.flatMap(l => l.shipped.map(q => l.id.split('/').at(-1) + ' ' + q.quantity + (q.uom ? ' ' + q.uom : ''))),
       title: missing ? '해체 기록 미수신' : labels[i],
       time: event.eventTime.slice(11, 16), id: missing ? '' : record.eventID,
       type: record.type, step: record.bizStep, missing,
@@ -75,7 +78,9 @@ function mount(data) {
       card.querySelector('strong').textContent = unit.packed ? '팔레트 안' : '팔레트 밖';
       card.querySelector('em').textContent = unit.flagged ? '부적합' : unit.shipped ? '출하 추론' : '생산 완료';
     });
-    el('dispatched').textContent = row.counts.shipped;
+    el('alerts').hidden = !row.alerts.length;
+    el('alerts').textContent = '확인 필요: ' + row.alerts.join(', ');
+    el('dispatched').textContent = [row.counts.shipped, ...row.lots].join(' + ');
     el('received').textContent = row.counts.received;
     el('flagged').textContent = row.counts.nonConformant;
     el('summary').textContent = row.issue ? '부적합 판정이 난 B까지 출하 후보에 포함됩니다.'
@@ -89,6 +94,7 @@ function mount(data) {
     el('dock').textContent = row.dock || '출하 전';
     el('event').textContent = row.id || '아직 수신되지 않았습니다.';
     el('status').textContent = row.missing ? '기록 대기' : row.step;
+    el('notices').textContent = row.notices.join(', ') || '없음';
   }
   modes.forEach((button, i) => button.addEventListener('click', () => { mode = i; show(); }));
   el('prev').onclick = () => { if (index > 0) { index--; show(); } };
@@ -156,10 +162,11 @@ header span{font-size:11px}header b{font-size:14px}h2{font-size:18px}#steps{disp
 <div id="part0" class="unit"><b>A</b><small></small><strong></strong><em></em></div>
 <div id="part1" class="unit"><b>B</b><small></small><strong></strong><em></em></div>
 </div></div>
+<p id="alerts" class="warn" hidden></p>
 <div class="totals"><div>출하 후보 <b id="dispatched"></b></div><div>수령 추론 <b id="received"></b></div><div>부적합 <b id="flagged"></b></div></div>
 <div id="detail"><h3 id="summary"></h3><p id="explain"></p></div>
 <details><summary>이벤트 ID와 출하 근거 보기</summary>
-<dl><dt>선택 사건</dt><dd id="event"></dd><dt>업무 단계</dt><dd id="status"></dd><dt>스캔 대상</dt><dd id="scan"></dd><dt>출하 위치</dt><dd id="dock"></dd></dl></details>
+<dl><dt>선택 사건</dt><dd id="event"></dd><dt>업무 단계</dt><dd id="status"></dd><dt>스캔 대상</dt><dd id="scan"></dd><dt>출하 위치</dt><dd id="dock"></dd><dt>참고</dt><dd id="notices"></dd></dl></details>
 </section>
 </div>
 <footer>2026년 12월 16일 · GS1 EPCIS 2.0 · 모든 시각은 한국 표준시입니다. 이 파일은 네트워크 연결 없이 동작합니다.</footer>

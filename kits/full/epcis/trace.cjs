@@ -258,9 +258,10 @@ function trace(h, root, at, options = {}) {
   const { since, before } = follow(reading, root);
   const affected = id => since.has(id);
 
-  const makes = new Map(), uses = new Map(), usedLoads = new Map();
+  const makes = new Map(), uses = new Map(), usedLoads = new Map(), otherUses = new Map();
   for (const p of processes.values()) {
     for (const x of p.outputs) push(makes, x.key, x);
+    if (!affected(p)) for (const x of p.inputs) push(otherUses, x.key, x);
     for (const x of [...p.inputs, ...p.contents]) push(uses, x.key, x);
     for (const x of p.contents) usedLoads.set(x.membership, x.time);
   }
@@ -705,12 +706,13 @@ function trace(h, root, at, options = {}) {
     if (action !== 'OBSERVE') continue;
     if (touched(view)) notices.push({ eventID, reason: 'OBSERVATION_ONLY', ...(parent ? { id: parent } : {}) });
     if (!parent) continue;
-    // Seen inside, but never recorded as put in: scans of the container miss it.
+    // Seen inside, but never recorded as put in: scans of the container miss
+    // it, and so does a process that took the container with all that was in it.
     const known = new Set((reading.inside.get(parent) || []).filter(m => present(m, time)).map(m => m.member));
     const loose = list.filter(x => !known.has(x.key));
     const missed = idsOf(look(loose.filter(x => x.serial).map(x => x.key), loose.filter(x => !x.serial), time));
-    if (missed.length && [...(moves.get(parent) || []), ...(passing.get(parent) || [])]
-      .some(s => s.eventID !== eventID && missed.some(id => !s.shown.has(id)))) {
+    if (missed.length && ((otherUses.get(parent) || []).some(x => x.time >= time) || [...(moves.get(parent) || []), ...(passing.get(parent) || [])]
+      .some(s => s.eventID !== eventID && missed.some(id => !s.shown.has(id))))) {
       alerts.push({ eventID, reason: 'OBSERVED_NOT_PACKED', id: parent, ids: missed.slice(0, EXAMPLES), ...(kind ? { bizStep: kind } : {}) });
     }
   }
@@ -799,7 +801,8 @@ function trace(h, root, at, options = {}) {
       const used = taken.get(x.bizStep) || new Set(), all = departures.filter(d => d.id === id && (what === 'loading' ? d.time >= time : d.stands));
       taken.set(x.bizStep, used);
       if (lot.load && all.some(d => d.load === lot.load)) continue;
-      if (what === 'no step') { out.set(id, x); continue; }
+      // An amount that nobody stated, in a container, only leaves with it.
+      if (what === 'no step' || (lot.load && lot.quantity === null)) { out.set(id, x); continue; }
       const free = all.filter(d => !used.has(d) && (lot.quantity === null || (d.quantity !== null && d.uom === lot.uom)));
       const exact = free.find(d => lot.quantity === null || d.quantity === lot.quantity);
       if (exact) { used.add(exact); continue; }

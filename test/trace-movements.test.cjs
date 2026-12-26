@@ -191,6 +191,10 @@ test('a box whose contents nobody recorded is said once, and a product that leav
   // Seen inside, but never recorded as put in.
   const seen = run([made, pack(2, 'ADD', BOX, [unit(40)]), pack(3, 'OBSERVE', BOX, [unit(1)]), scan(4, 'shipping', [BOX])]);
   assert.deepEqual([seen.counts.shipped, alerts(seen)], [0, ['OBSERVED_NOT_PACKED']]);
+  for (const before of [[pack(2, 'ADD', CRATE, [unit(40)])], [pack(2, 'ADD', CRATE, [unit(40)]), pack(2, 'DELETE', CRATE)]]) {
+    const used = run([made, ...before, pack(3, 'OBSERVE', CRATE, [unit(1)]), make(4, [unit(9)], { inputEPCList: [CRATE] }), scan(5, 'shipping', [unit(9)])]);
+    assert.deepEqual([used.counts.shipped, alerts(used)], [0, ['OBSERVED_NOT_PACKED']]);
+  }
   // The only record is a gate step of the company's own.
   assert.deepEqual(alerts(run([made, scan(3, 'https://example.com/steps/gate-out', [BOX])])), ['NO_KNOWN_CONTENTS']);
 });
