@@ -164,8 +164,9 @@ test('a judgment records profile, inputs and receipt, and goes stale on change',
   assert.ok(checkJudgment(tampered, {}).reasons.includes('seal-mismatch'));
 });
 
-test('weighted lineage and judgment run through the CLI', () => {
+test('weighted lineage and judgment run through the CLI', t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'epcis-v120-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'doc.json');
   fs.writeFileSync(file, JSON.stringify(commingled()));
   const run = args => execFileSync(process.execPath,
