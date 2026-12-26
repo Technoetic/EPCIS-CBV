@@ -181,7 +181,8 @@ test('UTF-16 files with a byte order mark are read', () => {
 test('exit codes and an unknown profile on the command line', () => {
   const check = (...args) => cli('check', ...args);
   project({ 'a.sql': "SELECT to_date(x, 'YYMMDD') FROM t;" }, (dir) => {
-    assert.equal(check('--project', dir).status, 0);
+    // The tables of the kits are missing here, so not everything could be checked.
+    assert.equal(check('--project', dir).status, 3);
     assert.equal(check('--project', dir, '--fail-on-finding').status, 2);
     const wrong = check('--project', dir, '--profile', 'fulll');
     assert.equal(wrong.status, 1);

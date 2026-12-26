@@ -22,7 +22,7 @@ const USAGE = [
   '  epcis dte wrap|verify|secret|mask|prove [--help]',
   '  epcis contracts --help    recall scope, judgments, receipts, signatures, units and analysis',
   '  epcis check    --project <dir> [--profile auto|full|lite] [--json] [--fail-on-finding]',
-  '                 exit code 0 verdict given, 3 incomplete; with --fail-on-finding also 2 for findings',
+  '                 exit code 0 everything was checked, 3 not everything; with --fail-on-finding 2 for findings',
   '  epcis scaffold --project <dir> --profile full|lite [--out <subdir>] [--force] [--json]',
   '  epcis capacity [--lines 10] [--rate 1] [--hours 24] [--days 300] [--ops 8] [--parts 5] [--tests 4]',
   '                 [--hot-years 2] [--years 15] [--disk-tb 7.68] [--telemetry-devices 0] [--json]',
@@ -56,6 +56,7 @@ function verdictLine(report) {
   const count = summary.totalFindings + summary.unicodeFindings;
   if (report.verdict === 'fail') return `Verdict: FAIL. ${count} finding(s) to fix${report.incompleteReasons.length ? ', and not everything could be checked' : ''}.`;
   if (report.verdict === 'incomplete') return 'Verdict: INCOMPLETE. Nothing wrong was found in what could be read, but that is not a pass.';
+  if (summary.notChecked) return `Verdict: PASS. Nothing wrong was found, but ${summary.notChecked} control(s) could not be judged. None of them is a blocking one.`;
   return 'Verdict: PASS. Everything this check looks at was read, and nothing wrong was found.';
 }
 
@@ -99,14 +100,20 @@ function formatCheckReport(report) {
     for (const s of report.notOpened.slice(0, 20)) lines.push(`  ${s.path} (${s.why})`);
     if (report.notOpenedCount > 20) lines.push(`  and ${report.notOpenedCount - 20} more`);
   }
+  if (report.notJudged.length) {
+    lines.push('Program files taken for tests or examples, so not judged:');
+    for (const f of report.notJudged.slice(0, 50)) lines.push(`  ${f}`);
+    if (report.notJudged.length > 50) lines.push(`  and ${report.notJudged.length - 50} more (--json lists all)`);
+  }
   if (report.notApplied.length) lines.push(`Read, but not counted as part of the installed schema: ${report.notApplied.map((f) => f.file || f).join(', ')}`);
   return lines.join('\n');
 }
 
-// 0: a verdict was reached. 3: it was not. 2: findings, only when asked for.
+// 2: findings, only when asked for. 3: something could not be checked, whether or
+// not something else was found. 0: everything was checked.
 function checkExitCode(report, failOnFinding) {
-  if (report.verdict === 'fail') return failOnFinding ? 2 : 0;
-  return report.verdict === 'incomplete' ? 3 : 0;
+  if (failOnFinding && report.verdict === 'fail') return 2;
+  return report.incompleteReasons.length ? 3 : 0;
 }
 
 function formatCapacity(cap) {
@@ -120,7 +127,7 @@ function formatCapacity(cap) {
     `Annual core data:  ${cap.yearly.totalTib} TiB/yr (${cap.yearly.totalTb} TB/yr) | Unpartitioned tables: ${cap.yearly.unpartitionedTib} TiB/yr (receipts: ${cap.yearly.receiptsTib} TiB/yr)`,
     `${a.retentionYears}-year raw total: ${cap.retention.rawUncompressedTib} TiB (${cap.retention.rawUncompressedTb} TB) | Cold heap-only compressed (${a.coldCompressionRatio}x): ${cap.retention.coldHeapOnlyCompressedTib} TiB`,
     `Hot NVMe (${a.diskDecimalTb} TB = ${a.diskBinaryTib} TiB): ${a.hotYears}-yr window = ${range.windowTotalTib[0]} to ${range.windowTotalTib[1]} TiB -> headroom ${range.headroomPct[0]}% to ${range.headroomPct[1]}%${cap.hotTier.telemetryTib ? ` with ${cap.hotTier.telemetryTib} TiB telemetry` : ''}`,
-    `Unpartitioned growth horizon: Year-${a.retentionYears} Hot = ${cap.hotTier.year15HotWithUnpartitionedTib} TiB or more (volume full between year ${range.yearsUntilHotVolumeFull[0]} and ${range.yearsUntilHotVolumeFull[1]})`,
+    `Unpartitioned growth horizon: Year-${a.retentionYears} Hot = ${cap.hotTier.year15HotWithUnpartitionedTib} TiB or more${cap.hotTier.telemetryTib ? ' with telemetry' : ''} (volume full between year ${range.yearsUntilHotVolumeFull[0]} and ${range.yearsUntilHotVolumeFull[1]})`,
     `Row bytes (table+index): ${rows}`,
     `  Source: ${a.rowSizeSource}. The worse end of each range is ${a.growthFactor}x, an assumption for bloat and longer codes.`,
     'Not included: audit ledger, EPCIS events, quarantine, WAL, backups and replicas.',
