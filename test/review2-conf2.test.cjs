@@ -105,3 +105,57 @@ test('T15: a password may start with a # or a ;', () => {
     F('app.properties', 'db.url=jdbc:postgresql://x?user=a&password=&ssl=true\n'),
   ]);
 });
+
+const configMap = (data) => ({ 'k8s/pg.yaml': `kind: ConfigMap\nmetadata:\n  name: postgres-config\ndata:\n${data}` });
+const command = (text) => ({ 'docker-compose.yml': `services:\n  db:\n    image: postgres:17\n    ${text}\n` });
+const cluster = (section) => ({ 'k8s/cluster.yaml': `apiVersion: postgresql.cnpg.io/v1\nkind: Cluster\nspec:\n  postgresql:\n${section}` });
+const OPEN = 'host all all 0.0.0.0/0 trust';
+
+test('T03: access rules and ssl inside Kubernetes, Helm and Compose files are judged', () => {
+  for (const [label, files, line] of [
+    ['ConfigMap, access rules', configMap(`  pg_hba.conf: |\n    local all all peer\n    ${OPEN}\n`), 7],
+    ['ConfigMap, settings', configMap('  postgresql.conf: |\n    jit = off\n    ssl = off\n'), 7],
+    ['ConfigMap, patroni.yml', configMap(`  patroni.yml: |\n    postgresql:\n      pg_hba:\n        - ${OPEN}\n`), 8],
+    ['Helm values', { 'helm/values.yaml': `primary:\n  pgHbaConfiguration: |-\n    ${OPEN}\n` }, 3],
+    ['Helm values, settings', { 'helm/values.yaml': 'image: bitnami/postgresql\nprimary:\n  extendedConfiguration: |-\n    ssl = off\n' }, 4],
+    ['CloudNativePG, access rules', cluster(`    pg_hba:\n      - ${OPEN}\n`), 6],
+    ['CloudNativePG, ssl', cluster('    parameters:\n      ssl: "off"\n'), 6],
+    ['Compose', command('command: postgres -c ssl=off'), 4],
+    ['Compose, list', command('command: ["postgres", "-c", "password_encryption=md5"]'), 4],
+    ['Compose, list over lines', command('command:\n      - postgres\n      - -c\n      - ssl=off'), 7],
+    ['Compose, long option', command('command: postgres -c jit=off --ssl=off'), 4],
+    ['Kubernetes arguments', { 'k8s/d.yaml': 'spec:\n  containers:\n    - image: postgres:17\n      args: ["-c", "ssl=off"]\n' }, 4],
+    ['the file that hba_file names', { ...command('command: postgres -c hba_file=/etc/pg/access.conf'), 'pg/access.conf': `${OPEN}\n` }, 1],
+  ]) {
+    const report = add(files);
+    const c = control(report, 'T03');
+    assert.deepEqual([c.status, c.findings[0]?.line], ['fail', line], `${label}: ${told(report)}`);
+    assert.ok(Object.keys(files).includes(c.findings[0].file), label);
+  }
+  for (const [label, files] of Object.entries({
+    'a file that is not here': command('command: postgres -c hba_file=/etc/pg/access.conf'),
+    'an alias': cluster('    pg_hba: *rules\n'),
+    'a template': configMap('  pg_hba.conf: |\n    {{ .Values.hba | nindent 4 }}\n'),
+    'rules as maps': cluster('    pg_hba:\n      - type: host\n        method: trust\n'),
+  })) {
+    const report = add(files);
+    assert.deepEqual([control(report, 'T03').status, report.verdict], ['not_checked', 'incomplete'], label);
+    assert.equal(control(report, 'T03').notChecked[0].file, Object.keys(files)[0], label);
+  }
+});
+
+test('T03: sound settings and settings of other programs stay quiet', () => {
+  for (const [label, files] of Object.entries({
+    ConfigMap: configMap("  pg_hba.conf: |\n    # rules\n    hostssl all all 10.0.0.0/8 scram-sha-256\n  postgresql.conf: |\n    ssl = on\n    jit = off\n    hba_file = '/etc/pg_hba.conf'\n"),
+    CloudNativePG: cluster('    parameters:\n      ssl: "on"\n    pg_hba:\n      - hostssl all all 10.0.0.0/8 scram-sha-256\n'),
+    Compose: command('command: ["postgres", "-c", "config_file=/etc/postgresql/postgresql.conf", "-c", "ssl=on"]'),
+    'nginx in a ConfigMap': configMap('  default.conf: |\n    ssl off;\n    proxy_pass http://postgres-ui;\n'),
+    RabbitMQ: { 'helm/values.yaml': 'extendedConfiguration: |\n  listeners.ssl.default = 5671\n' },
+    'another program': { 'docker-compose.yml': 'services:\n  app:\n    depends_on:\n      - postgres\n      - redis\n    command: myapp --ssl=off\n' },
+    'psql -c': { 'x.sh': 'psql "host=postgres" -c "SHOW ssl"\n' },
+    'a database for tests': { 'docker-compose.test.yml': 'services:\n  db:\n    image: postgres:17\n    command: postgres -c ssl=off\n    environment:\n      POSTGRES_HOST_AUTH_METHOD: trust\n' },
+  })) {
+    const report = add(files);
+    assert.deepEqual([report.verdict, report.summary.notChecked], ['pass', 0], `${label}: ${told(report)}`);
+  }
+});
