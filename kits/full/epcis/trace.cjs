@@ -538,7 +538,7 @@ function trace(h, root, at, options = {}) {
     }
     if (!leaving && !arriving && ['ObjectEvent', 'TransactionEvent'].includes(type) && action !== 'ADD' &&
       (kind === null || !standard || BEFORE_LEAVING.has(kind) || sign(ev, kind))) {
-      for (const id of [...items, ...view.nested]) push(passing, id, { eventID, time, bizStep: kind, shown: new Set(idsOf(view)) });
+      for (const id of [...items, ...view.nested]) push(passing, id, { eventID, time, bizStep: kind, view, shown: new Set(idsOf(view)) });
     }
     if (!leaving && !arriving) continue;
     // A process has two sides, and taking goods out of an order says that they
@@ -711,8 +711,10 @@ function trace(h, root, at, options = {}) {
     const known = new Set((reading.inside.get(parent) || []).filter(m => present(m, time)).map(m => m.member));
     const loose = list.filter(x => !known.has(x.key));
     const missed = idsOf(look(loose.filter(x => x.serial).map(x => x.key), loose.filter(x => !x.serial), time));
+    // Another amount of the same lot in the same load does not stand for this one.
+    const shows = (s, id) => (amounted.has(id) ? [...s.view.counted].some(m => m.container === parent && m.member === id) : s.shown.has(id));
     if (missed.length && ((otherUses.get(parent) || []).some(x => x.time >= time) || [...(moves.get(parent) || []), ...(passing.get(parent) || [])]
-      .some(s => s.eventID !== eventID && missed.some(id => !s.shown.has(id))))) {
+      .some(s => s.eventID !== eventID && missed.some(id => !shows(s, id))))) {
       alerts.push({ eventID, reason: 'OBSERVED_NOT_PACKED', id: parent, ids: missed.slice(0, EXAMPLES), ...(kind ? { bizStep: kind } : {}) });
     }
   }
@@ -787,7 +789,7 @@ function trace(h, root, at, options = {}) {
   // A serial is one thing: it left or it did not. An amount of a lot is
   // answered by the departure of that same load. Without a container, loading
   // is answered by a later departure of exactly that much, a sign of transport
-  // by any departure of that much, and a scan that gives no step by nothing.
+  // by an earlier one, and a scan that gives no step by nothing.
   const departures = [...scans.filter(s => s.leaving), ...withdrawn].sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0))
     .flatMap(({ time, first, view }) => first.lots.map(q => ({ id: q.epcClass, time, stands: view === first, quantity: q.quantity ?? null, uom: q.uom ?? null, load: first.loadOf.get(q) })));
   function unanswered(list, what) {
@@ -798,7 +800,7 @@ function trace(h, root, at, options = {}) {
         if (!left(id) && !(voidedAt.get(id) >= time) && !(uses.get(id) || []).some(u => u.time >= time)) out.set(id, x);
         continue;
       }
-      const used = taken.get(x.bizStep) || new Set(), all = departures.filter(d => d.id === id && (what === 'loading' ? d.time >= time : d.stands));
+      const used = taken.get(x.bizStep) || new Set(), all = departures.filter(d => d.id === id && (what === 'loading' ? d.time >= time : d.stands && (lot.load || d.time <= time)));
       taken.set(x.bizStep, used);
       if (lot.load && all.some(d => d.load === lot.load)) continue;
       // An amount that nobody stated, in a container, only leaves with it.
