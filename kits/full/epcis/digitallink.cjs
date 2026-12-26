@@ -287,14 +287,22 @@ const namesOne = (ai, value, ais) => ['00', '402', '8017', '8018'].includes(ai) 
 // Digital Link. Rooms, orders and process steps are not: 01 and 00 are common
 // names of folders, so a long number behind them is not enough.
 function meant(name, ai, written, value, ais) {
-  if (name !== ai) return /^\d{12}/.test(written) || (ai === '01' && /^\d{8}/.test(written));
+  if (name !== ai) return (LOOSE.includes(ai) ? /^\d{6}/ : ai === '01' ? /^\d{8}/ : /^\d{12}/).test(written);
   const qualified = ais.some(k => QUALIFIES[k]?.includes(ai));
   if (LOOSE.includes(ai)) return qualified && /^\d{6}/.test(value);
   if (!/^\d{12}/.test(written)) return false;
-  if (!problemOf(ai, value)) return true;
-  if (ai === '01') return /^0\d{13}$/.test(written) || qualified;
-  return ai !== '00' || /^\d{16,20}$/.test(value);
+  if (!problemOf(ai, value) || qualified) return true;
+  // Units of machine 402 are often numbered by date and time.
+  if (!/^\d{13}/.test(written) || STAMP.test(written)) return false;
+  return ai === '01' ? /^\d{13,14}$/.test(written) : ai !== '00' || /^\d{16,20}$/.test(value);
 }
+const STAMP = /^(?:20\d\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d*|1[4-9]\d{11})$/;
+
+// Whether a company put names of its own behind a key that is right in itself,
+// such as /units/17, /2026/1 or /21/A1/info. That is no slip of the pen: the
+// same address names the same thing each time.
+const assigned = k => PRIMARY.includes(k) || Object.hasOwn(QUALIFIES, k) || DATE.test(k) || MEASURE.test(k) || OTHERS.test(k);
+const ownNames = (ai, value, ais) => !problemOf(ai, value) && ais.some(k => !assigned(k));
 
 /**
  * Find the GS1 key in a web address. A company may use its own domain, put its
@@ -305,7 +313,8 @@ function meant(name, ai, written, value, ais) {
  * at is the position of the key among the parts of the path. On a private
  * domain a value that breaks its rule may simply not be a GS1 identifier. On
  * id.gs1.org it is a broken one. near is the problem of an address on a private
- * domain that was probably meant to be one.
+ * domain that was probably meant to be one, and near.own is true when only the
+ * names behind the key are the company's own.
  */
 function readLink(address) {
   const url = new URL(address), home = /^id\.gs1\.org\.?$/i.test(url.hostname);
@@ -338,9 +347,9 @@ function readLink(address) {
     }
     if (!wrong) return { ai, value, qualifiers, home, at: i, before: segments.slice(0, i).join('/'), url };
     problem ||= wrong;
-    if (!home && meant(segments[i], ai, segments[i + 1], value, ais)) near ||= wrong;
+    if (!home && meant(segments[i], ai, segments[i + 1], value, ais)) near ||= { ...wrong, own: ownNames(ai, value, ais) };
   }
-  return { home, near, problem:problem || bad(home ? 'unsupported or malformed GS1 Digital Link path' : 'no GS1 key in this web address', home ? 'UnsupportedScheme' : 'UnsupportedDomain') };
+  return { home, near, problem: problem || bad(home ? 'unsupported or malformed GS1 Digital Link path' : 'no GS1 key in this web address', home ? 'UnsupportedScheme' : 'UnsupportedDomain') };
 }
 
 const BY_AI = Object.fromEntries(Object.entries(SCHEMES).filter(([, s]) => s.ai.length === 1).map(([scheme, s]) => [s.ai[0], scheme]));

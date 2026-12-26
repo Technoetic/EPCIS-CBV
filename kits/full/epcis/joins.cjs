@@ -114,7 +114,8 @@ function addUp(values) {
  * lotOf       Map serial key -> Set of lot keys
  * seen        every key that any event names
  * aliases     [{ from, to }] texts that differ from their key
- * problems    [{ id, reason }] texts that look like GS1 identifiers but cannot be read
+ * problems    [{ id, reason, own }] texts that look like GS1 identifiers but cannot be read
+ *             own is true when a company put names of its own behind a valid key
  */
 function read(events, options = {}) {
   const until = options.until ?? null;
@@ -326,7 +327,7 @@ function read(events, options = {}) {
     const d = describe(id), near = d.problem || d.gs1 ? null : flaw(id);
     if (d.problem) problems.push({ id, reason: d.problem });
     // An address of a company that was meant to be a GS1 Digital Link.
-    else if (near && !near.sure) problems.push({ id, reason: near.reason });
+    else if (near && !near.sure) problems.push({ id, reason: near.reason, own: near.own });
     else if (d.key !== id) aliases.push({ from: id, to: d.key });
   }
   return { processes, memberships, inside, holding, gaps, ties, lots, lotOf, seen, aliases, problems };

@@ -3,7 +3,7 @@
 const { createHash } = require('node:crypto');
 const { CBV, ProfileError, check } = require('./profile.cjs');
 const { VOC, lookup } = require('./cbv/catalog.cjs');
-const { PRIMARY, numberOf, dlEncode, readLink } =require('./digitallink.cjs');
+const { PRIMARY, numberOf, dlEncode, readLink } = require('./digitallink.cjs');
 const { describe } = require('./identity.cjs');
 const { validateEvent } = require('./validate.cjs');
 
@@ -121,7 +121,7 @@ function identifier(value, path) {
   settle(urn || !written.endsWith('/') || !(id.gs1 || KEY_SHAPE.test(written)), path, 'a GS1 Digital Link does not end in a slash. Remove the final slash');
   if (!id.gs1) {
     if (urn || !KEY_SHAPE.test(written)) return value;
-    settle(false, path, 'looks like a GS1 Digital Link, but: ' + (link.near || link.problem).reason +'. Correct the identifier');
+    settle(false, path, 'looks like a GS1 Digital Link, but: ' + (link.near || link.problem).reason + '. Correct the identifier');
   }
   settle(!/^urn:epc:id:(?:sgln|grai|gdti|sgcn):[^.]*\.[^.]*$/i.test(value), path,
     'an EPC URN of this scheme needs its last component. Write .0 for a location without an extension, and urn:epc:idpat:...* for a class');
@@ -130,7 +130,7 @@ function identifier(value, path) {
   // The path of the company may contain a number that looks like a key. The
   // reference implementation takes the first of a fixed order, not the last.
   const at = read ? parts.length - brief[0].split('/').length + 1 : link?.at;
-  settle(urn || PRIMARY.map(k => theirs.slice(0, -1).indexOf(k)).find(i => i >= 0) === at ||/^https:\/\/id\.gs1\.org$/i.test(host), path, 'the path contains more than one number of a GS1 key, and which one counts is not agreed. Write the identifier with https://id.gs1.org');
+  settle(urn || PRIMARY.map(k => theirs.slice(0, -1).indexOf(k)).find(i => i >= 0) === at || /^https:\/\/id\.gs1\.org$/i.test(host), path, 'the path contains more than one number of a GS1 key, and which one counts is not agreed. Write the identifier with https://id.gs1.org');
   // An EPC URN has one spelling for each character. The reference implementation
   // keeps it, so "(" stays literal. In a Digital Link "(" and "%28" both occur.
   const spelled = urn ? written : ours.slice(at).join('/');

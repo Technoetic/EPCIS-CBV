@@ -109,6 +109,43 @@ test('goods packed under an address that nobody can read are asked about, compan
   assert.deepEqual(run('urn:uuid:3f2504e0-4f89-41d3-9a0c-0305e82c3301')[1], []);
 });
 
+test('goods named by a company throughout raise no alert, a slip in a number does', () => {
+  const RAW = SHOP + '/lots/R-7', reasonsOf = r => reasons(r.alerts);
+  const run = (names, left, root = RAW) => {
+    const d = doc(event('TransformationEvent', 1, { inputQuantityList: [{ epcClass: RAW, quantity: 1 }], outputEPCList: names }), pack(2, BOX, left), scan(3, 'shipping', [BOX]));
+    const t = trace(history([d]), root), b = blastRadius([d], { root });
+    return [t.shipped.length, reasonsOf(t), reasonsOf(b)];
+  };
+  const unread = 'UNRESOLVED_EPC_SCHEME', dark = 'UNREADABLE_IDENTIFIER';
+  // Names of the company behind a valid key: complete when each one left.
+  for (const tail of [ITEM + '/units/', '/01/9521234567899/units/', ITEM + '/2026/', '/gln/' + GLN + '/dock/', '/giai/9521234ABC/part/']) {
+    const [one, two] = [1, 2].map(n => SHOP + tail + n);
+    assert.deepEqual(run([one, two], [one, two]), [2, [], []], tail);
+    assert.deepEqual(run([one, two], [one, two], one), [1, [], []], tail);
+    assert.deepEqual(run([one, two], [one]), [1, [unread], []], tail);
+    assert.deepEqual(run([one, two], [one], two), [0, [unread], []], tail);
+  }
+  // The unit left under its plain name, and nobody can see that it is the same.
+  assert.deepEqual(run([SHOP + ITEM + '/21/A1/passport'], [UNIT]), [0, [unread], []]);
+  // A number that breaks its own rule is a slip, also when it was shipped.
+  for (const tail of ['/01/9521234567890', '/01/19521234567890', '/01/09521234567890/21/A1', ITEM + '/21/' + '9'.repeat(21), ITEM + '/30/5']) assert.deepEqual(run([SHOP + tail], [SHOP + tail]), [1, [unread], [dark]], tail);
+  // Units of a numbered machine or station, numbered by date and time.
+  for (const tail of ['/machine/402/202612260001', '/station/253/2026122600017', '/room/414/20261226153000', '/cell/417/261226000123', '/line/8017/202612260001', '/line/01/2026122600013',
+    '/line/01/1766707200001', '/00/2026122615300000']) {
+    assert.deepEqual(run([SHOP + tail], [SHOP + tail]), [1, [], []], tail);
+    assert.deepEqual(run([SHOP + tail], [SHOP + '/other/1']), [0, [], []], tail);
+  }
+});
+
+test('an unread name of another item is no reason to ask, in every spelling of the item', () => {
+  const other = '09520000000028';
+  for (const [tail, asked] of [['/01/' + other, false], ['/01/' + other.slice(1), false], ['/gtin/' + other, false], [ITEM, true], ['/gtin/' + GTIN, true]]) {
+    const name = SHOP + tail + '/unit/7';
+    const d = doc(event('TransformationEvent', 1, { inputQuantityList: [{ epcClass: LOT, quantity: 1 }], outputEPCList: [UNIT] }), pack(2, BOX, [name]), scan(3, 'shipping', [BOX]));
+    assert.deepEqual(reasons(trace(history([d]), LOT).alerts), asked ? ['UNRESOLVED_EPC_SCHEME'] : [], tail);
+  }
+});
+
 test('a field or term that this version does not read is named, with what to write', () => {
   const both = more => [refusal(() => eventHash(plain(more), EXT)), refusal(() => validateDocument(doc(event('ObjectEvent', 1, plain(more)))))];
   for (const [more, at, write] of [[{ action: 'ADD', ilmd: { 'cbvmda:lotNumber': 'L77' } }, '.ilmd.cbvmda:lotNumber', 'ext:lotNumber'],
