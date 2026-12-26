@@ -96,9 +96,9 @@ node scripts/epcis.cjs contracts verifyReceipt --receipt receipt.json --file kit
 
 검증 기록에 적힌 합격 여부는 `verifyReceipt`의 `verdict.valid`에 나옵니다. 기록은 온전한데 판정이 불합격이면 `RECORDED_VERDICT_FAILED`로 알리고, 종료 코드는 0입니다.
 
-**해시로 알 수 없는 것도 있습니다.** 기본은 서명이 없어서 내용을 고친 사람이 `digest`까지 다시 계산할 수 있습니다. 이렇게 고친 검증 기록은 `--file` 없이는 통과합니다. 서명은 `contracts validationReceipt --sign-key`로 붙이고 `contracts verifyReceipt --verify-key`로 확인합니다([사용법](signing.md#sign)). `cbv validate --receipt`는 서명 옵션을 받지 않습니다.
+**해시로 알 수 없는 것도 있습니다.** 기본은 서명이 없어서 내용을 고친 사람이 `digest`까지 다시 계산할 수 있습니다. 이렇게 고친 검증 기록은 `--file` 없이는 `valid: true`이고 종료 코드 0입니다. 그래서 원본도, 확인한 서명도 없으면 `RECEIPT_NOT_CONFIRMED`로 검토를 요청합니다. 서명은 `contracts validationReceipt --sign-key`로 붙이고 `contracts verifyReceipt --verify-key`로 확인합니다([사용법](signing.md#sign)). `cbv validate --receipt`는 서명 옵션을 받지 않습니다.
 
-`--mask`를 쓰면 식별자를 가리고, 확장 필드와 직접 정한 측정 종류의 센서값은 지웁니다([남는 것과 지우는 것](signing.md#mask)). 짐작한 번호를 넣어 알아내지 못하도록 비밀값이 필요합니다([만드는 법](signing.md#mask)). 원본과 비밀값을 가진 사람은 원본이 맞는지 확인할 수 있습니다. v0.14.1까지 `--mask`로 만든 검증 기록은 가린 방법이 달라 원본과 비교할 수 없으므로 `legacyMask`로 표시하고 거절합니다. 새로 발행하세요. `--allow-legacy`는 이 비교만 건너뜁니다. 코드가 바뀌었다는 `code`는 그대로 남습니다.
+`--mask`를 쓰면 식별자를 가리고, 확장 필드와 직접 정한 측정 종류의 센서값은 지웁니다([남는 것과 지우는 것](signing.md#mask)). 짐작한 번호를 넣어 알아내지 못하도록 비밀값이 필요합니다([만드는 법](signing.md#mask)). 원본과 비밀값을 가진 사람은 원본이 맞는지 확인할 수 있습니다. 비밀값이 없는 거래처에는 [`receipt` 부분만 보내세요](signing.md#mask). 출력 전체를 비밀값 없이 확인하면 비교하지 못한 필드를 `REPORT_NOT_COMPARED`로 알립니다. v0.14.1까지 `--mask`로 만든 검증 기록은 가린 방법이 달라 원본과 비교할 수 없으므로 `legacyMask`로 표시하고 거절합니다. 새로 발행하세요. `--allow-legacy`는 이 비교만 건너뜁니다. 코드가 바뀌었다는 `code`는 그대로 남습니다.
 
 검증 기록을 포함한 출력은 64 MiB까지 발행하고 읽습니다. `--mask`는 사건 전체를 다시 담으므로 큰 파일을 여러 개 묶으면 넘을 수 있습니다. 이때는 발행을 거절하니 문서를 나눠 발행하세요.
 
@@ -178,7 +178,7 @@ node scripts/epcis.cjs contracts weightedBlastRadius --file kits/full/examples/e
 | `massBalance[].status` | 단위별 수지가 `balanced`, `imbalanced`, 수량을 알 수 없어 `unknown` 중 하나입니다. 서로 다른 단위는 환산하지 않습니다. |
 | `custody.model` | `identity-preservation`, `segregation`, `mass-balance`, `unknown` 중 하나와 분율이 알려진 노드의 비율인 `provenanceCoverage`를 함께 표시합니다. 찾은 것이 없으면 둘 다 `null`입니다. |
 
-`judgmentProfile`은 판정 뒤의 선택을 선언으로 고정합니다. 결정은 허용오차(`tolerance`), 마스킹 수준(`masking`), 그래프 깊이(`graphDepth`), 센서 임계(`sensorThreshold`) 네 가지이며, 이름 있는 프로파일 `baseline`, `strict`, `recall` 중 하나를 고르거나 `--profile-file`로 네 결정을 모두 선언합니다. 일부만 선언하면 거절합니다. 판정에는 프로파일, 입력 문서, 규칙셋, 검증 기록의 해시와 함께, 결과가 한도에서 잘렸는지(`lineage.truncated`)와 확인할 이유(`alerts`)가 남습니다. 센서 임계는 적어 두기만 하고 평가하지 않습니다. 선언하면 `notEvaluated`에 `sensorThreshold`가 남으니 센서값은 `sensorTraceAnomaly`로 따로 확인하세요. `strict`는 판정 안의 식별자를 가리므로 `--secret-file`이 필요합니다([만드는 법](signing.md#mask)). 다시 확인할 때도 같은 비밀값을 줍니다.
+`judgmentProfile`은 판정 뒤의 선택을 선언으로 고정합니다. 결정은 허용오차(`tolerance`), 마스킹 수준(`masking`), 그래프 깊이(`graphDepth`), 센서 임계(`sensorThreshold`) 네 가지이며, 이름 있는 프로파일 `baseline`, `strict`, `recall` 중 하나를 고르거나 `--profile-file`로 네 결정을 모두 선언합니다. 일부만 선언하면 거절합니다. 결정이 다른 프로파일에 `baseline`, `strict`, `recall`이라는 이름을 붙여도 거절하니 다른 이름을 쓰세요. 판정에는 프로파일, 입력 문서, 규칙셋, 검증 기록의 해시와 함께, 결과가 한도에서 잘렸는지(`lineage.truncated`)와 확인할 이유(`alerts`)가 남습니다. 센서 임계는 적어 두기만 하고 평가하지 않습니다. 선언하면 `notEvaluated`에 `sensorThreshold`가 남으니 센서값은 `sensorTraceAnomaly`로 따로 확인하세요. `strict`는 판정 안의 식별자를 가리므로 `--secret-file`이 필요합니다([만드는 법](signing.md#mask)). 다시 확인할 때도 같은 비밀값을 줍니다.
 
 ```sh
 node scripts/epcis.cjs contracts judgmentProfile --file kits/full/examples/epcis/r7.json --root https://id.gs1.org/01/09520123456795/10/R7 --profile baseline > judgment.json
@@ -187,7 +187,7 @@ node scripts/epcis.cjs contracts judgmentStaleness --judgment judgment.json --fi
 
 `judgmentStaleness`는 입력, 규칙셋, 계산 방식이 판정 당시와 달라졌으면 `stale`과 이유(`inputs-changed`, `ruleset-changed`, `lineage-calculation-changed`)를 표시하고 종료 코드 2를 반환합니다. `stale`은 판정이 틀렸다는 뜻이 아니라 지금 입력으로 다시 판정하라는 뜻입니다.
 
-원본을 함께 주면 판정에 적힌 기준으로 다시 계산해 비교합니다. 결과가 다르면 `differs`와 다른 항목을 표시하고 종료 코드 2를 반환합니다. 판정이 고쳐졌거나 다른 버전의 도구가 만들었다는 뜻이므로 **`differs`인 판정의 숫자는 쓰지 마세요.** 규칙이 틀려서 철회한 경우는 위의 `withdrawalImpact`가 찾습니다. 판정도 기본은 서명이 없고 `contracts judgmentProfile --sign-key`로 붙입니다. 확인할 때는 `judgmentStaleness`에 `--verify-key`를 줍니다([사용법](signing.md)).
+원본을 함께 주면 판정에 적힌 기준으로 다시 계산해 비교합니다. 결과가 다르면 `differs`와 다른 항목을 표시하고 종료 코드 2를 반환합니다. 판정이 고쳐졌거나 다른 버전의 도구가 만들었다는 뜻이므로 **`differs`인 판정의 숫자는 쓰지 마세요.** 규칙이 틀려서 철회한 경우는 위의 `withdrawalImpact`가 찾습니다. 판정도 기본은 서명이 없고 `contracts judgmentProfile --sign-key`로 붙입니다. 확인할 때는 `judgmentStaleness`에 `--verify-key`를 줍니다([사용법](signing.md)). 판정이 `graphDepth`에서 멈췄으면 `JUDGMENT_DEPTH_LIMITED`로 알리고, 옛 판정이 기본 프로파일의 이름에 다른 결정을 담았으면 `PROFILE_NAME_TAKEN`으로 검토를 요청합니다.
 
 <a id="evidence-tiers"></a>
 ### 증거 층위와 표 보고서

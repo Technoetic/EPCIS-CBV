@@ -208,23 +208,31 @@ const limitsOf = version => [...(version === LOG_V1 || version === RECEIPT_V1 ? 
 // The entries, their numbers and the hashes next to them have to fit together.
 // Where they do not, the log was changed or damaged after it was written.
 const fits = (ok, at, reason) => check(ok, at, reason, 'LOG_MISMATCH');
+// No hash covers a field that this tool does not write, and the next signed
+// log would carry it on as if its owner had said it.
+const LOG_FIELDS = ['schema', 'hashAlgorithm', 'domainSeparation', 'treeSize', 'rootHash', 'entries', 'signedTreeHead', 'reviewRequired', 'alerts', 'limits'];
+const ENTRY_FIELDS = ['index', 'recordedAt', 'artifactSchema', 'artifactDigest', 'leafHash', 'statement'];
+function onlyKnown(value, known, at) {
+  const other = Object.keys(value).find(k => !known.includes(k));
+  fits(other === undefined, at + '.' + String(other).slice(0, 60), 'no hash covers this field: somebody wrote it into the log. Take it out, or go back to the log as it was issued');
+}
 
 function entryLeafHashes(log) {
   check(log && typeof log === 'object' && [LOG_V1, LOG_V2].includes(log.schema),
     'log', 'expected an ' + LOG_V2 + ' or ' + LOG_V1 + ' object', 'InvalidInput');
   check(log.hashAlgorithm === 'sha256', 'log.hashAlgorithm', 'only sha256 transparency logs are supported', 'InvalidInput');
   check(Array.isArray(log.entries), 'log.entries', 'expected an array of log entries', 'InvalidInput');
+  onlyKnown(log, LOG_FIELDS, 'log');
   fits(log.treeSize === log.entries.length, 'log.treeSize', 'log treeSize does not match entries.length');
   const hashes = [];
   for (let i = 0; i < log.entries.length; i++) {
     const entry = log.entries[i], at = `log.entries[${i}]`;
     check(entry && typeof entry === 'object', at, 'expected an object', 'InvalidInput');
+    onlyKnown(entry, ENTRY_FIELDS, at);
     fits(entry.index === i, at + '.index', 'log entries must be densely indexed starting at 0');
     const statement = normalizeStatement(entry.statement);
-    if (log.schema === LOG_V2) {
-      instant(entry.recordedAt, at + '.recordedAt');
-      fits(entry.artifactSchema === artifactSchemaOf(statement), at + '.artifactSchema', 'entry artifactSchema does not match its statement');
-    }
+    if (log.schema === LOG_V2) instant(entry.recordedAt, at + '.recordedAt');
+    fits(entry.artifactSchema === artifactSchemaOf(statement), at + '.artifactSchema', 'entry artifactSchema does not match its statement');
     const computed = leafOfEntry(log.schema, entry, statement);
     fits(entry.leafHash === formatDigest(computed), at + '.leafHash', log.schema === LOG_V1
       ? 'entry leafHash does not match canonical statement' : 'entry leafHash does not match its statement, recordedAt and artifactSchema');

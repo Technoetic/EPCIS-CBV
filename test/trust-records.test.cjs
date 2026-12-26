@@ -209,7 +209,8 @@ test('verifyReceipt repeats the recorded verdict and asks for a look when it was
     ['masked', issue(bad, { mask: true, maskOptions: { allowGuessable: true } }).receipt, { documents: [bad] }],
   ]) {
     const report = verifyReceipt(input, {}, options);
-    assert.deepEqual(shown(report), [true, false, 1, 0, ['RECORDED_VERDICT_FAILED']], name);
+    // Alone and unsigned, nothing confirms the receipt either.
+    assert.deepEqual(shown(report), [true, false, 1, 0, ['RECORDED_VERDICT_FAILED', ...(name === 'unsigned' ? ['RECEIPT_NOT_CONFIRMED'] : [])]], name);
     assert.deepEqual([report.reviewRequired, report.verdict.profile, report.alerts[0].codes], [true, 'epcis/cbv/2.0/compliant', ['PrivateTerm']], name);
   }
   // A document that passed stays quiet, also when it passed with a warning.
@@ -217,7 +218,7 @@ test('verifyReceipt repeats the recorded verdict and asks for a look when it was
   assert.deepEqual(shown(verifyReceipt(issue(warned).receipt, {}, { documents: [warned] })), [true, true, 0, 1, []]);
   // A verdict that contradicts itself or is missing is not a pass.
   const { receipt } = issue(good);
-  const edited = verdict => reasons(verifyReceipt(sealed({ ...receipt, verdict })).alerts);
+  const edited = verdict => reasons(verifyReceipt(sealed({ ...receipt, verdict })).alerts).filter(x => x !== 'RECEIPT_NOT_CONFIRMED');
   assert.deepEqual(edited({ ...receipt.verdict, errors: 2 }), ['RECORDED_VERDICT_FAILED']);
   assert.deepEqual(edited({ report: receipt.verdict.report }), ['RECORDED_VERDICT_NOT_READABLE']);
   assert.deepEqual(edited('fine'), ['RECORDED_VERDICT_NOT_READABLE']);
@@ -270,7 +271,7 @@ test('an honest judgment is calculated again without a word, whatever was chosen
   const own = { name: 'own', decisions: { tolerance: 0.2, masking: 'none', graphDepth: 1, sensorThreshold: null } };
   for (const [name, choice, alerts = [], notices = []] of [
     ['defaults', {}], ['recall', { profile: 'recall' }], ['CBV mode', { mode: 'compatible' }], ['another spelling of the root', { root: 'urn:epc:class:lgtin:9521000.000000.A' }],
-    ['a budget', { budget: 1 }, ['JUDGMENT_HAS_ALERTS']], ['a depth', { profile: own }],
+    ['a budget', { budget: 1 }, ['JUDGMENT_HAS_ALERTS']], ['a depth', { profile: own }, [], ['JUDGMENT_DEPTH_LIMITED']],
     ['a root that is not there', { root: LOT + 'Z' }, ['JUDGMENT_HAS_ALERTS']],
     ['without a lot', { exclude: [LOT + 'D'] }, undefined, ['JUDGMENT_LEFT_THINGS_OUT']],
     ['masked with a secret', keyed], ['masked without one', guessable, ['JUDGMENT_HAS_ALERTS']],

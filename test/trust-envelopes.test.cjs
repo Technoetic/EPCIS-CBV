@@ -40,6 +40,8 @@ test('a reading of a type that the standard does not define keeps no number, uni
     // Standard types that can name the place.
     { type: 'Altitude' }, { type: 'https://ref.gs1.org/voc/Altitude' }, { type: 'Length', component: 'altitude' }, { type: 'Angle' },
     { type: 'Angle', component: 'latitude' }, { type: 'Angle', component: 'cbv:Comp-longitude' }, { type: 'Temperature', component: 'https://example.com/lat' },
+    // A length or an angle along an axis is a coordinate, with or without the name of its system.
+    { type: 'Angle', component: 'x' }, { type: 'Length', component: 'x' },
     { type: 'Length', component: 'x', coordinateReferenceSystem: 'https://example.com/crs' }]) {
     const { report, removed } = masked(more);
     assert.doesNotMatch(JSON.stringify(report), /37\.|"DD"|25c0/, JSON.stringify(more));
@@ -52,7 +54,7 @@ test('a reading of a type that the standard does not define keeps no number, uni
 
 test('a reading of a standard type stays as it is, in every spelling of the type', () => {
   for (const more of [{ type: 'Temperature' }, { type: 'https://ref.gs1.org/voc/Temperature' }, { type: 'gs1:Temperature' }, { type: 'Mass' },
-    { type: 'Acceleration', component: 'x' }, { type: 'Acceleration', component: 'cbv:Comp-x' }, { type: 'Angle', component: 'x' }, { type: 'Length' }]) {
+    { type: 'Acceleration', component: 'x' }, { type: 'Acceleration', component: 'cbv:Comp-x' }, { type: 'Speed', component: 'x' }, { type: 'Length' }]) {
     const { report } = masked(more);
     assert.deepEqual(NUMBERS.map(k => report[k]), NUMBERS.map(k => FULL[k]), JSON.stringify(more));
     assert.deepEqual([report.type, report.component], [more.type, more.component]);

@@ -89,7 +89,7 @@ function oldLog(third = []) {
   const texts = ['{"n":1}', '{"n":2}', ...third.map(x => JSON.stringify(x))], leaves = texts.map(leaf);
   const treeSize = texts.length, two = node(leaves[0], leaves[1]), rootHash = named(third.length ? node(two, leaves[2]) : two);
   return { schema: 'epcis/transparency-log/1.0', hashAlgorithm: 'sha256', domainSeparation: { leaf: '0x00', node: '0x01' }, treeSize, rootHash,
-    entries: texts.map((text, index) => ({ index, recordedAt: TIME, artifactSchema: null, artifactDigest: named(sha(text)), leafHash: named(leaves[index]), statement: JSON.parse(text) })),
+    entries: texts.map((text, index) => ({ index, recordedAt: TIME, artifactSchema: JSON.parse(text).schema ?? null, artifactDigest: named(sha(text)), leafHash: named(leaves[index]), statement: JSON.parse(text) })),
     signedTreeHead: signDataIntegrity({ schema: 'epcis/transparency-tree-head/1.0', treeSize, rootHash, timestamp: TIME },
       { privateKey: pair.privateKeyPem, verificationMethod: OPERATOR + '#1', created: TIME }), limits: [] };
 }

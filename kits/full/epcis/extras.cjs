@@ -2,7 +2,7 @@
 
 const path = require('node:path');
 const { check, ProfileError } = require('./profile.cjs');
-const { readJSON, readReceipt, receiptText, reviewLine } = require('./input.cjs');
+const { MAX_RECEIPT_BYTES, readJSON, readReceipt, receiptText, reviewLine } = require('./input.cjs');
 const { history } = require('./history.cjs');
 const { foldState } = require('./fold.cjs');
 const { compile, queryDocument } = require('./query.cjs');
@@ -55,8 +55,18 @@ function outputLog(make) {
     report = { ok: false, code: e.code, path: e.path, reason: e.reason, reviewRequired: true, alerts: [{ reason: e.code, detail: e.path + ' — ' + e.reason }] };
     process.exitCode = 2;
   }
-  output(report);
+  // No proof could be made from a log that is too large to be read again.
+  console.log(receiptText(report, 'log', 'and a log holds every file in full. No log was made. ' + NEXT_LOG));
   reviewLine(report);
+}
+
+const NEXT_LOG = 'Keep the last log that can be read as it is and start a new one without --existing-log, with fewer files if there are many';
+function readLog(file) {
+  try { return readReceipt(file); }
+  catch (e) {
+    if (e.code !== 'TooLarge') throw e;
+    throw new ProfileError(e.path, path.basename(file) + ' is larger than ' + MAX_RECEIPT_BYTES / 1024 / 1024 + ' MiB, so this tool cannot read this log. ' + NEXT_LOG, 'TooLarge');
+  }
 }
 
 function readFiles(files, min = 1, max = 16, read = readJSON) {
@@ -299,6 +309,7 @@ function runDte(args) {
       : readFiles(reps.original || [], 1, 16, readDocumentOrEnvelope).map(x => x.doc);
     const result = verifyConnectivity(masked, candidates, maskOptions(opts));
     output(result);
+    reviewLine(result);
     if (!result.linked) process.exitCode = 2;
     return;
   }
@@ -384,7 +395,7 @@ function runContracts(args) {
     check(files.length > 0 || opts['existing-log'] !== undefined, 'file', 'supply at least one --file or --existing-log', 'InvalidInput');
     check(files.length <= 256, 'file', 'supply at most 256 artifacts per call', 'InvalidInput');
     const artifacts = files.map(readReceipt);
-    const existingLog = opts['existing-log'] !== undefined ? readReceipt(opts['existing-log']) : undefined;
+    const existingLog = opts['existing-log'] !== undefined ? readLog(opts['existing-log']) : undefined;
     outputLog(() => createTransparencyLog(artifacts, {
       ...(existingLog !== undefined ? { existingLog } : {}),
       ...(opts.timestamp !== undefined ? { timestamp: opts.timestamp } : {}),
@@ -398,7 +409,7 @@ function runContracts(args) {
     check(opts.log, 'log', 'supply --log <log.json>', 'InvalidInput');
     const index = numberOpt(opts, 'index');
     check(index !== undefined, 'index', 'supply --index <N>', 'InvalidInput');
-    outputLog(() => transparencyReceipt(readReceipt(opts.log), index));
+    outputLog(() => transparencyReceipt(readLog(opts.log), index));
     return;
   }
   if (name === 'transparencyConsistency') {
@@ -406,7 +417,7 @@ function runContracts(args) {
     check(opts.log, 'log', 'supply --log <log.json>', 'InvalidInput');
     const oldSize = numberOpt(opts, 'old-size');
     check(oldSize !== undefined, 'old-size', 'supply --old-size <M>', 'InvalidInput');
-    outputLog(() => transparencyConsistencyProof(readReceipt(opts.log), oldSize));
+    outputLog(() => transparencyConsistencyProof(readLog(opts.log), oldSize));
     return;
   }
   if (name === 'verifyTransparency') {
