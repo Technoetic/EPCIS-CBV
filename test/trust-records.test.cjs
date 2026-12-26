@@ -12,7 +12,8 @@ const path = require('node:path');
 const { createEd25519KeyPair, signDataIntegrity } = require('../kits/full/epcis/signing.cjs');
 const { createTransparencyLog, transparencyReceipt, transparencyConsistencyProof, verifyTransparencyReceipt } = require('../kits/full/epcis/transparency.cjs');
 const { validationReceipt, verifyReceipt } = require('../kits/full/epcis/assurance.cjs');
-const { runContracts } =require('../kits/full/epcis/extras.cjs');
+const { judge, checkJudgment } = require('../kits/full/epcis/lineage.cjs');
+const { runContracts } = require('../kits/full/epcis/extras.cjs');
 
 const OPERATOR = 'did:web:example.org', TIME = '2026-01-01T00:00:00Z', LATER = '2026-02-01T00:00:00Z', AT = '2026-06-01T00:00:00Z';
 const pair = createEd25519KeyPair(), other = createEd25519KeyPair();
@@ -197,6 +198,100 @@ test('verifyReceipt repeats the recorded verdict and asks for a look when it was
   assert.deepEqual(edited('fine'), ['RECORDED_VERDICT_NOT_READABLE']);
   const put = withDir(t), file = put('receipt.json', issue(bad).receipt);
   assert.match(cli(t, 'verifyReceipt', '--receipt', file).stderr, /review required — .*RECORDED_VERDICT_FAILED/);
+});
+
+// Lots A and C make B, half of B makes D, and lot E has nothing to do with it.
+const made = (n, inputs, outputs) => ({ type: 'TransformationEvent', eventID: event(n).eventID, eventTime: event(n).eventTime, eventTimeZoneOffset: '+00:00', bizStep: 'commissioning',
+  ...Object.fromEntries([['inputQuantityList', inputs], ['outputQuantityList', outputs]].map(([k, list]) => [k, list.map(([lot, quantity]) => ({ epcClass: LOT + lot, quantity, uom: 'KGM' }))])) });
+const story = [doc(event(1, { epcList: [], quantityList: ['A', 'C', 'E'].map(x => ({ epcClass: LOT + x, quantity: 5, uom: 'KGM' })) }),
+  made(2, [['A', 5], ['C', 5]], [['B', 10]]), made(3, [['B', 5]], [['D', 5]]))];
+const secret = crypto.createHash('sha512').update('a secret for this test').digest('hex');
+const keyed = { profile: 'strict', maskOptions: { secret } }, guessable = { profile: 'strict', maskOptions: { allowGuessable: true } };
+const fields = report => (report.alerts.find(x => x.reason === 'JUDGMENT_CONTENTS_DIFFER')?.differences || []).map(x => x.field).sort();
+
+test('a judgment with other numbers than its documents give is not current', () => {
+  const judgment = judge(story, { root: LOT + 'A' });
+  assert.equal(judgment.lineage.counts.affected, 2);
+  const none = { affected: 0, exact: 0, estimated: 0, unknown: 0, censusExcluded: 0 };
+  const alter = change => { const copy = structuredClone(judgment); change(copy); return sealed(copy); };
+  for (const [name, forged, expected] of [
+    ['nothing affected', alter(j => { j.lineage.counts = none; }), ['lineage.counts']],
+    ['full coverage', alter(j => { j.lineage.custody.provenanceCoverage = 0.5; }), ['lineage.custody']],
+    ['a balance', alter(j => { j.lineage.massBalance[0].status = 'imbalanced'; }), ['lineage.massBalance']],
+    ['another verdict', alter(j => { j.verdict.errors = 4; }), ['verdict']],
+    ['a field removed', alter(j => { delete j.lineage.exclude; }), ['lineage.exclude']],
+    ['a field added', alter(j => { j.approved = true; }), ['approved']],
+    ['an alert added', alter(j => { j.alerts.push({ reason: 'X' }); j.reviewRequired = true; }), ['alerts', 'reviewRequired']],
+    ['a budget that is none', alter(j => { j.lineage.budget = 'all'; }), ['budget']],
+  ]) {
+    const report = checkJudgment(forged, { documents: story });
+    assert.deepEqual([report.status, report.reasons, report.checks.contents, report.checks.seal, report.authenticated], ['differs', ['contents-differ'], 'mismatch', 'match', false], name);
+    assert.deepEqual([fields(report), report.reviewRequired], [expected, true], name);
+  }
+  // Another root brings its own numbers with it.
+  const moved = checkJudgment(alter(j => { j.root = LOT + 'E'; }), { documents: story });
+  assert.deepEqual([moved.status, moved.root], ['differs', LOT + 'E']);
+  assert.ok(fields(moved).includes('lineage.counts'));
+  // Lists of any length are named, short values are shown.
+  const shown = checkJudgment(alter(j => { j.lineage.counts = none; }), { documents: story }).alerts[0].differences[0];
+  assert.deepEqual([shown.recorded.affected, shown.recalculated.affected], [0, 2]);
+  // Signing a forged judgment does not make its numbers right.
+  const signed = signDataIntegrity(alter(j => { j.lineage.counts = none; }), { privateKey: pair.privateKeyPem, verificationMethod: OPERATOR + '#key-1', created: TIME });
+  const report = checkJudgment(signed, { documents: story, ...mine });
+  assert.deepEqual([report.status, report.signature, report.authenticated], ['differs', 'verified', false]);
+});
+
+test('an honest judgment is calculated again without a word, whatever was chosen', () => {
+  const own = { name: 'own', decisions: { tolerance: 0.2, masking: 'none', graphDepth: 1, sensorThreshold: null } };
+  for (const [name, choice, alerts = [], notices = []] of [
+    ['defaults', {}], ['recall', { profile: 'recall' }], ['CBV mode', { mode: 'compatible' }], ['another spelling of the root', { root: 'urn:epc:class:lgtin:9521000.000000.A' }],
+    ['a budget', { budget: 1 }, ['JUDGMENT_HAS_ALERTS']], ['a depth', { profile: own }],
+    ['a root that is not there', { root: LOT + 'Z' }, ['JUDGMENT_HAS_ALERTS']],
+    ['without a lot', { exclude: [LOT + 'D'] }, undefined, ['JUDGMENT_LEFT_THINGS_OUT']],
+    ['masked with a secret', keyed], ['masked without one', guessable, ['JUDGMENT_HAS_ALERTS']],
+  ]) {
+    const judgment = JSON.parse(JSON.stringify(judge(story, { root: LOT + 'A', ...choice })));
+    const report = checkJudgment(judgment, { documents: story, maskOptions: choice.maskOptions });
+    assert.deepEqual([report.status, report.checks.contents, report.reasons], ['current', 'match', []], name + JSON.stringify(report.alerts));
+    if (name !== 'without a lot') assert.deepEqual([reasons(report.alerts), reasons(report.notices)], [alerts, notices], name);
+    else assert.ok(reasons(report.notices).includes(notices[0]));
+  }
+});
+
+test('a masked judgment is compared too, and one that cannot be says why', () => {
+  for (const choice of [keyed, guessable]) {
+    const judgment = judge(story, { root: LOT + 'A', ...choice }), ask = j => checkJudgment(j, { documents: story, maskOptions: choice.maskOptions });
+    const forged = structuredClone(judgment);
+    forged.lineage.counts.affected = 0;
+    assert.deepEqual(fields(ask(sealed(forged))), ['lineage.counts']);
+    assert.deepEqual(fields(ask(sealed({ ...judgment, root: judgment.root.slice(0, -4) + '0000' }))), ['root']);
+    const absent = ask(judge(story, { root: LOT + 'Z', ...choice })), cut = ask(judge(story, { root: LOT + 'A', exclude: [LOT + 'D'], ...choice }));
+    for (const [report, why] of [[absent, /root is masked/], [cut, /left identifiers out/]]) {
+      assert.deepEqual([report.status, report.checks.contents], ['current', 'not-checked']);
+      assert.match(report.alerts.find(x => x.reason === 'JUDGMENT_NOT_RECALCULATED').why, why);
+    }
+  }
+});
+
+test('numbers that nobody calculated again or signed need a look', t => {
+  const plain = judge(story, { root: LOT + 'A' }), signed = judge(story, { root: LOT + 'A', ...signer });
+  const where = r => [r.checks.contents, reasons(r.alerts).includes('JUDGMENT_NOT_RECALCULATED'), reasons(r.notices).includes('JUDGMENT_NOT_RECALCULATED')];
+  assert.deepEqual(where(checkJudgment(plain)), ['not-checked', true, false]);
+  assert.deepEqual(where(checkJudgment(signed)), ['not-checked', true, false]);
+  const known = checkJudgment(signed, { ...mine, at: undefined });
+  assert.deepEqual([...where(known), known.reviewRequired, known.status], ['not-checked', false, true, false, 'current']);
+  assert.deepEqual(where(checkJudgment(signed, { ...mine, at: undefined, documents: story })), ['match', false, false]);
+  assert.deepEqual(where(checkJudgment(plain, { documents: [doc(event(1))] })), ['not-checked', true, false]);
+  for (const hostile of [{}, { lineage: null }, { profile: null, lineage: plain.lineage }, { ...plain, verdict: null }, { ...plain, lineage: { ...plain.lineage, exclude: 'x' } }, { ...plain, root: 7 }, { ...plain, masking: { hashTag: {} } }]) {
+    const report = checkJudgment({ ...hostile, schema: 'epcis/judgment/2.0' }, { documents: story });
+    assert.deepEqual([report.status !== 'current', report.reviewRequired], [true, true], JSON.stringify(hostile).slice(0, 60));
+  }
+  const put = withDir(t), docs = put('doc.json', story[0]), forged = structuredClone(plain);
+  forged.lineage.counts.affected = 0;
+  const run = j => cli(t, 'judgmentStaleness', '--judgment', put('judgment.json', j), '--file', docs);
+  const bad = run(sealed(forged)), good = run(plain);
+  assert.deepEqual([bad.code, bad.report.status, good.code, good.report.status, good.stderr], [2, 'differs', 0, 'current', '']);
+  assert.match(bad.stderr, /review required — .*JUDGMENT_CONTENTS_DIFFER/);
 });
 
 test('the command line ends with 2 and writes no log, receipt or proof', t => {

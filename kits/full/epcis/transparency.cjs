@@ -9,7 +9,7 @@ const crypto = require('node:crypto');
 const { check, instant } = require('./profile.cjs');
 const {
   jcsCanonicalize, jcsSha256Hex, signDataIntegrity, verifyDataIntegrity, loadPrivateKey, assessTrust, alertsFrom, entry: entryOf,
-} =require('./signing.cjs');
+} = require('./signing.cjs');
 
 const LEAF_PREFIX = Buffer.from([0x00]);
 const NODE_PREFIX = Buffer.from([0x01]);
