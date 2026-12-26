@@ -23,7 +23,9 @@ const { keyOf } = require('./identity.cjs');
 const { things } = require('./joins.cjs');
 const { digestOf, validationReceipt, rulesetCommitment } = require('./assurance.cjs');
 const { identifierKind, reach, review, unknownInputs, count, aliases, entry } = require('./blast.cjs');
-const { signDataIntegrity, verifyDataIntegrity, loadPublicKey, SIGNING_LIMITS } = require('./signing.cjs');
+const { signDataIntegrity, assessTrust, SIGNING_LIMITS } = require('./signing.cjs');
+const { canonicalJson } = require('./dte.cjs');
+const { createMasker, secretIdOf, KEYED } = require('./masking.cjs');
 const {
   convertUnit, extensiveGroupForCodes, auditUnitCode,
 } = require('./cbv/unit-convert.cjs');
@@ -400,33 +402,46 @@ const SENSOR_NOTICE = { reason: 'SENSOR_THRESHOLD_NOT_EVALUATED',
 const withoutIdentifiers = ({ reason, count, budget, omitted, maxDepth, detail }) => Object.fromEntries(
   Object.entries({ reason, count, budget, omitted, maxDepth, detail }).filter(([, v]) => v !== undefined));
 
+// The masking decision covers the whole judgment: the root, the event IDs and
+// the digests of the inputs, not only the receipt behind it. options.maskOptions
+// holds the secret, or allowGuessable.
+const plainNames = { hash: value => value, digest: digestOf, alerts: [] };
+function maskedNames(maskOptions) {
+  const masker = createMasker(maskOptions);
+  return { ...masker, digest: value => masker.digest(canonicalJson(value)) };
+}
+
 function judge(documents, options = {}) {
   check(Array.isArray(documents) && documents.length > 0, 'documents', 'supply at least one document');
   const profile = declareProfile(options.profile === undefined ? 'baseline' : options.profile);
+  const masked = profile.decisions.masking === 'identifiers';
+  const names = masked ? maskedNames(options.maskOptions) : plainNames;
+  const inputs = documents.map(names.digest);
   const lineage = weightedBlastRadius(documents, { root: options.root,
     budget: options.budget, exclude: options.exclude,
     tolerance: profile.decisions.tolerance, maxDepth: profile.decisions.graphDepth });
   const { receipt, valid, errors, warnings } = validationReceipt(documents,
     options.mode || 'compliant',
-    { ...(profile.decisions.masking === 'identifiers' ? { mask: true } : {}),
+    { ...(masked ? { mask: true, maskOptions: options.maskOptions } : {}),
       ...(options.rulesetOverrides ? { rulesetOverrides: options.rulesetOverrides } : {}) });
   const willSign = options.signKey !== undefined || options.privateKey !== undefined;
   const threshold = profile.decisions.sensorThreshold !== null;
-  const shown = list => (profile.decisions.masking === 'identifiers' ? list.map(withoutIdentifiers) : list);
+  const shown = list => (masked ? list.map(withoutIdentifiers) : list);
   const judgment = {
     schema: 'epcis/judgment/2.0',
     profile,
-    root: lineage.root,
+    root: names.hash(lineage.root),
+    ...(masked ? { masking: { scheme: names.scheme, hashTag: names.tag, ...(names.secretId ? { secretId: names.secretId } : {}) } } : {}),
     reviewRequired: lineage.reviewRequired,
-    inputs: documents.map(digestOf),
-    inputDigest: digestOf(documents.map(digestOf)),
+    inputs,
+    inputDigest: digestOf(inputs),
     rulesetDigest: receipt.ruleset.digest,
     receiptDigest: receipt.digest,
     verdict: { valid, errors, warnings },
     lineage: { calculation: LINEAGE_CALCULATION, observed: lineage.observed, counts: lineage.counts,
       budget: lineage.budget, truncated: lineage.truncated, omitted: lineage.omitted, depthLimited: lineage.depthLimited,
       custody: lineage.custody,
-      massBalance: lineage.massBalance.map(({ eventIDs, uom, status }) => ({ eventIDs, uom, status })) },
+      massBalance: lineage.massBalance.map(({ eventIDs, uom, status }) => ({ eventIDs: eventIDs.map(id => names.hash(id)), uom, status })) },
     notEvaluated: threshold ? ['sensorThreshold'] : [],
     alerts: shown(lineage.alerts),
     notices: shown([...lineage.notices, ...(threshold ? [SENSOR_NOTICE] : [])]),
@@ -436,6 +451,7 @@ function judge(documents, options = {}) {
       willSign
         ? SIGNING_LIMITS[0]
         : 'The judgment is not signed. Anyone who edits it can recompute its digest.',
+      ...names.alerts.map(a => a.detail),
     ],
   };
   const sealed = { ...judgment, digest: digestOf(judgment) };
@@ -453,9 +469,8 @@ function judge(documents, options = {}) {
 // Stale propagation: the same judgment checked against current inputs and
 // the current ruleset. A withdrawn rule is withdrawalImpact's trigger;
 // changed input or rules are this one's.
+// verifyKey, keyOwner and at are explained at assessTrust in signing.cjs.
 function checkJudgment(judgment, options = {}) {
-  const pubKey = (options.verifyKey !== undefined || options.publicKey !== undefined)
-    ? loadPublicKey(options.publicKey ?? options.verifyKey) : null;
   object(judgment, 'judgment');
   check(['epcis/judgment/1.0', 'epcis/judgment/2.0'].includes(judgment.schema), 'judgment.schema', 'unsupported judgment version');
   const { digest, proof, ...content } = judgment;
@@ -476,46 +491,40 @@ function checkJudgment(judgment, options = {}) {
   if (options.documents !== undefined) {
     check(Array.isArray(options.documents) && options.documents.length > 0,
       'documents', 'supply at least one document');
-    const same = digestOf(options.documents.map(digestOf)) === judgment.inputDigest;
+    const keyed = judgment.masking?.scheme === KEYED, secret = options.maskOptions?.secret;
+    check(!keyed || secret !== undefined, 'secret', 'the judgment was masked with a secret; supply it with --secret-file to compare the documents');
+    check(!keyed || judgment.masking.secretId === secretIdOf(secret), 'secret', 'this is not the secret that the judgment was masked with');
+    const same = digestOf(options.documents.map(keyed ? maskedNames({ secret }).digest : digestOf)) === judgment.inputDigest;
     checks.inputs = same ? 'match' : 'changed';
     if (!same) reasons.push('inputs-changed');
   }
   const currentRuleset = rulesetCommitment(options.rulesetOverrides || {}).digest;
   checks.ruleset = currentRuleset === judgment.rulesetDigest ? 'match' : 'changed';
   if (checks.ruleset === 'changed') reasons.push('ruleset-changed');
-  if (pubKey !== null || proof !== undefined) {
-    if (pubKey !== null) {
-      if (proof === undefined) {
-        checks.signature = 'absent';
-        reasons.push('signature-missing');
-      } else {
-        const sigRes = verifyDataIntegrity(judgment, {
-          publicKey: pubKey,
-          expectedProofPurpose: options.expectedProofPurpose,
-          expectedVerificationMethod: options.expectedVerificationMethod,
-        });
-        checks.signature = sigRes.verified ? 'verified' : 'invalid';
-        if (!sigRes.verified) reasons.push('signature-invalid');
-      }
-    } else if (proof !== null && typeof proof === 'object' && !Array.isArray(proof) &&
-        proof.type === 'DataIntegrityProof') {
-      checks.signature = 'unverified';
-    } else {
-      checks.signature = 'invalid';
-      reasons.push('signature-invalid');
-    }
+  const withKey = options.verifyKey !== undefined || options.publicKey !== undefined;
+  const trust = assessTrust(judgment, options);
+  if (withKey || proof !== undefined) {
+    checks.signature = trust.signature;
+    if (withKey && proof === undefined) reasons.push('signature-missing');
+    else if (trust.signature === 'invalid' || (withKey && trust.signature !== 'verified')) reasons.push('signature-invalid');
+    if (trust.errors.some(e => e.code === 'SIGNER_NOT_ISSUER')) reasons.push('signer-differs');
+    if (trust.errors.some(e => ['PROOF_EXPIRED', 'PROOF_FROM_FUTURE', 'EXPIRED', 'NOT_YET_VALID'].includes(e.code))) reasons.push('signature-out-of-date');
   }
   // Current is not the same as complete: repeat what the judgment said about itself.
-  const notices = [];
+  const alerts = [...trust.alerts], notices = [...trust.notices];
   if (Array.isArray(judgment.alerts) && judgment.alerts.length) {
-    notices.push({ reason: 'JUDGMENT_HAS_ALERTS', alerts: [...new Set(judgment.alerts.map(x => x?.reason))].sort(),
+    alerts.push({ reason: 'JUDGMENT_HAS_ALERTS', alerts: [...new Set(judgment.alerts.map(x => x?.reason))].sort(),
       detail: 'The judgment itself says that its lineage may be incomplete.' });
   }
   if ((profile?.decisions.sensorThreshold ?? null) !== null) notices.push(SENSOR_NOTICE);
   return {
-    schema: 'epcis/judgment-staleness/1.0',
+    schema: 'epcis/judgment-staleness/2.0',
     status: reasons.length ? 'stale' : 'current',
-    reasons, checks, notices,
+    authenticated: !reasons.length && trust.authenticated,
+    reviewRequired: alerts.length > 0,
+    reasons, checks,
+    signature: trust.signature, validity: trust.validity, signer: trust.signer, keyOwner: trust.keyOwner,
+    errors: trust.errors, alerts, notices,
     judgmentDigest: digest ?? null,
     profile: profile ? { name: profile.name, digest: profile.digest } : null,
     claimedRulesetDigest: judgment.rulesetDigest ?? null,

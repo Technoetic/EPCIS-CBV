@@ -6,20 +6,26 @@
 // Zero external dependencies; completely offline (no transparency service call).
 
 const crypto = require('node:crypto');
-const { check, ProfileError, instant } = require('./profile.cjs');
+const { check, instant } = require('./profile.cjs');
 const {
-  jcsCanonicalize, jcsSha256Hex, loadPublicKey, signDataIntegrity, verifyDataIntegrity,
+  jcsCanonicalize, jcsSha256Hex, signDataIntegrity, assessTrust, alertsFrom, entry: entryOf,
 } = require('./signing.cjs');
 
 const LEAF_PREFIX = Buffer.from([0x00]);
 const NODE_PREFIX = Buffer.from([0x01]);
 const HEX64 = /^[0-9a-f]{64}$/;
 const SHA256_PREFIXED = /^sha256:([0-9a-f]{64})$/;
+// A tree of 2^64 entries needs 64 hashes.
+const MAX_PATH_HASHES = 64;
 
 const TRANSPARENCY_LIMITS = Object.freeze([
   'An offline transparency log receipt proves inclusion in the supplied log snapshot and append-only consistency against an earlier root; it does not contact an external SCITT transparency service.',
   'Without an independent witness or monitor comparing signed tree heads across observers, an offline log operator could present split views to different verifiers.',
-  'Log inclusion records when and in what order an artifact was logged; it does not prove that the recorded physical movement occurred.',
+  'The hashes cover each artifact, its order, its schema and recordedAt. The times are the log operator\'s own statements; they do not prove when something happened or that the recorded physical movement occurred.',
+]);
+const TRANSPARENCY_LIMITS_V1 = Object.freeze([
+  ...TRANSPARENCY_LIMITS.slice(0, 2),
+  'Log format 1.0 covers each artifact and its order, not recordedAt: the one protected time is the timestamp of a signed tree head. It does not prove that the recorded physical movement occurred.',
 ]);
 
 function sha256Buf(parts) {
@@ -178,23 +184,48 @@ function normalizeStatement(artifact) {
   return structuredClone(artifact);
 }
 
+const artifactSchemaOf = statement => (typeof statement.schema === 'string' ? statement.schema
+  : Array.isArray(statement.type) ? statement.type.join(',')
+  : typeof statement.type === 'string' ? statement.type : null);
+const artifactDigestOf = statement => 'sha256:' + jcsSha256Hex(statement);
+
+// Version 1.0 hashed the statement alone, so the time next to it could be
+// changed at will. Version 2.0 hashes what the log says about the statement.
+// A log keeps the version it was started with: both leaves in one tree would
+// break the proofs that were already handed out.
+const LOG_V1 = 'epcis/transparency-log/1.0', LOG_V2 = 'epcis/transparency-log/2.0';
+const RECEIPT_V1 = 'epcis/transparency-receipt/1.0', RECEIPT_V2 = 'epcis/transparency-receipt/2.0';
+// The signed head names the version too. Otherwise an artifact in an old log
+// that is written like a version 2.0 leaf could be shown with a made-up time.
+const headSchemaOf = version => 'epcis/transparency-tree-head/' + (version === LOG_V1 || version === RECEIPT_V1 ? '1.0' : '2.0');
+
+const leafOfEntry = (version, { recordedAt, artifactSchema }, statement) => hashLeaf(version === LOG_V1 ? statement
+  : { schema: 'epcis/transparency-leaf/2.0', recordedAt, artifactSchema, artifactDigest: artifactDigestOf(statement) });
+
+const limitsOf = version => [...(version === LOG_V1 || version === RECEIPT_V1 ? TRANSPARENCY_LIMITS_V1 : TRANSPARENCY_LIMITS)];
+
 function entryLeafHashes(log) {
-  check(log && typeof log === 'object' && log.schema === 'epcis/transparency-log/1.0',
-    'log', 'expected an epcis/transparency-log/1.0 object', 'InvalidInput');
+  check(log && typeof log === 'object' && [LOG_V1, LOG_V2].includes(log.schema),
+    'log', 'expected an ' + LOG_V2 + ' or ' + LOG_V1 + ' object', 'InvalidInput');
   check(log.hashAlgorithm === 'sha256', 'log.hashAlgorithm', 'only sha256 transparency logs are supported', 'InvalidInput');
   check(Array.isArray(log.entries), 'log.entries', 'expected an array of log entries', 'InvalidInput');
   check(log.treeSize === log.entries.length, 'log.treeSize', 'log treeSize does not match entries.length', 'InvalidInput');
   const hashes = [];
   for (let i = 0; i < log.entries.length; i++) {
-    const entry = log.entries[i];
+    const entry = log.entries[i], at = `log.entries[${i}]`;
     check(entry && typeof entry === 'object' && entry.index === i,
-      `log.entries[${i}]`, 'log entries must be densely indexed starting at 0', 'InvalidInput');
-    const computed = hashLeaf(entry.statement);
-    check(entry.leafHash === formatDigest(computed),
-      `log.entries[${i}].leafHash`, 'entry leafHash does not match canonical statement', 'InvalidInput');
-    const expectedArtifactDigest = 'sha256:' + jcsSha256Hex(entry.statement);
-    check(entry.artifactDigest === expectedArtifactDigest,
-      `log.entries[${i}].artifactDigest`, 'entry artifactDigest does not match canonical statement', 'InvalidInput');
+      at, 'log entries must be densely indexed starting at 0', 'InvalidInput');
+    const statement = normalizeStatement(entry.statement);
+    if (log.schema === LOG_V2) {
+      instant(entry.recordedAt, at + '.recordedAt');
+      check(entry.artifactSchema === artifactSchemaOf(statement), at + '.artifactSchema',
+        'entry artifactSchema does not match its statement', 'InvalidInput');
+    }
+    const computed = leafOfEntry(log.schema, entry, statement);
+    check(entry.leafHash === formatDigest(computed), at + '.leafHash', log.schema === LOG_V1
+      ? 'entry leafHash does not match canonical statement' : 'entry leafHash does not match its statement, recordedAt and artifactSchema', 'InvalidInput');
+    check(entry.artifactDigest === artifactDigestOf(statement),
+      at + '.artifactDigest', 'entry artifactDigest does not match canonical statement', 'InvalidInput');
     hashes.push(computed);
   }
   const computedRoot = formatDigest(merkleTreeHash(hashes));
@@ -204,35 +235,36 @@ function entryLeafHashes(log) {
 
 function createTransparencyLog(artifacts = [], options = {}) {
   check(Array.isArray(artifacts), 'artifacts', 'expected an array of artifacts', 'InvalidInput');
-  let baseEntries = [];
+  let baseEntries = [], version = LOG_V2;
   if (options.existingLog !== undefined) {
     entryLeafHashes(options.existingLog);
     baseEntries = options.existingLog.entries.map(e => structuredClone(e));
+    version = options.existingLog.schema;
   }
   const timestamp = options.timestamp === undefined
     ? new Date().toISOString().replace(/\.\d{3}Z$/, 'Z')
     : options.timestamp;
-  instant(timestamp, 'timestamp');
+  const now = instant(timestamp, 'timestamp');
+  const last = baseEntries.at(-1)?.recordedAt;
+  check(last === undefined || instant(last, 'log.entries.recordedAt') <= now, 'timestamp',
+    `the last entry was recorded at ${last}; a log is only added to, so the time cannot go back`, 'InvalidInput');
 
   const entries = [...baseEntries];
   for (const artifact of artifacts) {
     const statement = normalizeStatement(artifact);
-    const leafHash = formatDigest(hashLeaf(statement));
+    const said = { recordedAt: timestamp, artifactSchema: artifactSchemaOf(statement) };
     entries.push({
       index: entries.length,
-      recordedAt: timestamp,
-      artifactSchema: typeof statement.schema === 'string'
-        ? statement.schema
-        : (Array.isArray(statement.type) ? statement.type.join(',') : (typeof statement.type === 'string' ? statement.type : null)),
-      artifactDigest: 'sha256:' + jcsSha256Hex(statement),
-      leafHash,
+      ...said,
+      artifactDigest: artifactDigestOf(statement),
+      leafHash: formatDigest(leafOfEntry(version, said, statement)),
       statement,
     });
   }
   const leafHashes = entries.map(e => parsePrefixedDigest(e.leafHash, 'leafHash'));
   const rootHash = formatDigest(merkleTreeHash(leafHashes));
   const treeHead = {
-    schema: 'epcis/transparency-tree-head/1.0',
+    schema: headSchemaOf(version),
     treeSize: entries.length,
     rootHash,
     timestamp,
@@ -246,15 +278,18 @@ function createTransparencyLog(artifacts = [], options = {}) {
       proofPurpose: options.proofPurpose,
     });
   }
+  const alerts = !signedTreeHead && options.existingLog?.signedTreeHead
+    ? [entryOf('TREE_HEAD_NOT_SIGNED', 'the log had a signed tree head and the new one is not signed; add --sign-key, or its receipts have no trust anchor')] : [];
   return {
-    schema: 'epcis/transparency-log/1.0',
+    schema: version,
     hashAlgorithm: 'sha256',
     domainSeparation: { leaf: '0x00', node: '0x01' },
     treeSize: entries.length,
     rootHash,
     entries,
     ...(signedTreeHead ? { signedTreeHead } : {}),
-    limits: [...TRANSPARENCY_LIMITS],
+    ...(alerts.length ? { reviewRequired: true, alerts } : {}),
+    limits: limitsOf(version),
   };
 }
 
@@ -264,115 +299,147 @@ function transparencyReceipt(log, index) {
   check(Number.isSafeInteger(index) && index >= 0 && index < leafHashes.length,
     'index', `expected an integer 0..${leafHashes.length - 1}`, 'InvalidInput');
   const auditPath = buildInclusionAuditPath(index, leafHashes).map(b => b.toString('hex'));
-  const entry = log.entries[index];
+  const entry = log.entries[index], v2 = log.schema === LOG_V2;
   return {
-    schema: 'epcis/transparency-receipt/1.0',
+    schema: v2 ? RECEIPT_V2 : RECEIPT_V1,
     hashAlgorithm: 'sha256',
     leafIndex: index,
     treeSize: leafHashes.length,
+    ...(v2 ? { recordedAt: entry.recordedAt, artifactSchema: entry.artifactSchema } : {}),
     leafHash: entry.leafHash,
     artifactDigest: entry.artifactDigest,
     rootHash: log.rootHash,
     auditPath,
     ...(log.signedTreeHead ? { signedTreeHead: structuredClone(log.signedTreeHead) } : {}),
-    limits: [...TRANSPARENCY_LIMITS],
+    limits: limitsOf(log.schema),
   };
 }
 
-function verifyTransparencyReceipt(artifact, receipt, options = {}) {
-  const pubKey = (options.verifyKey !== undefined || options.publicKey !== undefined)
-    ? loadPublicKey(options.publicKey ?? options.verifyKey) : null;
-  const errors = [];
-  const fail = (code, detail) => errors.push({ code, detail });
-  if (!receipt || typeof receipt !== 'object' || receipt.schema !== 'epcis/transparency-receipt/1.0') {
-    fail('INVALID_RECEIPT', 'expected an epcis/transparency-receipt/1.0 object');
-    return { schema: 'epcis/transparency-verification/1.0', valid: false, inclusion: false,
-      signature: pubKey !== null ? 'not-checked' : 'absent', errors, limits: [...TRANSPARENCY_LIMITS] };
-  }
-  if (receipt.hashAlgorithm !== 'sha256') {
-    fail('UNSUPPORTED_HASH_ALGORITHM', 'receipt.hashAlgorithm must be sha256');
-  }
-  let leafHashBuf = null;
-  let claimedLeafBuf = null;
-  let rootHashBuf = null;
-  let expectedArtifactDigest = null;
-  try {
-    const normalized = normalizeStatement(artifact);
-    leafHashBuf = hashLeaf(normalized);
-    expectedArtifactDigest = 'sha256:' + jcsSha256Hex(normalized);
-  } catch (e) {
-    fail('INVALID_ARTIFACT', e.reason || e.message);
-  }
-  if (expectedArtifactDigest !== null && receipt.artifactDigest !== expectedArtifactDigest) {
-    fail('ARTIFACT_DIGEST_MISMATCH', 'supplied artifact digest does not match receipt.artifactDigest');
-  }
-  try {
-    claimedLeafBuf = parsePrefixedDigest(receipt.leafHash, 'receipt.leafHash');
-  } catch (e) {
-    fail('INVALID_LEAF_HASH', e.reason || e.message);
-  }
-  try {
-    rootHashBuf = parsePrefixedDigest(receipt.rootHash, 'receipt.rootHash');
-  } catch (e) {
-    fail('INVALID_ROOT_HASH', e.reason || e.message);
-  }
-  if (leafHashBuf && claimedLeafBuf && !crypto.timingSafeEqual(leafHashBuf, claimedLeafBuf)) {
-    fail('LEAF_HASH_MISMATCH', 'supplied artifact does not match receipt.leafHash');
-  }
-  const pathBufs = [];
-  if (!Array.isArray(receipt.auditPath)) {
-    fail('INVALID_AUDIT_PATH', 'receipt.auditPath must be an array of 64-char hex hashes');
-  } else {
-    for (let i = 0; i < receipt.auditPath.length; i++) {
-      const item = receipt.auditPath[i];
-      if (typeof item !== 'string' || !HEX64.test(item)) {
-        fail('INVALID_AUDIT_PATH', `auditPath[${i}] must be a 64-character lowercase hex string`);
+function readHashPath(value, name, code, fail) {
+  const buffers = [];
+  if (!Array.isArray(value)) fail(code, `${name} must be an array of 64-char hex hashes`);
+  else if (value.length > MAX_PATH_HASHES) fail(code, `${name} holds ${value.length} hashes, at most ${MAX_PATH_HASHES} are possible`);
+  else {
+    for (let i = 0; i < value.length; i++) {
+      if (typeof value[i] !== 'string' || !HEX64.test(value[i])) {
+        fail(code, `${name}[${i}] must be a 64-character lowercase hex string`);
         break;
       }
-      pathBufs.push(Buffer.from(item, 'hex'));
+      buffers.push(Buffer.from(value[i], 'hex'));
     }
   }
+  return buffers;
+}
+
+/**
+ * Two questions. inclusion: is this artifact in the tree that has this root?
+ * trusted: does the root come from somewhere the caller trusts, either a tree
+ * head that verifies with the caller's key, or a root the caller supplies?
+ * Anybody can build a tree around a made-up entry, so valid needs both.
+ *
+ * options: rootHash and treeSize from an independent source; verifyKey,
+ * keyOwner and at as explained at assessTrust in signing.cjs.
+ */
+function verifyTransparencyReceipt(artifact, receipt, options = {}) {
+  const errors = [], alerts = [], notices = [];
+  const fail = (code, detail) => errors.push({ code, detail });
+  const withKey = options.verifyKey !== undefined || options.publicKey !== undefined;
+  const { rootHash, treeSize } = options;
+  check(treeSize === undefined || rootHash !== undefined, 'treeSize', 'a tree size is only an anchor together with a root (--root)', 'InvalidInput');
+  check(treeSize === undefined || (Number.isSafeInteger(treeSize) && treeSize >= 1), 'treeSize', 'expected a positive integer', 'InvalidInput');
+  if (rootHash !== undefined) parsePrefixedDigest(rootHash, 'root');
+  const readable = receipt && typeof receipt === 'object' && [RECEIPT_V1, RECEIPT_V2].includes(receipt.schema);
+  const head = readable ? receipt.signedTreeHead : undefined;
+  // No tree head is an absent signature, not a broken one.
+  const trust = assessTrust(head === undefined ? {} : head, options);
+  const done = (inclusion, trusted, anchors) => {
+    const allAlerts = alertsFrom(errors, alerts), valid = errors.length === 0;
+    const text = value => (typeof value === 'string' ? value : null);
+    return {
+      schema: 'epcis/transparency-verification/2.0',
+      valid, inclusion, trusted, anchors,
+      authenticated: valid && trust.authenticated,
+      reviewRequired: allAlerts.length > 0,
+      signature: trust.signature, validity: trust.validity, signer: trust.signer, keyOwner: trust.keyOwner,
+      leafIndex: receipt?.leafIndex ?? null,
+      treeSize: receipt?.treeSize ?? null,
+      rootHash: receipt?.rootHash ?? null,
+      recordedAt: receipt?.schema === RECEIPT_V2 ? text(receipt.recordedAt) : null,
+      treeHeadTimestamp: text(head?.timestamp),
+      errors, alerts: allAlerts, notices,
+      limits: limitsOf(receipt?.schema),
+    };
+  };
+  if (!readable) {
+    fail('INVALID_RECEIPT', 'expected an ' + RECEIPT_V2 + ' or ' + RECEIPT_V1 + ' object');
+    return done(false, false, []);
+  }
+  const v2 = receipt.schema === RECEIPT_V2;
+  if (receipt.hashAlgorithm !== 'sha256') fail('UNSUPPORTED_HASH_ALGORITHM', 'receipt.hashAlgorithm must be sha256');
+  let leafHashBuf = null, claimedLeafBuf = null, rootHashBuf = null;
+  try {
+    const statement = normalizeStatement(artifact);
+    if (receipt.artifactDigest !== artifactDigestOf(statement)) {
+      fail('ARTIFACT_DIGEST_MISMATCH', 'supplied artifact digest does not match receipt.artifactDigest');
+    }
+    if (v2) {
+      instant(receipt.recordedAt, 'receipt.recordedAt');
+      if (receipt.artifactSchema !== artifactSchemaOf(statement)) fail('ARTIFACT_SCHEMA_MISMATCH', 'supplied artifact is of another kind than receipt.artifactSchema');
+    }
+    leafHashBuf = leafOfEntry(v2 ? LOG_V2 : LOG_V1, receipt, statement);
+  } catch (e) {
+    if (e.path === 'receipt.recordedAt') fail('INVALID_RECORDED_AT', e.reason);
+    else fail('INVALID_ARTIFACT', e.reason || e.message);
+  }
+  try { claimedLeafBuf = parsePrefixedDigest(receipt.leafHash, 'receipt.leafHash'); }
+  catch (e) { fail('INVALID_LEAF_HASH', e.reason || e.message); }
+  try { rootHashBuf = parsePrefixedDigest(receipt.rootHash, 'receipt.rootHash'); }
+  catch (e) { fail('INVALID_ROOT_HASH', e.reason || e.message); }
+  if (leafHashBuf && claimedLeafBuf && !crypto.timingSafeEqual(leafHashBuf, claimedLeafBuf)) {
+    fail('LEAF_HASH_MISMATCH', v2 ? 'supplied artifact, recordedAt and artifactSchema do not give receipt.leafHash'
+      : 'supplied artifact does not match receipt.leafHash');
+  }
+  const pathBufs = readHashPath(receipt.auditPath, 'auditPath', 'INVALID_AUDIT_PATH', fail);
   let inclusion = false;
   if (errors.length === 0 && leafHashBuf && rootHashBuf) {
     inclusion = verifyInclusionPath(leafHashBuf, receipt.leafIndex, receipt.treeSize, rootHashBuf, pathBufs);
     if (!inclusion) fail('INCLUSION_PROOF_INVALID', 'Merkle inclusion proof does not reproduce receipt.rootHash');
   }
 
-  let signature = receipt.signedTreeHead ? 'unverified' : 'absent';
-  if (pubKey !== null) {
-    if (!receipt.signedTreeHead) {
-      signature = 'absent';
-      fail('MISSING_SIGNED_TREE_HEAD', 'verifyKey was supplied, but receipt has no signedTreeHead');
-    } else {
-      const sth = receipt.signedTreeHead;
-      if (sth.schema !== 'epcis/transparency-tree-head/1.0' ||
-          sth.rootHash !== receipt.rootHash || sth.treeSize !== receipt.treeSize) {
-        signature = 'invalid';
-        fail('TREE_HEAD_MISMATCH', 'signedTreeHead rootHash or treeSize disagrees with receipt');
-      } else {
-        const sigRes = verifyDataIntegrity(sth, {
-          publicKey: pubKey,
-          expectedProofPurpose: options.expectedProofPurpose,
-          expectedVerificationMethod: options.expectedVerificationMethod,
-        });
-        signature = sigRes.verified ? 'verified' : 'invalid';
-        if (!sigRes.verified) {
-          fail('INVALID_TREE_HEAD_SIGNATURE', sigRes.errors.map(e => e.code).join(', ') || 'signature verification failed');
-        }
-      }
+  const anchors = [];
+  const before = errors.length;
+  if (rootHash !== undefined) {
+    if (receipt.rootHash !== rootHash) fail('ROOT_MISMATCH', 'receipt.rootHash is not the root you supplied');
+    else if (treeSize !== undefined && receipt.treeSize !== treeSize) fail('TREE_SIZE_MISMATCH', 'receipt.treeSize is not the tree size you supplied');
+    else anchors.push('caller-root');
+    if (treeSize === undefined) {
+      notices.push(entryOf('TREE_SIZE_NOT_STATED', 'the root covers the entry; its index and the tree size are the receipt\'s own statements unless you supply --tree-size'));
     }
   }
-  return {
-    schema: 'epcis/transparency-verification/1.0',
-    valid: errors.length === 0,
-    inclusion,
-    signature,
-    leafIndex: receipt.leafIndex ?? null,
-    treeSize: receipt.treeSize ?? null,
-    rootHash: receipt.rootHash ?? null,
-    errors,
-    limits: [...TRANSPARENCY_LIMITS],
-  };
+  if (head !== undefined) {
+    // The head has to be about this tree, whether or not its signature is checked.
+    if (head === null || typeof head !== 'object' || head.schema !== headSchemaOf(receipt.schema) ||
+        head.rootHash !== receipt.rootHash || head.treeSize !== receipt.treeSize) {
+      fail('TREE_HEAD_MISMATCH', 'signedTreeHead version, rootHash or treeSize disagrees with receipt');
+    }
+  } else if (withKey) fail('MISSING_SIGNED_TREE_HEAD', 'verifyKey was supplied, but receipt has no signedTreeHead');
+  if (withKey && head !== undefined) {
+    if (trust.signature === 'invalid') {
+      fail('INVALID_TREE_HEAD_SIGNATURE', trust.verification.errors.map(e => e.code).join(', '));
+    }
+    errors.push(...trust.errors.filter(e => trust.signature !== 'invalid' || !trust.verification.errors.includes(e)));
+    if (trust.signature === 'verified' && errors.length === before) anchors.push('signed-tree-head');
+  }
+  if (head !== undefined) { alerts.push(...trust.alerts); notices.push(...trust.notices); }
+  const trusted = anchors.length > 0 && errors.length === before;
+  if (inclusion && !anchors.length && errors.length === before) {
+    fail('UNANCHORED_ROOT', 'the entry is in the tree of this receipt, but nothing says that the tree is the log you trust; ' +
+      'supply --verify-key for a signed tree head, or --root <hash> --tree-size <n> from the log operator');
+  }
+  if (!v2) {
+    notices.push(entryOf('RECORDED_TIME_NOT_PROTECTED', 'this log format does not cover the recorded time of an entry; only the timestamp of a signed tree head is protected'));
+  }
+  return done(inclusion, trusted, anchors);
 }
 
 function transparencyConsistencyProof(log, oldSize) {
@@ -387,17 +454,24 @@ function transparencyConsistencyProof(log, oldSize) {
     newSize: leafHashes.length,
     newRoot: log.rootHash,
     consistencyPath: path,
-    limits: [...TRANSPARENCY_LIMITS],
+    limits: limitsOf(log.schema),
   };
 }
 
+// Both checkpoints come from the caller, so they are the trust anchor.
 function verifyTransparencyConsistency(oldSize, oldRoot, newSize, newRoot, proof) {
   const errors = [];
   const fail = (code, detail) => errors.push({ code, detail });
+  const done = consistent => {
+    const alerts = alertsFrom(errors);
+    return { schema: 'epcis/transparency-consistency-verification/1.1', valid: errors.length === 0, consistent,
+      reviewRequired: alerts.length > 0, oldSize, newSize, oldRoot, newRoot, errors, alerts,
+      notices: [entryOf('ROOTS_FROM_CALLER', 'both roots were taken from the command line and trusted as they are')],
+      limits: [...TRANSPARENCY_LIMITS] };
+  };
   if (!proof || typeof proof !== 'object' || proof.schema !== 'epcis/transparency-consistency/1.0') {
     fail('INVALID_CONSISTENCY_PROOF', 'expected an epcis/transparency-consistency/1.0 object');
-    return { schema: 'epcis/transparency-consistency-verification/1.0', valid: false, consistent: false,
-      errors, limits: [...TRANSPARENCY_LIMITS] };
+    return done(false);
   }
   if (proof.hashAlgorithm !== 'sha256') {
     fail('UNSUPPORTED_HASH_ALGORITHM', 'consistency proof hashAlgorithm must be sha256');
@@ -411,35 +485,13 @@ function verifyTransparencyConsistency(oldSize, oldRoot, newSize, newRoot, proof
   if (proof.oldRoot !== oldRoot || proof.newRoot !== newRoot) {
     fail('ROOT_MISMATCH', 'consistency proof roots disagree with caller checkpoint roots');
   }
-  const pathBufs = [];
-  if (!Array.isArray(proof.consistencyPath)) {
-    fail('INVALID_CONSISTENCY_PATH', 'consistencyPath must be an array of 64-char hex hashes');
-  } else {
-    for (let i = 0; i < proof.consistencyPath.length; i++) {
-      const item = proof.consistencyPath[i];
-      if (typeof item !== 'string' || !HEX64.test(item)) {
-        fail('INVALID_CONSISTENCY_PATH', `consistencyPath[${i}] must be a 64-character lowercase hex string`);
-        break;
-      }
-      pathBufs.push(Buffer.from(item, 'hex'));
-    }
-  }
+  const pathBufs = readHashPath(proof.consistencyPath, 'consistencyPath', 'INVALID_CONSISTENCY_PATH', fail);
   let consistent = false;
   if (errors.length === 0 && oldBuf && newBuf) {
     consistent = verifyConsistencyPath(oldSize, oldBuf, newSize, newBuf, pathBufs);
     if (!consistent) fail('CONSISTENCY_PROOF_INVALID', 'Merkle consistency proof fails append-only prefix check');
   }
-  return {
-    schema: 'epcis/transparency-consistency-verification/1.0',
-    valid: errors.length === 0,
-    consistent,
-    oldSize,
-    newSize,
-    oldRoot,
-    newRoot,
-    errors,
-    limits: [...TRANSPARENCY_LIMITS],
-  };
+  return done(consistent);
 }
 
 module.exports = {

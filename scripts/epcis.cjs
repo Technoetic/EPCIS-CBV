@@ -19,7 +19,7 @@ const USAGE = [
   '  epcis demo|validate|hash|query|trace|capture|serve [--help]',
   '  epcis dl translate|validate|schemes [--help-less JSON options]',
   '  epcis fold --file document.json ... [--at instant] [--as-of-record-time instant]',
-  '  epcis dte wrap|verify|mask|prove ...',
+  '  epcis dte wrap|verify|secret|mask|prove ...',
   '  epcis contracts lotCooccurrence|identifierRetirementChain|queryWindowDisclosure|sensorTraceAnomaly ...',
   '  epcis check    --project <dir> [--profile auto|full|lite] [--json] [--fail-on-finding]',
   '                 exit code 0 verdict given, 3 incomplete; with --fail-on-finding also 2 for findings',

@@ -6,6 +6,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -16,6 +17,8 @@ const {
 const { blastRadius } = require('../kits/full/epcis/assurance.cjs');
 
 const ROOT = path.join(__dirname, '..');
+// A fixed secret, so that a run can be repeated. Real ones come from: dte secret
+const SECRET = createHash('sha256').update('secret of this test file').digest('hex');
 const lot = name => 'https://id.gs1.org/01/09520123456795/10/' + name;
 const serial = n => 'https://id.gs1.org/01/09520123456788/21/' + n;
 let seq = 0;
@@ -139,25 +142,26 @@ test('profiles declare every decision and reject partial declarations', () => {
 
 test('a judgment records profile, inputs and receipt, and goes stale on change', () => {
   const d = commingled();
-  const judgment = judge([d], { root: lot('A'), profile: 'strict' });
+  const maskOptions = { secret: SECRET };
+  const judgment = judge([d], { root: lot('A'), profile: 'strict', maskOptions });
   assert.equal(judgment.profile.name, 'strict');
   assert.match(judgment.inputDigest, /^sha256:[0-9a-f]{64}$/);
   assert.match(judgment.receiptDigest, /^sha256:[0-9a-f]{64}$/);
   assert.equal(judgment.lineage.counts.affected, 2);
 
-  const current = checkJudgment(judgment, { documents: [commingled()] });
+  const current = checkJudgment(judgment, { documents: [commingled()], maskOptions });
   assert.equal(current.status, 'current');
   assert.deepEqual(current.reasons, []);
 
   seq = 0;
   const changed = doc([observedLot(lot('A'), 31), observedLot(lot('B'), 10),
     transform([[lot('A'), 31], [lot('B'), 10]], [[lot('C'), 41]])]);
-  const staleInputs = checkJudgment(judgment, { documents: [changed] });
+  const staleInputs = checkJudgment(judgment, { documents: [changed], maskOptions });
   assert.equal(staleInputs.status, 'stale');
   assert.deepEqual(staleInputs.reasons, ['inputs-changed']);
 
   const staleRules = checkJudgment(judgment,
-    { documents: [commingled()], rulesetOverrides: { validator: 'epcis-assurance/9.9.9' } });
+    { documents: [commingled()], maskOptions, rulesetOverrides: { validator: 'epcis-assurance/9.9.9' } });
   assert.deepEqual(staleRules.reasons, ['ruleset-changed']);
 
   const tampered = { ...judgment, verdict: { valid: true, errors: 0, warnings: 0 } };

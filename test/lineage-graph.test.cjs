@@ -243,7 +243,7 @@ test('a judgment keeps what was cut off and says what it did not evaluate', () =
   assert.deepEqual([cut.lineage.truncated, cut.lineage.budget, cut.lineage.omitted, cut.reviewRequired], [true, 2, 1, true]);
   assert.deepEqual(reasons(cut.alerts), ['TRUNCATED']);
   assert.deepEqual(cut.lineage.counts.byRelation.material, { exact: 0, estimated: 2, unknown: 0 });
-  assert.deepEqual(reasons(checkJudgment(cut, { documents: [d] }).notices), ['JUDGMENT_HAS_ALERTS']);
+  assert.deepEqual(reasons(checkJudgment(cut, { documents: [d] }).alerts), ['JUDGMENT_HAS_ALERTS']);
   const whole = judge([d], { root: RAW });
   assert.deepEqual([whole.lineage.truncated, whole.reviewRequired, whole.alerts, whole.notEvaluated], [false, false, [], []]);
   // No built-in profile carries a number that nothing reads.

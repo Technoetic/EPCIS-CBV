@@ -2,6 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -25,6 +26,8 @@ const make = r7.epcisBody.eventList[0];
 const sensorEvent = cold.epcisBody.eventList[0];
 const LOT = s => 'https://id.gs1.org/01/09520123456795/10/' + s;
 const ROOT = LOT('ROOT');
+// A fixed secret, so that a run can be repeated. Real ones come from: dte secret
+const SECRET = createHash('sha256').update('secret of this test file').digest('hex');
 
 function run(args, cwd = rootDir) {
   const r = spawnSync(process.execPath, [cli, ...args], {
@@ -409,7 +412,7 @@ test('DTE verify and mask envelopes keep original references and still detect EV
   const tampered = structuredClone(credential);
   tampered.credentialSubject[0].bizStep = 'packing';
   const env = dte.verifyDte(tampered, { documents: [r7], envelope: 'source-advisory' });
-  assert.equal(env.schema, 'epcis/dte-verify/2.0-source-advisory');
+  assert.equal(env.schema, 'epcis/dte-verify/3.0-source-advisory');
   assert.deepEqual(Object.keys(env).sort(), ['advisory', 'schema', 'source', 'summary']);
   assert.ok(env.advisory.errors.some(e => e.code === 'EVENT_MODIFIED'));
   assert.equal(env.advisory.valid, false);
@@ -417,13 +420,13 @@ test('DTE verify and mask envelopes keep original references and still detect EV
   assert.equal(env.source.count, r7.epcisBody.eventList.length);
   assert.equal(env.source.eventRefs[0].eventID, tampered.credentialSubject[0].eventID);
 
-  const masked = dte.maskEvents([r7], { envelope: 'source-advisory' });
-  assert.equal(masked.schema, 'epcis/dte-mask/2.0-source-advisory');
+  const masked = dte.maskEvents([r7], { envelope: 'source-advisory', secret: SECRET });
+  assert.equal(masked.schema, 'epcis/dte-mask/3.0-source-advisory');
   assert.deepEqual(Object.keys(masked).sort(), ['advisory', 'schema', 'source', 'summary']);
   assert.equal(Object.hasOwn(masked, 'events'), false);
   assert.equal(Object.hasOwn(masked.advisory, 'summary'), false);
   assert.equal(masked.advisory.events.length, r7.epcisBody.eventList.length);
-  const proof = dte.verifyConnectivity(masked, dte.collectIdentifiers(r7));
+  const proof = dte.verifyConnectivity(masked, dte.collectIdentifiers(r7), { secret: SECRET });
   assert.equal(proof.linked, true);
 });
 
@@ -827,10 +830,12 @@ test('CLI exposes the v0.8.0 opt-in flags and default output stays unchanged', t
   assert.equal(wrapped.budget.limit, 1000);
   const credFile = writeJson(dir, 'cred.json', wrapped);
   const verified = json(run(['dte', 'verify', '--file', credFile, '--source', r7File, '--envelope', '--budget-milestones'], dir));
-  assert.equal(verified.schema, 'epcis/dte-verify/2.0-source-advisory');
+  assert.equal(verified.schema, 'epcis/dte-verify/3.0-source-advisory');
   assert.equal(verified.advisory.valid, true);
-  const masked = json(run(['dte', 'mask', '--file', r7File, '--envelope'], dir));
-  assert.equal(masked.schema, 'epcis/dte-mask/2.0-source-advisory');
+  const secretFile = path.join(dir, 'mask.secret');
+  fs.writeFileSync(secretFile, SECRET);
+  const masked = json(run(['dte', 'mask', '--file', r7File, '--envelope', '--secret-file', secretFile], dir));
+  assert.equal(masked.schema, 'epcis/dte-mask/3.0-source-advisory');
   const folded = json(run(['fold', '--file', r7File, '--content-key-order'], dir));
   assert.equal(folded.stateDigest.startsWith('sha256:'), true);
 

@@ -2,18 +2,20 @@
 
 const path = require('node:path');
 const { check } = require('../profile.cjs');
-const { readJSON, receiptText } = require('../input.cjs');
+const { readJSON, receiptText, reviewLine } = require('../input.cjs');
 const { entries, groups, summary, lookup } = require('./catalog.cjs');
 const { normalize } = require('./fields.cjs');
 const { review } = require('./review.cjs');
 const { validationReceipt } = require('../assurance.cjs');
+const { readSecretFile } = require('../masking.cjs');
 const { matchParty } = require('./party.cjs');
 
 const HELP = [
   'EPCIS & CBV • GS1 CBV 2.0 • local profile, JSON to stdout',
   '  epcis cbv list [--group BizStep] [--search 출하]',
   '  epcis cbv lookup <compact|web-URI|typed-URN> [--group BizStep]',
-  '  epcis cbv validate --file doc.json [--file ...] [--profile compliant|compatible] [--receipt [--mask]]',
+  '  epcis cbv validate --file doc.json [--file ...] [--profile compliant|compatible]',
+  '                     [--receipt [--mask (--secret-file secret.txt | --allow-guessable)]]',
   '  epcis cbv normalize --file doc.json --to compact|web',
   '  epcis cbv party --file route.json --mapping mapping.json --entity entity.jsonld',
   '  epcis cbv demo [--out new.html]',
@@ -23,7 +25,7 @@ const HELP = [
 ].join('\n');
 
 const flags = {
-  list: ['group', 'search'], lookup: ['group'], validate: ['file', 'profile', 'receipt', 'mask'],
+  list: ['group', 'search'], lookup: ['group'], validate: ['file', 'profile', 'receipt', 'mask', 'secret-file', 'allow-guessable'],
   normalize: ['file', 'to'], party: ['file', 'mapping', 'entity'], demo: ['out'],
 };
 
@@ -37,10 +39,11 @@ function validate(docs, mode, options = {}) {
     const result = review(docs, mode);
     return output(result, result.valid);
   }
-  const result = validationReceipt(docs, mode, { ...(options.mask ? { mask: true } : {}) });
+  const result = validationReceipt(docs, mode, { ...(options.mask ? { mask: true, maskOptions: options.maskOptions } : {}) });
   const text = receiptText(result);
   if (!result.valid) process.exitCode = 2;
   console.log(text);
+  if (result.receipt.masked) reviewLine(result.receipt.masked);
 }
 
 function run(argv) {
@@ -54,7 +57,7 @@ function run(argv) {
     const name = args[i].slice(2);
     check(args[i].startsWith('--') && (name === 'json' || flags[command].includes(name)) &&
       !(name in opts), 'cbv', 'invalid or repeated option');
-    if (name === 'json' || name === 'receipt' || name === 'mask') opts[name] = true;
+    if (['json', 'receipt', 'mask', 'allow-guessable'].includes(name)) opts[name] = true;
     else {
       const value = args[++i];
       check(value && !value.startsWith('--'), name, 'value required');
@@ -86,7 +89,10 @@ function run(argv) {
   if (command === 'validate') {
     check(files.length && files.length <= 16, 'file', 'supply 1..16 documents');
     check(!opts.mask || opts.receipt, 'mask', '--mask requires --receipt');
-    return validate(files.map(readJSON), opts.profile, { receipt: opts.receipt, mask: opts.mask });
+    check(opts.mask || !(opts['secret-file'] || opts['allow-guessable']), 'mask', '--secret-file and --allow-guessable require --mask');
+    return validate(files.map(readJSON), opts.profile, { receipt: opts.receipt, mask: opts.mask, maskOptions: {
+      ...(opts['secret-file'] ? { secret: readSecretFile(opts['secret-file']) } : {}),
+      ...(opts['allow-guessable'] ? { allowGuessable: true } : {}) } });
   }
   check(files.length === 1, 'file', 'supply exactly one document');
   if (command === 'normalize') return output(normalize(readJSON(files[0]), opts.to));

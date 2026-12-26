@@ -9,9 +9,8 @@ const { compile, queryDocument } = require('./query.cjs');
 const {
   toDigitalLink, toUrn, translate, inspectIdentifier, schemes,
 } = require('./digitallink.cjs');
-const {
-  wrapDte, verifyDte, maskEvents, verifyConnectivity, collectIdentifiers,
-} = require('./dte.cjs');
+const { wrapDte, verifyDte, maskEvents, verifyConnectivity } = require('./dte.cjs');
+const { readSecretFile, writeSecretFile } = require('./masking.cjs');
 const {
   queryWindowDisclosure, disclosureForLocalQuery,
   lotCooccurrence, identifierRetirementChain, sensorTraceAnomaly, lineageLeadTime,
@@ -20,7 +19,7 @@ const { runConformance, validationReceipt, verifyReceipt, openReceipt, blastRadi
 const { withdrawalImpact } = require('./withdrawal.cjs');
 const { evidenceCoverage, tableReport } = require('./evidence.cjs');
 const { weightedBlastRadius, judge, checkJudgment } = require('./lineage.cjs');
-const { readKeyFile, signDataIntegrity, verifyDataIntegrity } = require('./signing.cjs');
+const { readKeyFile, signDataIntegrity, verifyArtifact, trustExitCode } = require('./signing.cjs');
 const {
   createTransparencyLog, transparencyReceipt, verifyTransparencyReceipt,
   transparencyConsistencyProof, verifyTransparencyConsistency,
@@ -175,21 +174,36 @@ function signingOptions(opts) {
   };
 }
 
+// Options of every command that checks a signature.
+const TRUST_VALUES = ['verify-key', 'key-owner', 'at', 'verification-method', 'proof-purpose'];
+
 function verifyKeyOptions(opts) {
+  const time = opts.at !== undefined ? { at: opts.at } : {};
   if (opts['verify-key'] === undefined) {
-    check(opts['verification-method'] === undefined && opts['proof-purpose'] === undefined,
-      'verify-key', '--verification-method and --proof-purpose require --verify-key', 'InvalidInput');
-    return {};
+    check(opts['verification-method'] === undefined && opts['proof-purpose'] === undefined && opts['key-owner'] === undefined,
+      'verify-key', '--key-owner, --verification-method and --proof-purpose require --verify-key', 'InvalidInput');
+    return time;
   }
   return {
+    ...time,
     verifyKey: readKeyFile(opts['verify-key'], 'public'),
+    ...(opts['key-owner'] !== undefined ? { keyOwner: opts['key-owner'] } : {}),
     ...(opts['proof-purpose'] !== undefined ? { expectedProofPurpose: opts['proof-purpose'] } : {}),
     ...(opts['verification-method'] !== undefined ? { expectedVerificationMethod: opts['verification-method'] } : {}),
   };
 }
 
+const MASK_VALUES = ['secret-file'], MASK_BOOLS = ['allow-guessable'];
+
+function maskOptions(opts) {
+  return {
+    ...(opts['secret-file'] !== undefined ? { secret: readSecretFile(opts['secret-file']) } : {}),
+    ...(opts['allow-guessable'] ? { allowGuessable: true } : {}),
+  };
+}
+
 function runDte(args) {
-  check(args.length > 0, 'dte', 'use dte wrap|verify|mask|prove', 'InvalidInput');
+  check(args.length > 0, 'dte', 'use dte wrap|verify|mask|prove|secret', 'InvalidInput');
   const sub = args[0];
   const rest = args.slice(1);
   if (sub === 'wrap') {
@@ -215,8 +229,8 @@ function runDte(args) {
   }
   if (sub === 'verify') {
     const { opts, reps } = parseArgs(rest, {
-      values: ['file', 'source', 'verify-key', 'verification-method', 'proof-purpose'],
-      bools: ['json', 'envelope', 'budget-milestones'], repeat: ['file', 'source'],
+      values: ['file', 'source', ...TRUST_VALUES],
+      bools: ['json', 'envelope', 'budget-milestones', 'require-authenticated'], repeat: ['file', 'source'],
     });
     const files = reps.file || [];
     readFiles(files, 1, 1);
@@ -227,38 +241,49 @@ function runDte(args) {
       ...(opts['budget-milestones'] ? { budgetMilestones: true } : {}),
       ...verifyKeyOptions(opts) });
     output(report);
-    if (!report.valid && !(report.summary && report.summary.valid)) process.exitCode = 2;
+    reviewLine(report.advisory || report);
+    process.exitCode = trustExitCode(report.advisory || report, opts['require-authenticated']);
+    return;
+  }
+  if (sub === 'secret') {
+    const { opts } = parseArgs(rest, { values: ['out'], bools: ['json'] });
+    check(opts.out, 'out', 'supply --out <new file>', 'InvalidInput');
+    writeSecretFile(opts.out);
+    output({ schema: 'epcis/masking-secret/1.0', path: path.resolve(opts.out), bytes: 32, encoding: 'hex',
+      use: 'Keep this file and do not send it with the masked file. Whoever has it can test any identifier; without it nobody can check or link the masked file again.' });
     return;
   }
   if (sub === 'mask') {
     const { opts, reps } = parseArgs(rest, {
-      values: ['file', 'party-map'], bools: ['json', 'envelope', 'budget-milestones'], repeat: ['file'],
+      values: ['file', 'party-map', ...MASK_VALUES], bools: ['json', 'envelope', 'budget-milestones', ...MASK_BOOLS], repeat: ['file'],
     });
     const files = reps.file || [];
     const docs = readFiles(files).map(x => x.doc);
     const partyMap = opts['party-map'] ? readJSON(opts['party-map']) : {};
     check(partyMap && typeof partyMap === 'object' && !Array.isArray(partyMap), 'party-map',
       'expected a JSON object mapping identifier URI to DID', 'InvalidInput');
-    output(maskEvents(docs, { partyMap,
+    const masked = maskEvents(docs, { partyMap, ...maskOptions(opts),
       ...(opts.envelope ? { envelope: 'source-advisory' } : {}),
-      ...(opts['budget-milestones'] ? { budgetMilestones: true } : {}) }));
+      ...(opts['budget-milestones'] ? { budgetMilestones: true } : {}) });
+    output(masked);
+    reviewLine(masked.advisory || masked);
     return;
   }
   if (sub === 'prove') {
     const { opts, reps } = parseArgs(rest, {
-      values: ['masked', 'original', 'uri'], bools: ['json'], repeat: ['original', 'uri'],
+      values: ['masked', 'original', 'uri', ...MASK_VALUES], bools: ['json'], repeat: ['original', 'uri'],
     });
     check(opts.masked, 'masked', 'supply --masked <masked.json>', 'InvalidInput');
     const masked = readJSON(opts.masked);
     const candidates = reps.uri && reps.uri.length
       ? reps.uri
-      : collectIdentifiers(readFiles(reps.original || []).map(x => x.doc));
-    const result = verifyConnectivity(masked, candidates);
+      : readFiles(reps.original || []).map(x => x.doc);
+    const result = verifyConnectivity(masked, candidates, maskOptions(opts));
     output(result);
     if (!result.linked) process.exitCode = 2;
     return;
   }
-  throw new ProfileError('dte', 'use dte wrap|verify|mask|prove', 'InvalidInput');
+  throw new ProfileError('dte', 'use dte wrap|verify|mask|prove|secret', 'InvalidInput');
 }
 
 function numberOpt(opts, key) {
@@ -294,28 +319,32 @@ function runContracts(args) {
   }
   if (name === 'validationReceipt') {
     const { opts, reps } = parseArgs(rest, {
-      values: ['file', 'profile', 'sign-key', 'verification-method', 'created', 'proof-purpose'],
-      bools: ['json', 'mask'], repeat: ['file'],
+      values: ['file', 'profile', 'sign-key', 'verification-method', 'created', 'proof-purpose', ...MASK_VALUES],
+      bools: ['json', 'mask', ...MASK_BOOLS], repeat: ['file'],
     });
+    check(opts.mask || (opts['secret-file'] === undefined && !opts['allow-guessable']), 'mask',
+      '--secret-file and --allow-guessable require --mask', 'InvalidInput');
     const docs = readFiles(reps.file || []).map(x => x.doc);
     const result = validationReceipt(docs, opts.profile || 'compliant',
-      { ...(opts.mask ? { mask: true } : {}), ...signingOptions(opts) });
+      { ...(opts.mask ? { mask: true, maskOptions: maskOptions(opts) } : {}), ...signingOptions(opts) });
     console.log(receiptText(result));
+    if (result.receipt.masked) reviewLine(result.receipt.masked);
     if (!result.valid) process.exitCode = 2;
     return;
   }
   if (name === 'verifyReceipt') {
     const { opts, reps } = parseArgs(rest, {
-      values: ['receipt', 'file', 'verify-key', 'verification-method', 'proof-purpose'],
-      bools: ['json', 'allow-legacy'], repeat: ['file'],
+      values: ['receipt', 'file', ...TRUST_VALUES, ...MASK_VALUES],
+      bools: ['json', 'allow-legacy', 'require-authenticated'], repeat: ['file'],
     });
     check(opts.receipt, 'receipt', 'supply --receipt <receipt.json>', 'InvalidInput');
     const documents = reps.file ? readFiles(reps.file).map(x => x.doc) : undefined;
     const result = verifyReceipt(readReceipt(opts.receipt), {},
       { ...(documents ? { documents } : {}), ...(opts['allow-legacy'] ? { allowLegacy: true } : {}),
-        ...verifyKeyOptions(opts) });
+        ...(opts['secret-file'] !== undefined ? { maskOptions: maskOptions(opts) } : {}), ...verifyKeyOptions(opts) });
     output(result);
-    if (!result.valid) process.exitCode = 2;
+    reviewLine(result);
+    process.exitCode = trustExitCode(result, opts['require-authenticated']);
     return;
   }
   if (name === 'signArtifact') {
@@ -331,15 +360,16 @@ function runContracts(args) {
   }
   if (name === 'verifyArtifact') {
     const { opts } = parseArgs(rest, {
-      values: ['file', 'verify-key', 'verification-method', 'proof-purpose'],
-      bools: ['json'],
+      values: ['file', ...TRUST_VALUES],
+      bools: ['json', 'require-authenticated'],
     });
     check(opts.file, 'file', 'supply --file <signed.json>', 'InvalidInput');
     check(opts['verify-key'], 'verify-key', 'supply --verify-key <pub.pem|jwk>', 'InvalidInput');
     const artifact = readReceipt(opts.file);
-    const result = verifyDataIntegrity(artifact, verifyKeyOptions(opts));
+    const result = verifyArtifact(artifact, verifyKeyOptions(opts));
     output(result);
-    if (!result.verified) process.exitCode = 2;
+    reviewLine(result);
+    process.exitCode = trustExitCode(result, opts['require-authenticated']);
     return;
   }
   if (name === 'transparencyLog') {
@@ -352,11 +382,13 @@ function runContracts(args) {
     check(files.length <= 256, 'file', 'supply at most 256 artifacts per call', 'InvalidInput');
     const artifacts = files.map(readReceipt);
     const existingLog = opts['existing-log'] !== undefined ? readReceipt(opts['existing-log']) : undefined;
-    output(createTransparencyLog(artifacts, {
+    const log = createTransparencyLog(artifacts, {
       ...(existingLog !== undefined ? { existingLog } : {}),
       ...(opts.timestamp !== undefined ? { timestamp: opts.timestamp } : {}),
       ...signingOptions(opts),
-    }));
+    });
+    output(log);
+    reviewLine(log);
     return;
   }
   if (name === 'transparencyReceipt') {
@@ -381,9 +413,9 @@ function runContracts(args) {
   }
   if (name === 'verifyTransparency') {
     const { opts } = parseArgs(rest, {
-      values: ['entry', 'receipt', 'verify-key', 'verification-method', 'proof-purpose',
+      values: ['entry', 'receipt', 'root', 'tree-size', ...TRUST_VALUES,
         'consistency', 'old-size', 'old-root', 'new-size', 'new-root'],
-      bools: ['json'],
+      bools: ['json', 'require-authenticated'],
     });
     const inclusionMode = opts.entry !== undefined || opts.receipt !== undefined;
     const consistencyMode = opts.consistency !== undefined;
@@ -394,15 +426,17 @@ function runContracts(args) {
         opts['new-size'] === undefined && opts['new-root'] === undefined,
         'verifyTransparency', '--old-size/--old-root/--new-size/--new-root require --consistency', 'InvalidInput');
       check(opts.entry && opts.receipt, 'verifyTransparency', 'supply both --entry and --receipt', 'InvalidInput');
+      const treeSize = numberOpt(opts, 'tree-size');
       const result = verifyTransparencyReceipt(readReceipt(opts.entry), readReceipt(opts.receipt),
-        verifyKeyOptions(opts));
+        { ...(opts.root !== undefined ? { rootHash: opts.root } : {}), ...(treeSize !== undefined ? { treeSize } : {}),
+          ...verifyKeyOptions(opts) });
       output(result);
-      if (!result.valid) process.exitCode = 2;
+      reviewLine(result);
+      process.exitCode = trustExitCode(result, opts['require-authenticated']);
       return;
     }
-    check(opts['verify-key'] === undefined && opts['verification-method'] === undefined &&
-      opts['proof-purpose'] === undefined,
-      'verifyTransparency', '--verify-key, --verification-method and --proof-purpose are only valid with --entry + --receipt', 'InvalidInput');
+    check([...TRUST_VALUES, 'root', 'tree-size', 'require-authenticated'].every(k => opts[k] === undefined),
+      'verifyTransparency', '--root, --tree-size, --require-authenticated and the options for a signature are only valid with --entry + --receipt', 'InvalidInput');
     const oldSize = numberOpt(opts, 'old-size');
     const newSize = numberOpt(opts, 'new-size');
     check(oldSize !== undefined && newSize !== undefined && opts['old-root'] && opts['new-root'],
@@ -472,8 +506,8 @@ function runContracts(args) {
     return;
   }
   if (name === 'withdrawalImpact') {
-    const { reps } = parseArgs(rest, {
-      values: ['receipt', 'withdrawals'], bools: ['json'], repeat: ['receipt', 'withdrawals'],
+    const { opts, reps } = parseArgs(rest, {
+      values: ['receipt', 'withdrawals', ...TRUST_VALUES], bools: ['json'], repeat: ['receipt', 'withdrawals'],
     });
     check(reps.receipt, 'receipt', 'supply --receipt <receipt.json>', 'InvalidInput');
     const files = reps.receipt;
@@ -489,10 +523,11 @@ function runContracts(args) {
       }
     });
     const ledgers = reps.withdrawals ? readFiles(reps.withdrawals).map(x => x.doc) : [];
-    const result = withdrawalImpact(receipts, { withdrawals: ledgers });
+    const result = withdrawalImpact(receipts, { withdrawals: ledgers, ...verifyKeyOptions(opts) });
     result.results = result.results.map(({ index, ...r }) => ({ file: files[index], ...r }));
     output(result);
-    if (result.counts.clear !== result.counts.receipts) process.exitCode = 2;
+    reviewLine(result);
+    if (result.counts.clear !== result.counts.receipts || result.doubtful) process.exitCode = 2;
     return;
   }
   if (name === 'blastRadius') {
@@ -528,8 +563,8 @@ function runContracts(args) {
   if (name === 'judgmentProfile') {
     const { opts, reps } = parseArgs(rest, {
       values: ['file', 'root', 'profile', 'profile-file', 'budget', 'exclude',
-        'sign-key', 'verification-method', 'created', 'proof-purpose'],
-      bools: ['json', 'fail-on-review'], repeat: ['file', 'exclude'],
+        'sign-key', 'verification-method', 'created', 'proof-purpose', ...MASK_VALUES],
+      bools: ['json', 'fail-on-review', ...MASK_BOOLS], repeat: ['file', 'exclude'],
     });
     check(opts.root, 'root', 'supply --root <URI>', 'InvalidInput');
     check(!(opts.profile && opts['profile-file']), 'profile',
@@ -540,20 +575,22 @@ function runContracts(args) {
       profile: opts['profile-file'] ? readJSON(opts['profile-file']) : opts.profile || 'baseline',
       ...(budget !== undefined ? { budget } : {}),
       ...(reps.exclude?.length ? { exclude: reps.exclude } : {}),
+      maskOptions: maskOptions(opts),
       ...signingOptions(opts) }), opts);
     return;
   }
   if (name === 'judgmentStaleness') {
     const { opts, reps } = parseArgs(rest, {
-      values: ['judgment', 'file', 'verify-key', 'verification-method', 'proof-purpose'],
-      bools: ['json'], repeat: ['file'],
+      values: ['judgment', 'file', ...TRUST_VALUES, ...MASK_VALUES],
+      bools: ['json', 'require-authenticated'], repeat: ['file'],
     });
     check(opts.judgment, 'judgment', 'supply --judgment <judgment.json>', 'InvalidInput');
     const documents = reps.file ? readFiles(reps.file).map(x => x.doc) : undefined;
     const result = checkJudgment(readJSON(opts.judgment),
-      { ...(documents ? { documents } : {}), ...verifyKeyOptions(opts) });
+      { ...(documents ? { documents } : {}), maskOptions: maskOptions(opts), ...verifyKeyOptions(opts) });
     output(result);
-    if (result.status !== 'current') process.exitCode = 2;
+    reviewLine(result);
+    if (result.status !== 'current' || (opts['require-authenticated'] && !result.authenticated)) process.exitCode = 2;
     return;
   }
   if (name === 'lineageLeadTime' || name === 'criticalPathLeadTime') {
