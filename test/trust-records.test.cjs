@@ -11,7 +11,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { createEd25519KeyPair, signDataIntegrity } = require('../kits/full/epcis/signing.cjs');
 const { createTransparencyLog, transparencyReceipt, transparencyConsistencyProof, verifyTransparencyReceipt } = require('../kits/full/epcis/transparency.cjs');
-const { runContracts } = require('../kits/full/epcis/extras.cjs');
+const { validationReceipt, verifyReceipt } = require('../kits/full/epcis/assurance.cjs');
+const { runContracts } =require('../kits/full/epcis/extras.cjs');
 
 const OPERATOR = 'did:web:example.org', TIME = '2026-01-01T00:00:00Z', LATER = '2026-02-01T00:00:00Z', AT = '2026-06-01T00:00:00Z';
 const pair = createEd25519KeyPair(), other = createEd25519KeyPair();
@@ -163,6 +164,39 @@ test('an artifact written like a leaf is not logged, and a root alone does not v
   }
   const v1 = written([{ n: 'one' }], undefined, '1.0');
   assert.deepEqual(reasons(verifyTransparencyReceipt({ n: 'one' }, transparencyReceipt(v1, 0), { rootHash: v1.rootHash, treeSize: 1 }).notices), ['RECORDED_TIME_NOT_PROTECTED']);
+});
+
+const LOT = 'https://id.gs1.org/01/09521000000001/10/';
+const event = (n, more) => ({ type: 'ObjectEvent', eventID: 'urn:uuid:00000000-0000-4000-8000-' + String(n).padStart(12, '0'), eventTime: '2026-05-01T0' + n + ':00:00Z',
+  eventTimeZoneOffset: '+00:00', action: 'OBSERVE', bizStep: 'inspecting', epcList: ['https://id.gs1.org/01/09521000000001/21/' + n], ...more });
+const doc = (...events) => ({ '@context': ['https://ref.gs1.org/standards/epcis/2.0.1/epcis-context.jsonld'], type: 'EPCISDocument', schemaVersion: '2.0',
+  creationDate: '2026-05-02T00:00:00Z', epcisBody: { eventList: events } });
+const sealed = ({ digest, proof, ...content }) => ({ ...content, digest: named(sha(jcs(content))) });
+
+test('verifyReceipt repeats the recorded verdict and asks for a look when it was negative', t => {
+  const good = doc(event(1)), bad = doc(event(1, { bizStep: 'https://example.org/vocab/teleporting' })), warned = doc(event(1, { bizStep: 'receiving', disposition: 'in_transit' }));
+  const issue = (d, more) => validationReceipt([d], 'compliant', more);
+  const shown = r => [r.valid, r.verdict.valid, r.verdict.errors, r.verdict.warnings, reasons(r.alerts)];
+  for (const [name, input, options] of [
+    ['signed, with its document', issue(bad, signer).receipt, { ...mine, at: undefined, documents: [bad] }], ['signed, alone', issue(bad, signer).receipt, { ...mine, at: undefined }],
+    ['unsigned', issue(bad).receipt, {}], ['whole output', JSON.parse(JSON.stringify(issue(bad))), { documents: [bad] }],
+    ['masked', issue(bad, { mask: true, maskOptions: { allowGuessable: true } }).receipt, { documents: [bad] }],
+  ]) {
+    const report = verifyReceipt(input, {}, options);
+    assert.deepEqual(shown(report), [true, false, 1, 0, ['RECORDED_VERDICT_FAILED']], name);
+    assert.deepEqual([report.reviewRequired, report.verdict.profile, report.alerts[0].codes], [true, 'epcis/cbv/2.0/compliant', ['PrivateTerm']], name);
+  }
+  // A document that passed stays quiet, also when it passed with a warning.
+  assert.deepEqual(shown(verifyReceipt(issue(good).receipt, {}, { documents: [good] })), [true, true, 0, 0, []]);
+  assert.deepEqual(shown(verifyReceipt(issue(warned).receipt, {}, { documents: [warned] })), [true, true, 0, 1, []]);
+  // A verdict that contradicts itself or is missing is not a pass.
+  const { receipt } = issue(good);
+  const edited = verdict => reasons(verifyReceipt(sealed({ ...receipt, verdict })).alerts);
+  assert.deepEqual(edited({ ...receipt.verdict, errors: 2 }), ['RECORDED_VERDICT_FAILED']);
+  assert.deepEqual(edited({ report: receipt.verdict.report }), ['RECORDED_VERDICT_NOT_READABLE']);
+  assert.deepEqual(edited('fine'), ['RECORDED_VERDICT_NOT_READABLE']);
+  const put = withDir(t), file = put('receipt.json', issue(bad).receipt);
+  assert.match(cli(t, 'verifyReceipt', '--receipt', file).stderr, /review required — .*RECORDED_VERDICT_FAILED/);
 });
 
 test('the command line ends with 2 and writes no log, receipt or proof', t => {
