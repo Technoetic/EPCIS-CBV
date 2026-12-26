@@ -84,6 +84,13 @@ node scripts/epcis.cjs dte verify --file dte.json --verify-key ../my-keys/signin
 | 키의 주인과 발행자가 다름 | `SIGNER_NOT_ISSUER` | 2 |
 | 서명이 맞지 않거나 기간이 지남 | `errors`에 표시 | 2 |
 | 서명은 있는데 키를 주지 않음 | `SIGNATURE_NOT_CHECKED` | 0, 검토 필요 |
+| 검증 기록에 적힌 판정이 불합격 | `RECORDED_VERDICT_FAILED` | 0, 검토 필요 |
+| 판정에 적힌 숫자가 원본으로 다시 계산한 값과 다름 | `JUDGMENT_CONTENTS_DIFFER` | 2 |
+| 서명을 확인하지 못한 판정을 다시 계산하지도 못함 | `JUDGMENT_NOT_RECALCULATED` | 검토 필요, 코드는 `status`를 따름 |
+
+`verifyReceipt`의 `valid`는 기록이 고쳐지지 않았고 준 자료와 맞는다는 뜻입니다. **문서가 검사에 합격했다는 뜻이 아닙니다.** 합격 여부는 `verdict.valid`에 있습니다.
+
+`judgmentStaleness`는 `--file`로 원본을 주면 판정에 적힌 기준, 시작 로트, 한도로 다시 계산해 비교합니다. 값이 다르면 `status`가 `differs`이고 `differences`에 다른 항목이 나옵니다. `checks.contents`가 `match`일 때만 숫자까지 확인한 것입니다. 원본이 없거나 달라져서 계산하지 못했으면 `why`에 까닭이 나옵니다. 판정할 때 일부러 뺀 식별자가 있으면 `JUDGMENT_LEFT_THINGS_OUT`으로 알립니다.
 
 <a id="proves-not"></a>
 ### 서명이 증명하지 않는 것
@@ -113,6 +120,20 @@ node scripts/epcis.cjs contracts verifyTransparency --entry dte.json --receipt i
 | 4 | 항목이 2개였을 때의 로그가 지금 로그의 앞부분 그대로라는 증명을 만듭니다. |
 | 5 | 받은 쪽이 파일과 증명, 여러분의 공개키로 확인합니다. |
 
+**더하기 전에 옛 로그를 먼저 확인합니다.** 로그의 항목이 서명된 머리(`signedTreeHead`)와 맞지 않으면 `transparencyLog`, `transparencyReceipt`, `transparencyConsistency`는 아무것도 만들지 않고 종료 코드 2로 끝납니다. `transparencyLog`에 `--sign-key`를 주면 옛 머리의 서명까지 확인합니다.
+
+| 상황 | 결과 |
+|---|---|
+| 항목을 바꾸거나 뺀 로그 | `TREE_HEAD_MISMATCH`, 종료 코드 2 |
+| 다른 키로 서명한 머리 | `INVALID_TREE_HEAD_SIGNATURE`, 종료 코드 2. 키를 새로 만들었다면 `--verify-key`로 옛 공개키를 줍니다. |
+| 서명한 적이 없는 로그에 처음 서명 | `EXISTING_LOG_NOT_SIGNED`, 종료 코드 0, 검토 필요. 새 서명은 이미 들어 있던 항목까지 보증합니다. |
+
+세 가지는 이 도구가 알 수 없습니다.
+
+- **예전에 진짜로 서명한 로그를 다시 꺼내 온 경우.** 그때는 맞는 로그였으므로 서명도 맞습니다. 마지막 `rootHash`와 항목 수를 로그와 다른 곳에 적어 두고 비교하세요.
+- **증명을 만드는 두 명령에서 머리의 서명이 여러분 것인지.** 이 명령들은 키를 받지 않고 항목과 머리가 맞는지만 봅니다. 서명은 `verifyTransparency --verify-key`로 확인합니다.
+- **로그에 넣은 파일이 옳은지.** `verifyTransparency`의 `signature`, `validity`, `authenticated`는 로그의 머리에 관한 값입니다(`signatureOf: "tree-head"`). 항목에 따로 서명이나 유효 기간이 있으면 `ENTRY_NOT_CHECKED`가 확인할 명령을 알려 줍니다.
+
 옛 로그가 이어졌는지 확인할 때는 전에 따로 적어 둔 `rootHash`를 씁니다. 증명 파일 안의 값을 다시 옮겨 적으면 아무것도 확인하지 못합니다.
 
 ```text
@@ -125,7 +146,7 @@ node scripts/epcis.cjs contracts verifyTransparency --consistency consistency.js
 node scripts/epcis.cjs contracts verifyTransparency --entry dte.json --receipt inclusion.json --root <따로 받아 둔 rootHash> --tree-size 3
 ```
 
-거래처와 `rootHash`를 정해진 날마다 주고받아 두면 한쪽이 몰래 로그를 바꿀 수 없습니다. 항목마다 적힌 `recordedAt`은 v0.15.0에서 만든 로그부터 대표값에 들어가므로 나중에 고치면 드러납니다. v0.14.x 로그의 `recordedAt`은 보호되지 않습니다. 어느 쪽이든 로그를 만든 사람이 적은 시각입니다.
+거래처와 `rootHash`를 정해진 날마다 주고받아 두면 한쪽이 몰래 로그를 바꿀 수 없습니다. 항목마다 적힌 `recordedAt`은 v0.15.0에서 만든 로그부터 대표값에 들어가므로 나중에 고치면 드러납니다. v0.14.x 로그의 `recordedAt`은 보호되지 않습니다. 어느 쪽이든 로그를 만든 사람이 적은 시각입니다. 서명 없이 `--root`만으로 확인하면 `RECORDED_TIME_RESTS_ON_ROOT`가 함께 나옵니다. 그 로그를 이 도구가 만들었는지 대표값만으로는 알 수 없기 때문입니다.
 
 <a id="mask"></a>
 ## 5. 식별자를 가려서 넘기기
