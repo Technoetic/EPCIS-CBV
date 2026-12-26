@@ -25,8 +25,7 @@ psql -X -v ON_ERROR_STOP=1 -d pgtrace_demo -f kits/full/install.sql
 psql -X -v ON_ERROR_STOP=1 -d pgtrace_demo -f kits/full/sql/07_demo_seed.sql
 ```
 
-<!-- check: d -->
-네이티브 예제의 월별 파티션은 2026년 10월부터 2027년 3월까지 생성됩니다. **그 밖의 날짜는 저장되지 않으므로** 쓰기 전에 현장 달력에 맞춰 미리 만드세요. `pg_partman` 구성은 설치 파일에서 `02_partitions_native.sql` 한 줄을 `02_partitions_partman.sql`로 교체해 별도 시험합니다. 두 경로에 모두 `02_integrity.sql`이 필요합니다.
+네이티브 예제의 월별 파티션은 2026년 10월부터 2027년 3월까지 생성됩니다. **그 밖의 날짜는 알림 없이 기본(DEFAULT) 파티션에 쌓입니다.** 한 번 쌓인 달은 그 행을 옮기기 전에는 파티션을 만들 수 없으니, 쓰기 전에 현장 달력에 맞춰 미리 만드세요. `pg_partman` 구성은 설치 파일에서 `02_partitions_native.sql` 한 줄을 `02_partitions_partman.sql`로 교체해 별도 시험합니다. 두 경로에 모두 `02_integrity.sql`이 필요합니다.
 
 ### 기존 Full 데이터베이스
 
@@ -60,8 +59,7 @@ ALTER TABLE master.items VALIDATE CONSTRAINT ck_items_gtin14_check_digit;
 | 출하 당시와 현재 구성은 어떻게 다른가요? | [시점 비교 q08](../kits/full/sql/queries/q08_shipment_membership.sql)은 과거 노출, 출하 시점, 현재 상태를 나란히 반환합니다. [보류 q03](../kits/full/sql/queries/q03_contain_in_plant_holds.sql)은 현재 공장 안에 남은 대상에만 기록합니다. |
 | 같은 측정 ID에 값이 다르면 어떻게 되나요? | [수집기](../kits/full/edge/edge_store_and_forward.py)가 신규·동일 재전송·충돌 수를 분리합니다. 원본은 보존하고 충돌은 SQLite에 격리합니다. |
 
-<!-- check: d -->
-**조회문은 일련번호로 출하를 연결한 제품을 셉니다.** 로트를 수량으로만 출하했다면 출하 로트 수량까지 함께 확인하세요.
+**조회문은 일련번호로 출하를 연결한 제품만 셉니다.** 일련번호 없이 로트와 수량으로만 출하한 기록은 이 스키마에 적을 곳이 없으므로 출하 명세를 따로 확인하세요.
 
 Full의 `parent_lot_id`는 **물리적으로 분할된 원료의 상위 로트**로 해석합니다. 분류 코드나 창고 소속을 나타낸다면 이 전제를 먼저 정리하세요. 분할과 시리얼 배정에는 유효 시각 열이 없어 영구 관계로 봅니다. 여러 입력과 출력을 갖는 혼합에는 아래 변환 이벤트를 씁니다.
 
