@@ -18,7 +18,7 @@ const HELP = [
   '  epcis demo [--out new.html]',
   '  epcis validate --file document.json [--file another.json] [--target 1.2 | --cbv compliant|compatible]',
   '  epcis hash --file document.json [--index 0]',
-  '  epcis trace --root URI [--at instant] [--as-of-record-time instant] [--disclosure] [--single-parent] [--lead-time] (--file document.json ... | DB)',
+  '  epcis trace --root URI [--at instant] [--as-of-record-time instant] [--disclosure] [--single-parent] [--lead-time] [--fail-on-review] (--file document.json ... | DB)',
   '  epcis query [--where query.json] [--effective] [--disclosure] [--budget-milestones] (--file document.json ... | DB)',
   '  epcis fold --file document.json ... [--at instant] [--as-of-record-time instant]',
   '  epcis dl translate --value IDENTIFIER --to dl|urn [--gcp-length N] [--gcp-prefix P=L]',
@@ -35,7 +35,7 @@ const HELP = [
 
 const flags = {
   demo: ['out'], validate: ['file', 'target', 'cbv'], hash: ['file', 'index'],
-  trace: ['file', 'root', 'at', 'as-of-record-time', 'disclosure', 'single-parent', 'lead-time', 'envelope', 'budget-milestones'],
+  trace: ['file', 'root', 'at', 'as-of-record-time', 'disclosure', 'single-parent', 'lead-time', 'fail-on-review', 'envelope', 'budget-milestones'],
   query: ['file', 'where', 'effective', 'disclosure', 'envelope', 'budget-milestones'],
   capture: ['file', 'policy', 'cbv'], serve: ['port', 'cbv'],
 };
@@ -52,7 +52,7 @@ function options(command, args) {
     const key = arg.slice(2);
     check(arg.startsWith('--') && accepts.includes(key) && !(key in opts), 'epcis', 'invalid or repeated option');
     if (key === 'effective' || key === 'json' || key === 'disclosure' || key === 'envelope' ||
-        key === 'budget-milestones' || key === 'lead-time' || key === 'single-parent') opts[key] = true;
+        key === 'budget-milestones' || key === 'lead-time' || key === 'single-parent' || key === 'fail-on-review') opts[key] = true;
     else {
       const value = args[++i];
       check(value && !value.startsWith('--'), key, 'value required');
@@ -197,13 +197,18 @@ async function run(argv) {
         eventWindow: opts.at !== undefined ? { at: opts.at } : null,
         recordWindow: asOfRecord !== undefined ? { at: asOfRecord } : null,
         effective: true, limits: {}, truncated: false, appliedBy: 'cli',
-        warnings: result.alerts.filter(a => ['UNKNOWN_RECORD_TIME', 'PACKING_PARENT_CONFLICT', 'PACKING_CYCLE'].includes(a.reason))
-          .map(({ reason, ...details }) => ({ code: reason, ...details })),
+        warnings: result.alerts.map(({ reason, ...details }) => ({ code: reason, ...details })),
         ...(opts.envelope ? { envelope: 'source-advisory' } : {}),
         ...(opts['budget-milestones'] ? { budgetMilestones: true } : {}),
       });
     }
-    return output(result);
+    output(result);
+    if (result.reviewRequired) {
+      const reasons = [...new Set(result.alerts.map(a => a.reason))];
+      console.error('epcis: review required — ' + reasons.length + ' reason(s): ' + reasons.join(', '));
+      if (opts['fail-on-review']) process.exitCode = 2;
+    }
+    return undefined;
   }
   const result = { profile: 'pg-traceability/epcis/2.0', valid: true, documents: docs.length,
     assertionsAndDeclarations: h.raw.length, effective: h.effective.length, replayed: h.replayed,

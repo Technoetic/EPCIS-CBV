@@ -62,18 +62,41 @@ function lotNumbers(ev) {
     .map(([, v]) => v.trim());
 }
 
+// Work in equal decimal units without binary rounding: 0.1 and 0.2 make 0.3.
+function decimal(value) {
+  const [mantissa, exponent = 0] = String(value).split('e');
+  const [digits, frac = ''] = mantissa.split('.');
+  return [BigInt(digits + frac), Number(exponent) - frac.length];
+}
+
+// The exact sum as text. A caller that takes an amount away passes it negative
+// and has checked that enough is there.
+function addUp(values) {
+  const parts = values.map(decimal);
+  const scale = parts.reduce((n, [, power]) => Math.min(n, power), 0);
+  const total = parts.reduce((n, [v, power]) => n + v * 10n ** BigInt(power - scale), 0n);
+  if (!scale) return String(total);
+  const s = String(total).padStart(1 - scale, '0');
+  return (s.slice(0, scale) + '.' + s.slice(scale)).replace(/0+$/, '').replace(/\.$/, '');
+}
+
 /**
  * Read effective events once, in time order. At one instant, additions come
  * first, then transformations, then removals: a container used as an input
- * brings what was put into it at that same moment.
+ * brings what was put into it at that same moment. options.tie orders events
+ * of the same kind at the same instant; without it their IDs do.
  *
  * processes   Map id -> { id, transformationID, events, inputs, outputs, contents }
- *             contents: things that went in only because their container did
- * memberships [{ container, member, kind, serial, quantity, uom, from, to, addedBy, removedBy }]
+ *             contents: things that went in only because their container did;
+ *             container is the input, membership says where they were in it
+ * memberships [{ container, member, kind, serial, quantity, uom, from, to, addedBy, removedBy, amounts }]
  *             kind is packed (AggregationEvent) or attached (AssociationEvent);
  *             the period is [from, to) in microseconds, to is null while open;
- *             quantity is null once it can no longer be known
+ *             quantity is null once it can no longer be known; it is the last
+ *             one, amounts keeps [{ time, quantity, eventID }] for each change
  * inside      Map container -> memberships; holding: Map member -> memberships
+ * gaps        [{ eventID, time, kind, container, member }] removals of something that
+ *             was not known to be inside; member is null when everything was removed
  * lots        Map lot key -> Map serial key -> eventID
  * lotOf       Map serial key -> Set of lot keys
  * seen        every key that any event names
@@ -83,23 +106,27 @@ function lotNumbers(ev) {
 function read(events, options = {}) {
   const until = options.until ?? null;
   const processes = new Map(), memberships = [], inside = new Map(), holding = new Map();
-  const lots = new Map(), lotOf = new Map(), seen = new Set(), named = new Set();
+  const lots = new Map(), lotOf = new Map(), seen = new Set(), named = new Set(), gaps = [];
   const live = new Map(); // container -> Map "kind member" -> membership
+  const tie = options.tie || ((a, b) => compareText(a.eventID, b.eventID));
   const rank = ev => (ev.type === 'TransformationEvent' ? 1 : ev.action === 'ADD' ? 0 : 2);
   const list = events.map(ev => ({ ev, time: instant(ev.eventTime) }))
     .filter(x => until === null || x.time <= until)
-    .sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : rank(a.ev) - rank(b.ev) || compareText(a.ev.eventID, b.ev.eventID)));
+    .sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : rank(a.ev) - rank(b.ev) || tie(a.ev, b.ev)));
 
   const note = id => { if (id) { named.add(id); seen.add(keyOf(id)); } };
   const push = (map, key, value) => { if (!map.has(key)) map.set(key, []); map.get(key).push(value); };
 
-  // Everything inside a container right now, through any depth.
+  // Everything inside a container right now, through any depth. A serial is one
+  // thing, but two cases on one pallet can each hold an amount of the same lot.
   function contents(container) {
-    const found = new Map(), queue = [container];
+    const visited = new Set([container]), found = [], queue = [container];
     for (const at of queue) {
       for (const m of live.get(at)?.values() || []) {
-        if (found.has(m.member) || m.member === container) continue;
-        found.set(m.member, m);
+        if (m.serial && visited.has(m.member)) continue;
+        found.push(m);
+        if (!m.serial) continue;
+        visited.add(m.member);
         queue.push(m.member);
       }
     }
@@ -111,34 +138,44 @@ function read(events, options = {}) {
     if (!live.has(container)) live.set(container, new Map());
     const now = live.get(container), children = things(ev, 'child');
     const close = (slot, m) => { m.to = time; m.removedBy = ev.eventID; now.delete(slot); };
+    const amount = (m, quantity) => { m.quantity = quantity; m.amounts.push({ time, quantity, eventID: ev.eventID }); };
+    const gap = member => gaps.push({ eventID: ev.eventID, time, kind, container, member });
     if (ev.action === 'ADD') {
       for (const child of children) {
         const slot = kind + ' ' + child.key, present = now.get(slot);
         if (present) {
           // More of a lot joins what is already there.
           if (!child.serial) {
-            present.quantity = present.quantity === null || child.quantity === null || present.uom !== child.uom
-              ? null : present.quantity + child.quantity;
+            amount(present, present.quantity === null || child.quantity === null || present.uom !== child.uom
+              ? null : Number(addUp([present.quantity, child.quantity])));
           }
           continue;
         }
         const m = { container, member: child.key, kind, serial: child.serial, quantity: child.quantity, uom: child.uom,
-          from: time, to: null, addedBy: ev.eventID, removedBy: null };
+          from: time, to: null, addedBy: ev.eventID, removedBy: null, amounts: [] };
+        amount(m, child.quantity);
         now.set(slot, m);
         memberships.push(m);
         push(inside, container, m);
         push(holding, child.key, m);
       }
     } else if (ev.action === 'DELETE') {
-      if (!children.length) for (const [slot, m] of [...now]) { if (m.kind === kind) close(slot, m); }
+      if (!children.length) {
+        const all = [...now].filter(([, m]) => m.kind === kind);
+        if (!all.length) gap(null);
+        for (const [slot, m] of all) close(slot, m);
+      }
       for (const child of children) {
         const slot = kind + ' ' + child.key, m = now.get(slot);
-        if (!m) continue;
+        if (!m) { gap(child.key); continue; }
         // Part of a lot leaves. Without both amounts nobody can say how much
         // stays, so the lot stays and its amount becomes unknown.
-        if (!child.serial && (child.quantity === null || m.quantity === null || child.uom !== m.uom)) m.quantity = null;
-        else if (!child.serial && child.quantity < m.quantity) m.quantity -= child.quantity;
-        else close(slot, m);
+        if (!child.serial && (child.quantity === null || m.quantity === null || child.uom !== m.uom)) amount(m, null);
+        else if (!child.serial && child.quantity < m.quantity) amount(m, Number(addUp([m.quantity, -child.quantity])));
+        else {
+          if (!child.serial && child.quantity > m.quantity) gap(child.key);
+          close(slot, m);
+        }
       }
     }
   }
@@ -175,9 +212,9 @@ function read(events, options = {}) {
       p.inputs.push(...inputs.map(stamp));
       p.outputs.push(...things(ev, 'output').map(stamp));
       for (const input of inputs) {
-        for (const m of contents(input.key).values()) {
+        for (const m of contents(input.key)) {
           p.contents.push({ key: m.member, id: m.member, serial: m.serial, quantity: m.quantity, uom: m.uom,
-            eventID: ev.eventID, time, container: input.key, addedBy: m.addedBy });
+            eventID: ev.eventID, time, container: input.key, addedBy: m.addedBy, membership: m });
         }
       }
     } else if ((ev.type === 'AggregationEvent' || ev.type === 'AssociationEvent') && ev.parentID && ev.action !== 'OBSERVE') {
@@ -191,10 +228,14 @@ function read(events, options = {}) {
     if (d.problem) problems.push({ id, reason: d.problem });
     else if (d.key !== id) aliases.push({ from: id, to: d.key });
   }
-  return { processes, memberships, inside, holding, lots, lotOf, seen, aliases, problems };
+  return { processes, memberships, inside, holding, gaps, lots, lotOf, seen, aliases, problems };
 }
 
 // Two memberships met if their periods share a moment.
 const met = (a, b) => (a.to === null || b.from < a.to) && (b.to === null || a.from < b.to);
 
-module.exports = { LEAVES, ARRIVES, BEFORE_LEAVING, step, things, processID, lotNumbers, read, met };
+// A scan at the instant of a removal no longer finds the thing inside.
+const present = (m, time) => m.from <= time && (m.to === null || m.to > time);
+const quantityAt = (m, time) => m.amounts.findLast(x => x.time <= time)?.quantity ?? null;
+
+module.exports = { LEAVES, ARRIVES, BEFORE_LEAVING, step, things, processID, lotNumbers, read, met, present, quantityAt, addUp };

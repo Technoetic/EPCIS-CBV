@@ -133,7 +133,10 @@ test('M3/M6 only a wholly empty DELETE clears all children, removal wins at ship
   for (const e of [all, { ...all, childEPCs: [], childQuantityList: [] }]) {
     const out = events([make, pack, e, ship]);
     assert.deepEqual(out.shipped, []);
-    assert.equal(out.alerts[0].reason, 'DELETE_ALL');
+    // Unpacking everything is ordinary work, so it is only stated. A logistic
+    // unit that is shipped after it was emptied holds something nobody recorded.
+    assert.equal(out.notices[0].reason, 'DELETE_ALL');
+    assert.deepEqual(out.alerts.map(a => a.reason), ['NO_KNOWN_CONTENTS']);
   }
   assert.deepEqual(events([make, pack, { ...all, childQuantityList: [{ epcClass: lot }] }, ship]).shipped, [a, b]);
   assert.deepEqual(events([make, pack, { ...remove, action: 'OBSERVE' }, ship]).shipped, [a, b]);
