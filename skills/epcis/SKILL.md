@@ -1,13 +1,13 @@
 ---
 name: epcis
-description: Inspect, validate, query and trace GS1 EPCIS 2.0 JSON or JSON-LD events for MES, recall and logistics. Use for ObjectEvent, AggregationEvent, TransactionEvent, TransformationEvent, AssociationEvent, recall scope and material shares, CBV event hashes, GS1 Digital Link, SSCC shipments, sensor evidence, errorDeclaration, signed or masked event files, local PostgreSQL capture and SimpleEventQuery examples.
+description: Answer questions about GS1 EPCIS 2.0 event files (JSON or JSON-LD with an eventList). Use it first, before reading the events by hand or writing a script, when somebody wants to know which products or lots made from a material lot have left, where they went or what is still in stock (recall, shipment history, 원료 로트 회수, 출하 추적, 로트 이력), what was in a box or pallet or which box a serial number is in now (어느 상자에 있나), whether such a file can be read, its event hash (이벤트 해시), or an identifier in its other form (EPC URN and GS1 Digital Link, GTIN, SSCC, GLN, 식별자 변환), and when such a file has to be masked, signed or verified before it goes to a partner (이력 가리기, 서명 확인). Also corrections, sensor series, local PostgreSQL capture and SimpleEventQuery.
 ---
 
 # EPCIS & CBV
 
 Use the [cbv skill](../cbv/SKILL.md) for vocabulary, sending and receiving checks, units and party mapping. Use the [manufacturing skill](../traceability/SKILL.md) for database schemas and the 24 controls.
 
-Resolve the plugin root two directories above this SKILL.md. In Claude Code, `CLAUDE_PLUGIN_ROOT` may already specify it. Below, `epcis` stands for `node "<plugin-root>/scripts/epcis.cjs"` with an absolute path and separate arguments. Node.js 22.16+ is enough; files are read offline and are not sent anywhere.
+Below, `epcis` stands for `node "${CLAUDE_PLUGIN_ROOT}/scripts/epcis.cjs"`: put this text in place of the word `epcis` and run it as it stands, there is nothing to look for first. (If you can read the name CLAUDE_PLUGIN_ROOT in that path, your program did not fill it in: use the folder two levels above this SKILL.md.) Node.js 22.16+ is enough; files are read offline and are not sent anywhere.
 
 ## Read every result in this order
 
