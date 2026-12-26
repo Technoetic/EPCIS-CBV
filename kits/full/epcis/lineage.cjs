@@ -380,7 +380,20 @@ const UNIVERSES = {
   recall: { tolerance: 0.05, masking: 'none', graphDepth: null, sensorThreshold: null },
 };
 
-function declareProfile(input = 'baseline') {
+// The built-in name that a profile carries although it decides something else.
+const takenName = ({ name, decisions }) => {
+  const own = Object.keys(UNIVERSES).find(k => k === name.toLowerCase());
+  return own && canonicalJson(UNIVERSES[own]) !== canonicalJson(decisions) ? own : null;
+};
+
+function declareProfile(input) {
+  const profile = readProfile(input), own = takenName(profile);
+  check(!own, 'profile.name', JSON.stringify(profile.name) + ' is the name of a built-in profile with other decisions (' +
+    JSON.stringify(UNIVERSES[own]) + '); give your own decisions a name of their own');
+  return profile;
+}
+
+function readProfile(input = 'baseline') {
   const declared = typeof input === 'string' ? { name: input, decisions: UNIVERSES[input] } : input;
   object(declared, 'profile');
   check(typeof declared.name === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(declared.name),
@@ -421,8 +434,11 @@ function maskedNames(maskOptions) {
 }
 
 function judge(documents, options = {}) {
+  return judgeWith(declareProfile(options.profile), documents, options);
+}
+
+function judgeWith(profile, documents, options) {
   check(Array.isArray(documents) && documents.length > 0, 'documents', 'supply at least one document');
-  const profile = declareProfile(options.profile === undefined ? 'baseline' : options.profile);
   const masked = profile.decisions.masking === 'identifiers';
   const names = masked ? maskedNames(options.maskOptions) : plainNames;
   const inputs = documents.map(names.digest);
@@ -499,8 +515,8 @@ function judgeAgain(judgment, profile, documents, maskOptions, sameRules) {
           : { wrong: [{ field: 'root', detail: 'the documents do not name the masked root, and the judgment says that they do' }] };
       }
     }
-    return { judgment: judge(documents, { root, budget: lineage.budget, exclude, maskOptions,
-      profile: { name: profile.name, decisions: profile.decisions },
+    // The recorded decisions, also when they carry the name of other ones.
+    return { judgment: judgeWith(profile, documents, { root, budget: lineage.budget, exclude, maskOptions,
       mode: /^epcis\/cbv\/2\.0\/(compliant|compatible)$/.exec(verdict?.profile)?.[1] }) };
   } catch (e) {
     if (!(e instanceof ProfileError)) throw e;
@@ -541,7 +557,7 @@ function checkJudgment(judgment, options = {}) {
   if (digest !== digestOf(content)) reasons.push('seal-mismatch');
   let profile = null;
   try {
-    profile = declareProfile({ name: judgment.profile?.name, decisions: judgment.profile?.decisions });
+    profile = readProfile({ name: judgment.profile?.name, decisions: judgment.profile?.decisions });
     if (profile.digest !== judgment.profile.digest) reasons.push('profile-changed');
   } catch {
     reasons.push('profile-changed');
@@ -597,6 +613,15 @@ function checkJudgment(judgment, options = {}) {
     (signed ? notices : alerts).push({ reason: 'JUDGMENT_NOT_RECALCULATED', why: again.why,
       detail: 'The numbers in the judgment were not calculated again: ' + again.why + '.' +
         (signed ? '' : ' No key has confirmed who wrote them either, and anybody who edits a judgment can compute its digest again.') });
+  }
+  const own = profile && takenName(profile);
+  if (own) {
+    alerts.push({ reason: 'PROFILE_NAME_TAKEN', name: profile.name, decisions: profile.decisions, builtIn: UNIVERSES[own],
+      detail: 'The judgment calls its profile ' + profile.name + ', and its decisions are not those of the built-in profile ' + own + ' of this version. Read them before you rely on the numbers.' });
+  }
+  if (judgment.lineage?.depthLimited === true) {
+    notices.push({ reason: 'JUDGMENT_DEPTH_LIMITED', maxDepth: profile?.decisions.graphDepth ?? null,
+      detail: 'The judgment stops at the graph depth that its author chose, and the paths go on. What lies beyond is not among the affected things.' });
   }
   if (Array.isArray(judgment.lineage?.exclude) && judgment.lineage.exclude.length) {
     notices.push({ reason: 'JUDGMENT_LEFT_THINGS_OUT', count: judgment.lineage.exclude.length, examples: judgment.lineage.exclude.slice(0, 5),
