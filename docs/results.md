@@ -1,0 +1,122 @@
+# 결과 읽는 법
+
+명령은 JSON을 화면에 냅니다. 숫자를 옮겨 적기 전에 아래 네 가지를 차례로 확인하세요.
+
+1. **종료 코드**가 0인가
+2. **`reviewRequired`** 가 `false`인가
+3. `true`라면 **`alerts`** 에 무슨 이유가 적혔는가
+4. **`observed`** 가 `true`인가(찾던 로트나 제품이 문서에 나오기는 하는가)
+
+> [!IMPORTANT]
+> **경고와 함께 나온 0은 "없음"이 아닙니다.** `shipped: 0`에 `alerts`가 붙어 있으면 "출하되지 않았다"가 아니라 "출하됐는지 이 문서로는 알 수 없다"입니다.
+
+<a id="review"></a>
+## 검토가 필요하다는 표시
+
+| 필드 | 뜻 | 할 일 |
+|---|---|---|
+| `alerts` | 답이 틀렸거나 빠진 것이 있을 수 있습니다. | 사람이 확인합니다. |
+| `reviewRequired` | `alerts`가 하나라도 있으면 `true`입니다. | `true`인 동안에는 결과를 결론으로 쓰지 않습니다. |
+| `notices` | 정상적인 사실입니다. 예를 들어 팔레트를 전부 비운 기록이 있습니다. | 읽어 두면 됩니다. |
+
+각 항목에는 대문자로 쓴 이유 `reason`이 있고, 관련 사건 `eventID`나 대상 `id`가 붙습니다. 같은 이유가 여러 번 나오면 `count`로 묶습니다.
+
+로트 번호를 `R7` 대신 `R8`로 잘못 친 예입니다. 아래는 결과의 일부입니다.
+
+```sh
+node scripts/epcis.cjs trace --file kits/full/examples/epcis/r7.json --root https://id.gs1.org/01/09520123456795/10/R8
+```
+
+```text
+"observed": false,
+"reviewRequired": true,
+"counts": { "produced": 0, "shipped": 0, "received": 0, "nonConformant": 0 },
+"alerts": [ { "reason": "ROOT_NOT_OBSERVED" } ]
+```
+
+출하가 0건인 것이 아니라 찾는 로트가 문서에 없습니다.
+
+<!-- check: t1 -->
+### 출하 추적(`trace`)에서 자주 보는 이유
+
+| `reason` | 무슨 일인가 | 확인할 것 |
+|---|---|---|
+| `ROOT_NOT_OBSERVED` | 찾는 번호가 문서에 없습니다. 비슷한 번호가 있으면 세 개까지 함께 보여 줍니다. | 번호의 철자, 빠진 파일 |
+| `NO_KNOWN_CONTENTS` | 스캔한 팔레트나 상자에 무엇이 들었는지 기록이 없습니다. | 포장 기록 |
+| `UNKNOWN_INPUT_CONTENTS` | 용기째 공정에 넣었는데 용기의 내용물을 모릅니다. | 포장 기록, 투입 로트 |
+| `PREPARED_NOT_SHIPPED` | 상차나 출하 대기 기록은 있는데 출하 기록이 없습니다. | 출하 도크의 기록 |
+| `UNKNOWN_BUSINESS_STEP` | 표준에 없는 업무 단계가 대상 제품에 있습니다. 출하를 뜻할 수도 있습니다. | 그 값을 만든 시스템의 담당자 |
+| `LOT_SHIPMENT_MAY_INCLUDE_SERIAL` | 대상 제품의 로트가 수량으로만 출하됐습니다. | 출하 명세의 일련번호 |
+| `CLASS_SHIPMENT_WITHOUT_LOT` | 로트 번호 없이 품목으로만 출하했습니다. | 출하 명세의 로트 번호 |
+| `UNKNOWN_RECORD_TIME` | 저장 시각을 모르는 기록이 기준 시각 조회에 걸렸습니다. | 저장소의 수신 시각 |
+| `PACKING_PARENT_CONFLICT` | 한 제품이 동시에 두 곳에 포장돼 있습니다. | 해체 기록 누락 |
+| `REVIEW_VOID_SHIPPING` | 출하 취소가 어느 출하를 취소하는지 확실하지 않습니다. | 취소 기록의 대상 목록 |
+
+로트를 수량으로 관리한다면 `counts.shipped`(일련번호가 있는 제품 수)만 보지 말고 `counts.shippedLots`와 `lots`의 수량을 함께 보세요. `notLeft`는 만들었지만 나간 기록이 없는 대상입니다.
+
+<a id="exit-codes"></a>
+## 종료 코드
+
+| 코드 | 뜻 | 예 |
+|---:|---|---|
+| 0 | 명령이 끝났습니다. **검토할 것이 남아 있을 수 있습니다.** | `trace`가 `reviewRequired: true`를 내도 0입니다. |
+| 1 | 입력이나 명령줄이 잘못됐거나 이 도구가 읽지 못하는 형식입니다. | 없는 파일, 잘못된 JSON, 모르는 옵션 |
+| 2 | 검사 결과가 "아니오"입니다. | 해시 불일치, 서명 불일치, CBV 오류, 보류된 연결 |
+| 3 | 확인한 것이 없거나 판단하기에 너무 적습니다. | 읽은 파일이 없는 점검, 믿을 근거가 없는 로그 |
+
+<!-- check: t1 t2 h x c -->
+종료 코드 3과 아래의 `--fail-on-review`는 v0.15.0에서 생깁니다. 그 전 버전은 0, 1, 2만 씁니다.
+
+자동화에서는 종료 코드만 보고 넘기지 말고 `--fail-on-review`를 붙이세요. 검토할 것이 있으면 `trace`, `blastRadius`, `weightedBlastRadius`가 2로 끝납니다. 이때 표준 오류에 이유를 한 줄로 냅니다.
+
+<!-- check: t1 -->
+```sh
+node scripts/epcis.cjs trace --file kits/full/examples/epcis/r7.json --root https://id.gs1.org/01/09520123456795/10/R8 --fail-on-review  # 종료 코드 2
+```
+
+```text
+epcis: review required — 1 reason(s): ROOT_NOT_OBSERVED
+```
+
+<a id="errors"></a>
+## 오류 메시지
+
+<!-- check: f -->
+| 코드 | 뜻 | 할 일 |
+|---|---|---|
+| `InvalidInput` | 표준이나 이 도구의 규칙에 맞지 않습니다. 어느 필드인지 함께 나옵니다. | 그 필드를 고칩니다. |
+| `Unsupported` | 표준은 허용하지만 이 도구가 처리하지 않습니다. 문서가 틀렸다는 뜻이 아닙니다. | [다른 도구](../README.md#scope)를 확인합니다. |
+| `TooLarge` | 크기나 건수 한도를 넘었습니다. | 안내에 나온 대로 기간이나 로트로 나눕니다. |
+
+<a id="limits"></a>
+## 크기 한도
+
+| 대상 | 한도 |
+|---|---|
+| 입력 파일 | `.json` 또는 `.jsonld`, 파일마다 4 MiB, 한 번에 16개 |
+| 수집 문서(`EPCISDocument`) | 사건 1,000건 |
+| 조회 결과 문서(`EPCISQueryDocument`) | 사건 10,000건 |
+| PostgreSQL 조회 | 사건 10,000건 |
+| 검증 기록과 서명한 파일 | 64 MiB |
+
+<a id="save"></a>
+## 결과를 파일로 저장하기
+
+<!-- check: f -->
+**Windows PowerShell 5.1**(Windows에 기본으로 들어 있는 파란 창)에서는 `>`를 쓰지 마세요. `>`는 UTF-16으로 저장하므로 그 파일을 읽는 다음 명령이 `JSON — invalid UTF-8`, 종료 코드 1로 멈춥니다. 창을 열고 첫 줄을 한 번 실행한 뒤 `Out-File`로 저장하세요.
+
+```powershell
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+node scripts/epcis.cjs cbv validate --file kits/full/examples/epcis/r7.json --profile compatible --receipt | Out-File -Encoding utf8 receipt.json
+node scripts/epcis.cjs contracts verifyReceipt --receipt receipt.json --file kits/full/examples/epcis/r7.json
+```
+
+첫 줄을 빼면 결과에 든 한글이 깨진 채 저장됩니다. 서명한 문서라면 글자가 바뀌어 서명도 맞지 않게 됩니다.
+
+명령 프롬프트(cmd), macOS·Linux 셸, PowerShell 7.4 이상에서는 `>`로 저장합니다.
+
+```sh
+node scripts/epcis.cjs cbv validate --file kits/full/examples/epcis/r7.json --profile compatible --receipt > receipt.json
+```
+
+버전은 `$PSVersionTable.PSVersion`으로 확인합니다.
