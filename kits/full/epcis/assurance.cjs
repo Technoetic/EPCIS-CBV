@@ -620,12 +620,21 @@ function verifyReceipt(input, overrides = {}, options = {}) {
     // that were masked by the older calculation cannot be compared at all.
     content = mismatches.length > before ? 'differs' : legacy || oldMask ? 'partial' : 'matches';
     if (oldMask && options.allowLegacy !== true) mismatches.push('legacyMask');
-  } else notices.push(entry('DOCUMENTS_NOT_COMPARED', 'only the receipt itself was checked; supply the original documents to repeat the review'));
+  }
 
   const recorded = recordedVerdict(receipt);
   alerts.push(...recorded.alerts);
   const own = [...mismatches];
   const trust = assessTrust(receipt, options);
+  if (options.documents === undefined) {
+    // A signature that holds says who wrote the verdict. Otherwise nothing does.
+    if (trust.signature === 'verified') {
+      notices.push(entry('DOCUMENTS_NOT_COMPARED', 'only the receipt itself was checked; supply the original documents to repeat the review'));
+    } else {
+      alerts.push(entry('RECEIPT_NOT_CONFIRMED', 'no documents were compared and no signature was verified. Anybody who edits a receipt can compute its digest again, ' +
+        'so nothing confirms the recorded verdict; supply the original documents with --file, or the key of a signed receipt with --verify-key'));
+    }
+  }
   if (withKey || (!legacy && receipt.proof !== undefined)) {
     checks.signature = trust.signature;
     if (trust.signature === 'invalid' || (withKey && trust.signature !== 'verified')) mismatches.push('signature');
