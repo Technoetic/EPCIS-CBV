@@ -233,6 +233,19 @@ test('a plant column is recognised in the spellings that are in use', () => {
 });
 
 // --- the verdict ----------------------------------------------------------------
+test('a ledger function that lets a change through on a condition is not_checked', () => {
+  const stop = (body) => later(`CREATE OR REPLACE FUNCTION audit.stop() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN ${body} END $$;\n`);
+  each([
+    ['T19', 'not_checked', 'a setting opens it', stop("IF current_setting('app.allow_edit', true) = 'on' THEN RETURN OLD; END IF; RAISE EXCEPTION 'no';")],
+    ['T19', 'not_checked', 'a user may', stop("IF session_user <> 'maintainer' THEN RAISE EXCEPTION 'no'; END IF; RETURN NEW;")],
+    ['T19', 'not_checked', 'the error is caught', stop("RAISE EXCEPTION 'no'; EXCEPTION WHEN OTHERS THEN RETURN OLD;")],
+    ['T19', 'not_checked', 'TRUNCATE goes on after RETURN NULL', stop("IF current_setting('app.allow_edit', true) = 'on' THEN RETURN NULL; END IF; RAISE EXCEPTION 'no';")],
+    ['T19', 'quiet', 'one text per statement', stop("RAISE EXCEPTION '% is blocked', CASE WHEN TG_OP = 'DELETE' THEN 'delete' ELSE 'change' END; RETURN NULL;")],
+    ['T19', 'quiet', 'one branch per statement', stop("IF TG_OP = 'DELETE' THEN RAISE EXCEPTION 'delete'; ELSIF TG_OP = 'UPDATE' THEN RAISE EXCEPTION 'update'; ELSE RAISE EXCEPTION 'truncate'; END IF; RETURN NEW;")],
+    ['T19', 'quiet', 'INSERT may pass', stop("IF TG_OP = 'INSERT' THEN RETURN NEW; END IF; RAISE EXCEPTION 'no';")],
+  ]);
+});
+
 test('the verdict over the kit is incomplete when something about a protection was not followed', () => {
   const kit = scanWorkspace(path.join(__dirname, '..', 'kits', 'full')).files;
   const verdict = (files) => check([...kit, ...files]).verdict;

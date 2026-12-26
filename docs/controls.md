@@ -114,7 +114,7 @@ SQL은 줄이 아니라 문장 단위로 읽습니다. 주석과 문자열 안�
 
 | ID | 범위 | 심각도 | 무엇을 찾나 | 고치는 기준 | 보지 못하는 것 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `T13` | 일반 | `blocking` | 매개변수를 준 `SET LOCAL app.plant_id = %s`(구문 오류), 세션 전체에 공장을 남기는 `set_config(..., false)` | `SELECT set_config('app.plant_id', %s, true)`를 씁니다. | 정책이 공장 값을 요구하는데 `set_config`가 보이지 않는 수집기, Python·JavaScript가 아닌 코드(`not_checked`) |
+| `T13` | 일반 | `blocking` | 매개변수를 준 `SET LOCAL app.plant_id = %s`(구문 오류. 값을 직접 끼워 넣는 `psycopg2`에서는 맞는 문장이라 지적하지 않습니다), 세션 전체에 공장을 남기는 `set_config(..., false)` | `SELECT set_config('app.plant_id', %s, true)`를 씁니다. | 정책이 공장 값을 요구하는데 `set_config`가 보이지 않는 수집기, Python·JavaScript가 아닌 코드(`not_checked`) |
 | `T14` | 일반 | `major` | Python `sqlite3` 버퍼의 WAL, `busy_timeout`(또는 `timeout=`), `BEGIN IMMEDIATE`, 폴더 만들기 | 네 가지를 모두 둡니다. | `aiosqlite`, JavaScript의 SQLite(`not_checked`), 전원 차단 시험 |
 | `T15` | 일반 | `blocking` | `connect_timeout` 없는 `psycopg.connect()`, 파일에 적힌 비밀번호, `COPY` 재전송의 `ON CONFLICT`와 본문 대조 | 접속 제한 시간을 두고, 비밀번호는 환경 변수나 비밀 저장소로 옮깁니다. | 커넥션 풀·SQLAlchemy·JavaScript 드라이버에 제한 시간이 보이지 않으면 `not_checked` |
 
@@ -139,7 +139,7 @@ SQL은 줄이 아니라 문장 단위로 읽습니다. 주석과 문자열 안�
 | `T16` | 일반 | `blocking` | 공장·사업장 열이 있는 테이블의 `ENABLE`·`FORCE ROW LEVEL SECURITY`, 모든 행을 여는 정책, `NULLIF` 없는 `current_setting()` 형 변환, 접속 역할의 `BYPASSRLS`·`SUPERUSER`. 열 이름은 `plant_id`, `plant_cd`, `"plantId"`, `tenantId`, `site_nm`, `공장코드` 등을 알아봅니다. 모든 행을 여는 정책은 `true`, `plant_id = plant_id`, `plant_id IS NOT NULL`, `NOT false`, 설정값이 없을 때 참이 되는 `... IS NULL OR ...` 등입니다. | 모든 공장 테이블과 직접 열리는 잎 파티션에 `NULLIF(current_setting('app.plant_id', true), '')::smallint` 정책을 둡니다. | 공장 열은 있지만 RLS가 전혀 없는 다른 프로젝트, 공장 열과 비슷한 이름(`mfg_plant_ref` 등), 공장 열을 접속자 값과 비교하지 않는 정책(각각 `not_checked`). 정책 안 하위 조회의 내용이 맞는지, 역할의 상속 |
 | `T17` | 일반 | `blocking` | 해시 체인 감사 원장의 읽기 전용 공장 정책, 원장에 건 `FORCE` | `SELECT` 전용 정책을 두고 `FORCE`는 걸지 않습니다. | 해시 체인이 없는 감사 테이블, 프로그램 코드에서 바꾸는 원장 정책(각각 `not_checked`) |
 | `T18` | 일반 | `blocking` | `SECURITY DEFINER` 함수의 `search_path` 고정과 `PUBLIC` 실행 권한. 속성의 위치와 줄바꿈, `ALTER FUNCTION`, 나중에 다시 준 권한까지 봅니다. | `SET search_path = pg_catalog, pg_temp`로 고정하고 `REVOKE EXECUTE ... FROM PUBLIC`을 둡니다. 다른 스키마를 넣을 때는 `pg_temp`를 맨 뒤에 둡니다. | 이름 없이 모든 함수를 도는 `REVOKE`·`GRANT`·`ALTER FUNCTION` 반복문(`not_checked`), 함수 본문이 안전한지, `search_path`에 넣은 스키마에 누가 쓸 수 있는지 |
-| `T19` | 일반 | `major` | 해시 체인 원장의 `UPDATE`·`DELETE`·`TRUNCATE`를 막는 트리거, 끝부분 삭제까지 보는 점검 조회. 트리거는 하나든 여럿이든, 사건 순서가 어떻든 됩니다. 함수가 예외를 내지 않으면 막는 것으로 세지 않습니다. | 세 동작을 모두 막고, 매일 `last_seq`/`last_hash`와 대조합니다. | 권한만으로 막는 원장, 프로그램 코드나 따라가지 못한 SQL이 트리거를 바꾸는 경우(각각 `not_checked`. 이때 전체 결과도 `incomplete`입니다), 슈퍼유저의 변경 |
+| `T19` | 일반 | `major` | 해시 체인 원장의 `UPDATE`·`DELETE`·`TRUNCATE`를 막는 트리거, 끝부분 삭제까지 보는 점검 조회. 트리거는 하나든 여럿이든, 사건 순서가 어떻든 됩니다. 함수가 예외를 내지 않으면 막는 것으로 세지 않습니다. | 세 동작을 모두 막고, 매일 `last_seq`/`last_hash`와 대조합니다. | 권한만으로 막는 원장, 프로그램 코드나 따라가지 못한 SQL이 트리거를 바꾸는 경우, 설정값 등의 조건에 따라 변경을 통과시키는 트리거 함수(각각 `not_checked`. 이때 전체 결과도 `incomplete`입니다), 슈퍼유저의 변경 |
 
 ---
 

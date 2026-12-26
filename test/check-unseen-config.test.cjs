@@ -152,6 +152,15 @@ test('only test folders and the names of a test runner are left out, and the rep
   }
 });
 
+test('T13: psycopg2 fills in the value of SET LOCAL itself, psycopg 3 does not', () => {
+  const code = (driver, sql) => ({ 'edge/w.py': `import ${driver}\nconn = ${driver}.connect(dsn, connect_timeout=5)\ncur = conn.cursor()\ncur.execute("${sql}", (7,))\n` });
+  table([
+    ['T13', 'pass', 'psycopg2, for the transaction', code('psycopg2', 'SET LOCAL app.plant_id = %s')],
+    ['T13', 'fail', 'psycopg2, for the session', code('psycopg2', 'SET app.plant_id = %s'), 4],
+    ['T13', 'fail', 'psycopg 3', code('psycopg', 'SET LOCAL app.plant_id = %s'), 4],
+  ]);
+});
+
 const SOUND = "ssl = on\njit = off\ntimezone = 'UTC'\n";
 
 test('included settings of postgresql.conf are read in order, and a lost one is not checked', () => {
