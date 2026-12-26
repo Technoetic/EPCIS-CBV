@@ -480,10 +480,13 @@ function review(r) {
   alert('PACKING_NOT_RECORDED', 'An event shows these things in the container, but no event put them there. What shared the container with them is not followed.', unrecorded);
 
   const beside = new Set(r.beside.map(x => x.key).filter(key => !affected.has(key)));
+  // A lot on the list speaks for its serials. One that is only listed as contents
+  // does not speak for a serial that was made from the root.
+  const told = (id, serial) => (r.material.has(serial) || serial === root ? r.material.has(id) || id === root : affected.has(id));
   const lotsOf = serials => {
     const lots = new Map();
     for (const serial of serials) for (const id of J.lotOf.get(serial) || []) {
-      if (!affected.has(id) && !serials.has(id) && !lots.has(id) && leaks(id, serial)) lots.set(id, { id, serial });
+      if (!told(id, serial) && !(serials === beside && beside.has(id)) && !lots.has(id) && leaks(id, serial)) lots.set(id, { id, serial });
     }
     return [...lots.values()];
   };

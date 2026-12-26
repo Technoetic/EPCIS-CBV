@@ -214,12 +214,32 @@ table('several loads, one departure, and nothing left to ask about', [
   ['60 loaded, left as 20 and 40', () => [R1, [make(1, [raw()], [q(L1, 200)]), scan(2, 'loading', [q(L1, 60)]), scan(3, 'shipping', [q(L1, 20)]), scan(5, 'shipping', [q(L1, 40)])]], { ask: [] }],
   ['10, 20 and 30 loaded, 30 and 30 left', () => [R1, [make(1, [raw()], [q(L1, 200)]), scan(2, 'loading', [q(L1, 10)]), scan(2.1, 'loading', [q(L1, 20)]), scan(2.2, 'loading', [q(L1, 30)]), scan(3, 'shipping', [q(L1, 30)]), scan(5, 'shipping', [q(L1, 30)])]], { ask: [] }],
   ['0.1 and 0.2 loaded, 0.3 left', () => [R1, [make(1, [raw()], [q(L1, 200, 'KGM')]), scan(2, 'loading', [q(L1, 0.1, 'KGM')]), scan(2.1, 'loading', [q(L1, 0.2, 'KGM')]), scan(3, 'shipping', [q(L1, 0.3, 'KGM')])]], { ask: [] }],
+  ['loaded 4, 2 left, and 2 were packed after that', () => [R1, [make(1, [raw()], [q(L1, 200)]), scan(2, 'loading', [q(L1, 4)]), scan(4, 'departing', [q(L1, 2)]), pack(5, C, [q(L1, 2)]), scan(9, 'shipping', [C])]], { ask: ['PREPARED_NOT_SHIPPED'], rest: 196 }],
+  ['loaded 5, 2 of them in a crate, left at one time', () => [R1, [make(1, [raw()], [q(L1, 200)]), scan(2, 'loading', [q(L1, 5)]), pack(3, C, [q(L1, 2)]), scan(4, 'shipping', [C]), scan(4, 'shipping', [q(L1, 3)])]], { ask: [], rest: 195 }],
+  ['loaded 5, 2 packed, the others left first', () => [R1, [make(1, [raw()], [q(L1, 200)]), scan(2, 'loading', [q(L1, 5)]), pack(3, C, [q(L1, 2)]), scan(4, 'departing', [q(L1, 3)]), scan(5, 'shipping', [C])]], { ask: [], rest: 195 }],
+  ['staged 4, packed and left in two crates, one after the other', () => [R1, [make(1, [raw()], [q(L1, 200)]), scan(2, 'staging_outbound', [q(L1, 4)]), pack(3, C, [q(L1, 2)]), scan(4, 'shipping', [C]), pack(5, crate(2), [q(L1, 2)]), scan(6, 'shipping', [crate(2)])]], { ask: [], rest: 196 }],
+  ['loaded 3 and 3, 2 left, and 4 were packed after that', () => [R1, [make(1, [raw()], [q(L1, 200)]), scan(2, 'loading', [q(L1, 3)]), scan(2.1, 'loading', [q(L1, 3)]), scan(4, 'departing', [q(L1, 2)]), pack(5, C, [q(L1, 4)]), scan(9, 'shipping', [C])]], { ask: ['PREPARED_NOT_SHIPPED'], rest: 194 }],
+  ['loaded 3 and 3, 4 of them in a crate, left at one time', () => [R1, [make(1, [raw()], [q(L1, 200)]), scan(2, 'loading', [q(L1, 3)]), scan(2.1, 'loading', [q(L1, 3)]), pack(3, C, [q(L1, 4)]), scan(4, 'shipping', [C]), scan(4, 'shipping', [q(L1, 2)])]], { ask: [], rest: 194 }],
   ['loaded, and used at the other plant, 40 are open', () => [R1, [make(1, [raw()], [q(L1, 100)], at(1)), scan(2, 'shipping', [q(L1, 60)], at(1)), make(5, [q(L1, 60)], [X], at(2)), scan(6, 'loading', [q(L1, 40)], at(1)), scan(7, 'shipping', [X], at(2))]], { ask: ['PREPARED_NOT_SHIPPED'], rest: 40, left: [0, 1] }],
   ['despatch advice before the truck', () => [R1, [make(1, [raw()], [q(L1, 100)]), desadv(2.5, [q(L1, 100)]), scan(3, 'shipping', [q(L1, 100)])]], { ask: [] }],
   ['despatch advice for 60 of 100 before the truck', () => [R1, [make(1, [raw()], [q(L1, 100)]), desadv(2.5, [q(L1, 60)]), scan(3, 'shipping', [q(L1, 60)])]], { ask: [], rest: 40 }],
   ['despatch advice and no truck', () => [R1, [make(1, [raw()], [q(L1, 100)]), desadv(2.5, [q(L1, 60)])]], { ask: ['POSSIBLE_SHIPMENT'] }],
   ['counted without a step, then all left', () => [R1, [make(1, [raw()], [q(L1, 100)]), scan(2, null, [q(L1, 100)]), scan(3, 'shipping', [q(L1, 100)])]], { ask: [] }],
   ['counted without a step, 60 left', () => [R1, [make(1, [raw()], [q(L1, 100)]), scan(2, null, [q(L1, 100)]), scan(3, 'shipping', [q(L1, 60)])]], { ask: ['OBSERVED_WITHOUT_STEP'], rest: 40 }],
+]);
+
+table('departures that were taken back, and a second record of the same goods', [
+  ['an order for 5, scanned as 1 and 4, both scans taken back', () => [R1, [make(1, [raw()], [q(L1, 200)]), desadv(3, [q(L1, 5)], 'consigning'), scan(4, 'shipping', [q(L1, 1)]), scan(5, 'shipping', [q(L1, 4)]), scan(6, 'void_shipping', [q(L1, 1)]), scan(7, 'void_shipping', [q(L1, 4)])]], { ask: ['REVIEW_VOID_SHIPPING'], ship: [0, 1], rest: 195 }],
+  ['an order for 5, 1 scanned and taken back, then 4 scanned and taken back', () => [R1, [make(1, [raw()], [q(L1, 200)]), desadv(3, [q(L1, 5)], 'consigning'), scan(4, 'shipping', [q(L1, 1)]), scan(5, 'void_shipping', [q(L1, 1)]), scan(6, 'shipping', [q(L1, 4)]), scan(7, 'void_shipping', [q(L1, 4)])]], { ask: ['REVIEW_VOID_SHIPPING'], ship: [0, 1], rest: 195 }],
+  ['an order for 5, scanned in two crates, both taken back', () => [R1, [make(1, [raw()], [q(L1, 200)]), pack(2, C, [q(L1, 1)]), pack(2, crate(2), [q(L1, 4)]), desadv(3, [q(L1, 5)], 'consigning'), scan(4, 'shipping', [C]), scan(5, 'shipping', [crate(2)]), scan(6, 'void_shipping', [C]), scan(7, 'void_shipping', [crate(2)])]], { ask: ['REVIEW_VOID_SHIPPING'], ship: [0, 1], rest: 195 }],
+  ['an order for 7, and 1 and 4 of others taken back', () => [R1, [make(1, [raw()], [q(L1, 200)]), desadv(3, [q(L1, 7)], 'consigning'), scan(4, 'shipping', [q(L1, 1)]), scan(5, 'shipping', [q(L1, 4)]), scan(6, 'void_shipping', [q(L1, 1)]), scan(7, 'void_shipping', [q(L1, 4)])]], { ask: [], ship: [0, 1], rest: 193 }],
+  ['5 at two steps, both taken back', () => [R1, [make(1, [raw()], [q(L1, 200)]), scan(3, 'consigning', [q(L1, 5)]), scan(4, 'shipping', [q(L1, 5)]), scan(6, 'void_shipping', [q(L1, 5)]), scan(7, 'void_shipping', [q(L1, 5)])]], { ask: [], ship: [0, 0], rest: 200 }],
+  ['5 at two steps, one taken back', () => [R1, [make(1, [raw()], [q(L1, 200)]), scan(3, 'consigning', [q(L1, 5)]), scan(4, 'shipping', [q(L1, 5)]), scan(6, 'void_shipping', [q(L1, 5)])]], { ask: ['REVIEW_VOID_SHIPPING'], ship: [0, 1], rest: 195 }],
+]);
+
+table('a serial that was made from the root, and its lot that is only on the list as contents', [
+  ['a crate goes into a unit of the lot that is in it, and one of the lot is used', () => [C, [birth(1, [L1 + '/21/7', L1 + '/21/8']), pack(2, C, [q(L1, 6), S(1)]), make(3, [C, L1 + '/21/7'], [L1 + '/21/7'], { bizStep: 'assembling' }), make(5, [q(L1, 1)], [X])]], { ask: [OPEN, 'LOT_INPUT_MAY_INCLUDE_SERIAL'], blast: ['LOT_MAY_INCLUDE_SERIAL'] }],
+  ['a crate goes into another unit, and one of the lot is used', () => [C, [birth(1, [L1 + '/21/7', L1 + '/21/8']), pack(2, C, [q(L1, 6), S(1)]), make(3, [C, S(5)], [S(5)], { bizStep: 'assembling' }), make(5, [q(L1, 1)], [X])]], { ask: [OPEN], blast: [] }],
 ]);
 
 table('what has not left, in things and in amounts', [

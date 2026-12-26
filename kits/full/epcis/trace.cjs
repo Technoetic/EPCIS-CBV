@@ -669,7 +669,7 @@ function trace(h, root, at, options = {}) {
     const reason = e.errorDeclaration?.reason, time = instant(e.eventTime);
     if (!reason || name('ER', reason) !== 'did_not_occur' || kept.has(e.eventID) || !LEAVES.has(step(e)) || (until !== null && time > until)) continue;
     const { items, amounts } = named(e), view = look(items, amounts, time);
-    withdrawn.push({ time, first: view });
+    withdrawn.push({ ev: e, time, leaving: true, first: view });
     for (const id of view.affected) if (!(voidedAt.get(id) > time)) voidedAt.set(id, time);
   }
 
@@ -922,14 +922,18 @@ function trace(h, root, at, options = {}) {
   // A void takes back one record. The same goods may stand in a second one that
   // was there before the void: at another step, by amount and in a container, or
   // on an order and at the dock. Nobody can say whether the void means that too.
+  // Several scans of one line of an order may have been taken back one by one.
+  const takenBack = new Map();
+  for (const { lines } of undone) for (const x of lines) push(takenBack, x.id, { ...x, taken: true });
   for (const { eventID, time, prior, cancelled, lines } of undone) {
     // Another departure, and no arrival between the two.
     const again = seen => seen.some(x => x.leaving && x.time < time && !seen.some(y => !y.leaving && (y.time > x.time) !== (y.time > prior.time)));
     const twin = x => {
       const all = (flow.get(x.id) || []).filter(q => q.scan.time < time);
       if (x.load && again(all.filter(q => q.load === x.load).map(q => q.scan))) return true;
-      const still = (amountsOf.shipped.get(x.id) || []).filter(q => q.scan !== prior && q.scan.time < time);
-      return sameTwice([...still, x], all.filter(q => !q.scan.leaving), x) !== null;
+      const still = (amountsOf.shipped.get(x.id) || []).filter(q => q.scan !== prior && q.scan.time < time), stops = all.filter(q => !q.scan.leaving);
+      const standing = new Set(still.map(q => q.scan)), others = takenBack.get(x.id).filter(l => l.scan !== prior && l.scan.time < time && !standing.has(l.scan));
+      return sameTwice([...still, x], stops, x) !== null || (others.length > 0 && sameTwice([...still, ...others, x], stops, x) !== null);
     };
     const ids = new Set([...cancelled.filter(id => again(trail.get(id) || [])), ...lines.filter(twin).map(x => x.id)]);
     if (ids.size) alerts.push({ eventID, reason: 'REVIEW_VOID_SHIPPING', ids: [...ids].slice(0, EXAMPLES) });
@@ -1103,7 +1107,8 @@ function trace(h, root, at, options = {}) {
   // Two records of one amount: another step, another type of event, or the load
   // of a container. One line of an order may stand for several scans of the dock
   // right before or after it. What came back in between can go again. Amounts
-  // are compared to six decimals. With `only`, a pair has to include that record.
+  // are compared to six decimals. With `only`, a pair has to include that record
+  // and, on the other side, one that has not been taken back.
   function sameTwice(list, between, only = null) {
     const groups = new Map(), at = q => q.scan.time, inTime = (x, y) => (x < y ? -1 : x > y ? 1 : 0);
     for (const q of list) if (q.quantity !== null) push(groups, JSON.stringify([q.uom, q.load ? 'load' : q.scan.kind, q.load ? null : q.scan.ev.type]), q);
@@ -1127,7 +1132,7 @@ function trace(h, root, at, options = {}) {
             sum += sizes[j];
             while (i <= j && sum > size) sum -= sizes[i++];
             if (i > j) sum = 0;
-            if (sum === size && i <= j && (its < 0 || (i <= its && j >= its)) && (i === j || lineOf(q, row, i, j)) &&
+            if (sum === size && i <= j && (its < 0 || (i <= its && j >= its)) && (i === j || lineOf(q, row, i, j)) && !(only && (its < 0 ? row.slice(i, j + 1) : [q]).every(y => y.taken)) &&
               !row.slice(i, j + 1).some(x => packedSince(q, x) || packedSince(x, q))) return at(row[j]) > at(q) ? row[j] : q;
           }
         }
@@ -1476,7 +1481,9 @@ function trace(h, root, at, options = {}) {
   // still in its container has not left, or been used, in another one.
   const apart = (load, other, at) => load && other && load !== other && (load.to === null || load.to > at);
   const departures = [...scans.filter(s => s.leaving), ...withdrawn].sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0))
-    .flatMap(({ time, first, view }) => first.lots.map(q => ({ id: q.epcClass, time, stands: view === first, quantity: q.quantity ?? null, uom: q.uom ?? null, load: first.loadOf.get(q) })));
+    .flatMap(scan => scan.first.lots.map(q => ({ scan, id: q.epcClass, time: scan.time, stands: scan.view === scan.first, quantity: q.quantity ?? null, uom: q.uom ?? null, load: scan.first.loadOf.get(q) })));
+  // Part of it left loose, and a container was packed after that: not one load.
+  const mixed = list => list.some((d, i) => d.stands && list.slice(i + 1).some(x => packedSince(d, x)));
   // A despatch advice is often written before the truck leaves, so a later
   // departure answers it too. When nothing of a lot is left, all of it went.
   function unanswered(list, what) {
@@ -1503,7 +1510,7 @@ function trace(h, root, at, options = {}) {
       if (exact) { known.add(exact); continue; }
       let n = 0, sum = 0;
       while (n < free.length && sum < lot.quantity) sum = Number(addUp([sum, free[n++].quantity]));
-      if (n && sum === lot.quantity) { for (const d of free.slice(0, n)) known.add(d); continue; }
+      if (n && sum === lot.quantity && !(what === 'loading' && mixed(free.slice(0, n)))) { for (const d of free.slice(0, n)) known.add(d); continue; }
       push(rest, JSON.stringify([id, x.bizStep ?? null, lot.uom]), x);
     }
     // Several loads that left together. A departure takes whole loads, the first
@@ -1523,7 +1530,7 @@ function trace(h, root, at, options = {}) {
         waits = waits.slice(first, waits.length - last);
         sum = sum === null || sum < d.quantity ? null : add(sum, -d.quantity);
       }
-      if (i < all.length || (waits.length && sum !== 0)) out.set(id, all.at(-1));
+      if (i < all.length || (waits.length && (sum !== 0 || mixed(next)))) out.set(id, all.at(-1));
     }
     return [...out.values()];
   }

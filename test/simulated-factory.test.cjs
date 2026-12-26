@@ -43,13 +43,16 @@ function randomFrom(seed) {
 // ---------- the factory ----------
 
 // An amount that was loaded, left, and nobody wrote that down. Whoever reads the record takes it for one of the later
-// departures if that is as much, or for the next ones if they are as much together. Scanned twice, it reads as double.
+// departures if that is as much, or for the next ones if they are as much together. Several such loads, one after the
+// other, read as one later departure of as much as they are together. Loose goods that were scanned twice read as double.
 function readsAsOne(dock) {
   return dock.some((x, i) => {
-    const later = dock.slice(i + 1).filter(y => !y.lost).map(y => y.n);
-    let sum = 0;
-    const amounts = new Set([...later, ...later.map(n => (sum += n))]);
-    return x.lost && (amounts.has(x.n) || amounts.has(x.n * x.scans));
+    if (!x.lost) return false;
+    const after = k => dock.slice(k + 1).filter(y => !y.lost).map(y => y.n);
+    let sum = 0, loads = 0;
+    const amounts = new Set([...after(i), ...after(i).map(n => (sum += n))]);
+    return amounts.has(x.n) || amounts.has(x.n * x.scans) ||
+      dock.some((y, k) => k >= i && y.lost && after(k).includes(loads += y.n * y.scans));
   });
 }
 
@@ -277,7 +280,7 @@ class Factory {
       if (kind === 2) scan({}); // no business step at all
       if (kind === 3) { // loaded, and nobody scanned the departure
         scan({ bizStep: this.step('loading') });
-        noted({ lost: true, scans: loaded ? 2 : 1 });
+        noted({ lost: true, scans: loaded && byAmount ? 2 : 1 }); // the same box twice is one load
       }
       leave(goods);
       return;
