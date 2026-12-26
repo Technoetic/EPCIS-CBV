@@ -152,6 +152,10 @@ test('one amount on two kinds of record may be counted twice', () => {
     ['two pallets and one line of the order', [parts, pack(2, P, q(PART, 50)), pack(2, P2, q(PART, 50)), scan(3, 'departing', P), scan(3.1, 'departing', P2), order(3.2, {}, amount)], twice],
     ['another amount', [parts, load, gate, ship(3.2, q(PART, 70))], []],
     ['two equal pallets', [parts, load, pack(2, P2, amount), ship(3, P), scan(4, 'departing', P2)], []],
+    // What has left cannot be packed. An order can be older than the packing.
+    ['the amount leaves, then a pallet is packed', [parts, ship(1.5, amount), load, gate], []],
+    ['the amount leaves, then the pallet is filled up', [parts, pack(2, P, q(PART, 60)), ship(2.2, amount), pack(2.5, P, q(PART, 40)), gate], []],
+    ['the order, then the pallet is packed', [parts, order(1.5, {}, amount), load, gate], twice],
     ['two equal shipments of one kind', [parts, ship(3, amount), ship(9, amount)], []],
     ['came back in between', [parts, load, gate, scan(4, 'receiving', P), unpack(5, P), ship(6, amount)], []],
     // Three pallets of different days are not the line of an order that came much later.
@@ -178,6 +182,7 @@ test('a void takes back one record, and a second one of the same goods is asked 
     ['its pallet had arrived', [parts, pack(2, C, amount), pack(2.1, P, C), ship(3, P), scan(4, 'receiving', P), ship(5, C), off(6, C)], []],
     ['another amount', [parts, load, gate, ship(3.2, q(PART, 70)), off(4, q(PART, 70))], []],
     ['loaded, shipped, void', [parts, scan(2, 'loading', amount), ship(3, amount), off(4, amount)], []],
+    ['packed after the first had left', [parts, ship(1.5, amount), load, gate, off(4, P)], []],
   ]);
 });
 
@@ -192,6 +197,9 @@ test('what is still in one container has not left or been used in another', () =
     ['loaded, and it leaves by amount', [parts, pack(2, P, amount), scan(3, 'loading', P), ship(4, amount)], []],
     ['loaded by amount, and it leaves in a pallet', [parts, scan(2, 'loading', amount), pack(3, P, amount), ship(4, P)], []],
     ['at a step of the plant, and then used', [parts, pack(2, P, amount), scan(3, own, P), make(4, [P], [NEXT]), ship(9, NEXT)], []],
+    // 30 and 70 leave, each seen at two steps: that is 100, and not 130.
+    ['more was loaded than left', [parts, scan(2, 'loading', q(PART, 130)), pack(2.5, P, q(PART, 30)), pack(2.5, P2, q(PART, 70)), ship(3, P), ship(3.1, P2), scan(3.2, 'departing', P)], ['PREPARED_NOT_SHIPPED']],
+    ['as much was loaded as left', [parts, scan(2, 'loading', amount), pack(2.5, P, q(PART, 30)), pack(2.5, P2, q(PART, 70)), ship(3, P), ship(3.1, P2), scan(3.2, 'departing', P)], []],
   ]);
 });
 

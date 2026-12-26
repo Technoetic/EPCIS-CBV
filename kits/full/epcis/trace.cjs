@@ -919,12 +919,18 @@ function trace(h, root, at, options = {}) {
             sum += sizes[j];
             while (i <= j && sum > size) sum -= sizes[i++];
             if (i > j) sum = 0;
-            if (sum === size && i <= j && (its < 0 || (i <= its && j >= its)) && (i === j || lineOf(q, row, i, j))) return at(row[j]) > at(q) ? row[j] : q;
+            if (sum === size && i <= j && (its < 0 || (i <= its && j >= its)) && (i === j || lineOf(q, row, i, j)) &&
+              !row.slice(i, j + 1).some(x => packedSince(q, x) || packedSince(x, q))) return at(row[j]) > at(q) ? row[j] : q;
           }
         }
       }
     }
     return null;
+  }
+  // What had left by then was not put into a container afterwards. Only an order
+  // may be written before its goods are packed.
+  function packedSince({ scan, load }, { scan: later, load: m }) {
+    return !load && m && scan.leaving && scan.ev.type !== 'TransactionEvent' && (m.from > scan.time || added(m, scan.time, later.time) > 0);
   }
   // Where in a list in order of time this moment begins, or where it is over.
   function placeOf(times, time, over = false) {
@@ -1244,7 +1250,9 @@ function trace(h, root, at, options = {}) {
       if (lot.load && all.some(d => d.load === lot.load)) continue;
       // An amount that nobody stated, in a container, only leaves with it.
       if (what === 'no step' || (lot.load && lot.quantity === null)) { out.set(id, x); continue; }
-      const free = all.filter(d => !used.has(d) && !apart(lot.load, d.load, d.time) && (lot.quantity === null || (d.quantity !== null && d.uom === lot.uom)));
+      const once = new Set(); // a container that is scanned at two steps leaves once
+      const free = all.filter(d => !used.has(d) && !apart(lot.load, d.load, d.time) && (lot.quantity === null || (d.quantity !== null && d.uom === lot.uom)) &&
+        (!d.load || (!once.has(d.load) && once.add(d.load))));
       const exact = free.find(d => lot.quantity === null || d.quantity === lot.quantity);
       if (exact) { used.add(exact); continue; }
       let n = 0, sum = 0;
