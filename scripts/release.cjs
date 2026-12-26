@@ -292,7 +292,7 @@ function signingStep(text = fs.readFileSync(path.join(ROOT, '.github/workflows/r
   }
   // The whole list: any other action could use the write access of this job. The version of an action may change.
   const action = step => /^actions\/([\w-]+)@[0-9a-f]{40} # v[\d.]+$/.exec(step.uses)?.[1];
-  const found = job.steps.map(step => step.run === undefined ? `uses ${action(step) ?? step.uses}` : `run ${step.run}`);
+  const found = job.steps.map(step => step.run === undefined ? `uses ${action(step) ?? 'another action, ' + step.uses}` : `run ${step.run}`);
   const command = name => `run node scripts/release.cjs ${name} "$RUNNER_TEMP/release"`;
   const wanted = ['uses checkout', 'uses setup-node', command('build'), command('draft'), 'uses attest-build-provenance', command('publish')];
   need(found.join('\n') === wanted.join('\n'), `the steps are ${found.join(' | ') || 'missing'}`);

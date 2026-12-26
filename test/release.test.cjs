@@ -476,6 +476,7 @@ test('the trial notices any other action, checkout or order in the job that publ
     'a checkout with settings in braces': instead(0, 'with:\n          persist-credentials: false', 'with: { ref: topic }'),
     'setup-node with another server': instead(1, 'node-version: "22"', 'node-version: "22"\n          mirror: https://example.org/node'),
     'a tag in place of a hash': steps.with(0, checkout.replace(/@.*/, '@v7')),
+    'a name without its owner': steps.with(0, checkout.replace(/actions\/checkout.*/, 'checkout')),
     'another action in place of the signature': instead(4, 'actions/attest-build-provenance', 'actions/attest-nothing'),
     'a command with the name of the action': steps.with(4, '      - run: uses attest-build-provenance'),
   };
