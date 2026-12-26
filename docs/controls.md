@@ -47,14 +47,22 @@ UTF-8과 바이트 순서 표시가 있는 UTF-16을 읽습니다. CP949 파일�
 
 ### SQL을 읽는 방법
 
-SQL은 줄이 아니라 문장 단위로 읽습니다. 주석과 문자열 안의 글자는 증거로 쓰지 않습니다. 파일은 실행되는 순서로 봅니다. 설치 스크립트의 `\i`·`\ir`, 파일 이름의 번호, 경로 순서를 차례로 따릅니다. **나중 문장이 이깁니다.** 보호 장치를 만든 뒤 `DISABLE ROW LEVEL SECURITY`, `DROP TRIGGER`, `GRANT ... TO PUBLIC` 등으로 풀면 지적합니다. 순서를 알 수 없는 두 파일이 서로 어긋나면 `not_checked`입니다. 이름이 `down`, `rollback`, `revert`, Flyway의 `U7__` 등인 파일은 되돌리는 스크립트로 보고 적용하지 않습니다(`notApplied`). 이름에 `cleanup`이나 `reset`이 든 파일은 다른 파일과 이어지는 번호가 있으면 적용합니다. 번호가 없으면 적용하지 않고, 그 파일이 보호 장치를 풀면 해당 항목을 `not_checked`로 표시합니다.
+SQL은 줄이 아니라 문장 단위로 읽습니다. 주석과 문자열 안의 글자는 증거로 쓰지 않습니다. 파일은 실행되는 순서로 봅니다. 설치 스크립트의 `\i`·`\ir`, 파일 이름의 번호, 경로 순서를 차례로 따릅니다. **나중 문장이 이깁니다.** 보호 장치를 만든 뒤 `DISABLE ROW LEVEL SECURITY`, `DROP TRIGGER`, `GRANT ... TO PUBLIC` 등으로 풀면 지적합니다. 키트의 `migrations/from_*.sql`처럼 이름에 번호가 없고 설치 파일을 다시 읽는 업그레이드 스크립트는 사용자가 더한 마이그레이션보다 먼저 봅니다. 순서를 알 수 없는 두 파일이 서로 어긋나면 `not_checked`입니다. 파일 이름은 다음과 같이 봅니다.
+
+- **되돌리는 파일**: `x.down.sql`, `0007_down.sql`, `x_up.sql`과 짝을 이루는 `x_down.sql`, `rollback_12.sql`, `13_revert.sql`, Flyway의 `U12__`, `down`·`rollback` 폴더의 파일입니다. 적용하지 않습니다(`notApplied`).
+- **Flyway의 `V`와 `R` 파일**: 이름에 어떤 낱말이 있어도 적용합니다.
+- **이름 가운데의 `down`**: 보통 낱말로 봅니다. `machine_down_events.sql`은 적용합니다.
+- **이름만으로 알 수 없는 파일**: `cleanup`, `reset`, `drop_all` 등이 든 파일입니다. 다른 파일과 이어지는 번호가 있으면 적용합니다. 번호가 없거나, 다른 파일이 만든 테이블이나 스키마를 지우면 적용하지 않습니다. 적용하지 않은 파일이 보호 장치만 풀면 해당 항목을 `not_checked`로 표시합니다.
 
 실행 중에 만들어지는 SQL도 따라갑니다. 같은 본문에서 값을 넣은 변수, `format()`, `string_agg`, 배열과 반복문, psql의 `\set` 변수와 `\gexec`, 스크립트가 부르는 함수와 프로시저의 본문이 대상입니다. **따라가지 못한 SQL은 넘어가지 않습니다.** 행 수준 보안, 정책, 트리거, `PUBLIC` 권한, `search_path`, 파티션을 바꿀 수 있으면 해당 항목을 `not_checked`로 표시하고 파일과 줄을 적습니다. 다음이 여기에 해당합니다.
 
 - 테이블이나 파일 밖에서 가져온 문장을 실행하는 `EXECUTE`와 `\gexec`
 - `IF`, `CASE`, 예외 처리 안에 있어 실행 여부를 알 수 없는 문장
 - 모든 함수에서 `PUBLIC` 권한을 거두는 반복문처럼, 옳은 일을 하지만 대상이 파일에 없는 문장
-- 프로그램 코드(Python, JavaScript/TypeScript, Java, C#, Go 등), 셸, Compose 파일 안의 SQL. 주석, 시험 코드, 마이그레이션의 되돌리는 쪽(`downgrade()`, `down()`, `reverse_sql`)은 보지 않습니다.
+- 프로그램 코드(Python, JavaScript/TypeScript, Java, C#, Go 등), 셸, Compose 파일 안의 SQL. 주석, 시험 코드, 마이그레이션의 되돌리는 쪽(`downgrade()`, `down()`, `reverse_sql`, 목록의 `down` 항목)은 보지 않습니다.
+- 프로그램 코드에서 `ENABLE`·`DISABLE` 자리에 변수를 넣은 문장. `("ENABLE", "FORCE")`처럼 켜는 말만 차례로 넣는 반복문은 켜는 문장으로 봅니다.
+- 프로그램 코드에서 원장 트리거의 함수를 지우거나 바꾸는 문장, 원장 테이블이나 그 스키마를 지우는 문장, `session_replication_role`을 바꾸는 문장과 접속 옵션(`-c session_replication_role=replica`)
+- 보호된 테이블을 복사하는 구체화된 뷰(`MATERIALIZED VIEW`), 이름을 실행 중에 만드는 `CREATE TABLE ... AS`
 
 모든 항목에 공통된 한계가 있습니다.
 
@@ -62,6 +70,8 @@ SQL은 줄이 아니라 문장 단위로 읽습니다. 주석과 문자열 안�
 - `\if` 조건은 따지지 않고 두 갈래를 모두 읽습니다. `BEGIN ... ROLLBACK`으로 취소한 문장도 실행한 것으로 봅니다.
 - 만들기만 하고 스크립트에서 부르지 않는 함수의 본문은 판정하지 않습니다. 나중에 사람이 부르면 보호 장치가 풀릴 수 있습니다.
 - 문서와 Terraform 등 위에 적지 않은 파일 안의 SQL은 읽지 않습니다. `ALTER TABLE ... SET SCHEMA`로 옮긴 테이블은 옛 이름으로 봅니다.
+- 프로그램 코드의 `DROP TABLE {변수}`처럼 테이블 이름이 전부 변수인 삭제는 보지 않습니다. `SET session_replication_role`을 쓴 SQL 파일이 그 뒤에 원장의 행을 고치는지도 보지 않습니다.
+- 보호된 테이블의 행을 `INSERT ... SELECT`로 이미 있는 다른 테이블에 옮기는지는 보지 않습니다. 옮긴 테이블에 공장 열이 있으면 `T16`이 그 열로 봅니다.
 - 데이터베이스를 직접 고친 내용, 역할의 상속, 실제 데이터는 보이지 않습니다.
 - `pass`는 안전하다는 증명이 아닙니다. 이 표에 적힌 것을 찾지 못했다는 뜻입니다.
 
@@ -136,10 +146,10 @@ SQL은 줄이 아니라 문장 단위로 읽습니다. 주석과 문자열 안�
 
 | ID | 범위 | 심각도 | 무엇을 찾나 | 고치는 기준 | 보지 못하는 것 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `T16` | 일반 | `blocking` | 공장·사업장 열이 있는 테이블의 `ENABLE`·`FORCE ROW LEVEL SECURITY`, 모든 행을 여는 정책, `NULLIF` 없는 `current_setting()` 형 변환, 접속 역할의 `BYPASSRLS`·`SUPERUSER`. 열 이름은 `plant_id`, `plant_cd`, `"plantId"`, `tenantId`, `site_nm`, `공장코드` 등을 알아봅니다. 모든 행을 여는 정책은 `true`, `plant_id = plant_id`, `plant_id IS NOT NULL`, `NOT false`, 설정값이 없을 때 참이 되는 `... IS NULL OR ...` 등입니다. | 모든 공장 테이블과 직접 열리는 잎 파티션에 `NULLIF(current_setting('app.plant_id', true), '')::smallint` 정책을 둡니다. | 공장 열은 있지만 RLS가 전혀 없는 다른 프로젝트, 공장 열과 비슷한 이름(`mfg_plant_ref` 등), 공장 열을 접속자 값과 비교하지 않는 정책(각각 `not_checked`). 정책 안 하위 조회의 내용이 맞는지, 역할의 상속 |
+| `T16` | 일반 | `blocking` | 공장·사업장 열이 있는 테이블의 `ENABLE`·`FORCE ROW LEVEL SECURITY`, 모든 행을 여는 정책, `NULLIF` 없는 `current_setting()` 형 변환, 접속 역할의 `BYPASSRLS`·`SUPERUSER`. 열 이름은 `plant_id`, `plant_cd`, `"plantId"`, `tenantId`, `site_code`, `공장코드` 등을 알아봅니다. 이 프로젝트의 정책이 `current_setting()` 값과 비교하는 열도 공장 열로 봅니다. 로그인한 사람과 비교하는 열(`assigned_to = current_user`)과 하위 조회나 함수로 권한을 묻는 설비·문서 번호 열은 세지 않습니다. 회사·사업장·지점·창고·부서 열은 하위 조회나 함수로 물어도 셉니다. `company_no`, `company_code`, `org_id`, `site_name`, `법인번호`는 거래처나 주소의 열일 때가 많으므로, 정책이 그 열로 행을 나눌 때만 봅니다. `CREATE TABLE ... AS`와 `SELECT ... INTO`로 만든 복사본도 같은 기준으로 봅니다. 모든 행을 여는 정책은 `true`, `plant_id = plant_id`, `plant_id IS NOT NULL`, `NOT false`, 설정값이 없을 때 참이 되는 `... IS NULL OR ...` 등입니다. | 모든 공장 테이블과 직접 열리는 잎 파티션에 `NULLIF(current_setting('app.plant_id', true), '')::smallint` 정책을 둡니다. | 공장 열은 있지만 RLS가 전혀 없는 다른 프로젝트, 공장 열과 비슷한 이름(`mfg_plant_ref` 등), 공장 열을 접속자 값과 비교하지 않는 정책, 공장 열(키트의 `site_code`는 제외)을 더한 Lite 프로젝트, 공장 열 없이 보호된 테이블의 행을 옮긴 복사본, 보호된 테이블을 담은 구체화된 뷰(각각 `not_checked`). 구체화된 뷰에는 PostgreSQL이 RLS를 걸지 못합니다. `REVOKE`로 조회 권한을 거두고 다시 주지 않은 뷰와, 공장 구분 없이 합계만 담은 뷰는 묻지 않습니다. 정책 안 하위 조회의 내용이 맞는지, 역할의 상속 |
 | `T17` | 일반 | `blocking` | 해시 체인 감사 원장의 읽기 전용 공장 정책, 원장에 건 `FORCE` | `SELECT` 전용 정책을 두고 `FORCE`는 걸지 않습니다. | 해시 체인이 없는 감사 테이블, 프로그램 코드에서 바꾸는 원장 정책(각각 `not_checked`) |
 | `T18` | 일반 | `blocking` | `SECURITY DEFINER` 함수의 `search_path` 고정과 `PUBLIC` 실행 권한. 속성의 위치와 줄바꿈, `ALTER FUNCTION`, 나중에 다시 준 권한까지 봅니다. | `SET search_path = pg_catalog, pg_temp`로 고정하고 `REVOKE EXECUTE ... FROM PUBLIC`을 둡니다. 다른 스키마를 넣을 때는 `pg_temp`를 맨 뒤에 둡니다. | 이름 없이 모든 함수를 도는 `REVOKE`·`GRANT`·`ALTER FUNCTION` 반복문(`not_checked`), 함수 본문이 안전한지, `search_path`에 넣은 스키마에 누가 쓸 수 있는지 |
-| `T19` | 일반 | `major` | 해시 체인 원장의 `UPDATE`·`DELETE`·`TRUNCATE`를 막는 트리거, 끝부분 삭제까지 보는 점검 조회. 트리거는 하나든 여럿이든, 사건 순서가 어떻든 됩니다. 함수가 예외를 내지 않으면 막는 것으로 세지 않습니다. | 세 동작을 모두 막고, 매일 `last_seq`/`last_hash`와 대조합니다. | 권한만으로 막는 원장, 프로그램 코드나 따라가지 못한 SQL이 트리거를 바꾸는 경우, 설정값 등의 조건에 따라 변경을 통과시키는 트리거 함수(각각 `not_checked`. 이때 전체 결과도 `incomplete`입니다), 슈퍼유저의 변경 |
+| `T19` | 일반 | `major` | 해시 체인 원장의 `UPDATE`·`DELETE`·`TRUNCATE`를 막는 트리거, 끝부분 삭제까지 보는 점검 조회. 트리거는 하나든 여럿이든, 사건 순서가 어떻든 됩니다. 함수가 예외를 내지 않으면 막는 것으로 세지 않습니다. | 세 동작을 모두 막고, 매일 `last_seq`/`last_hash`와 대조합니다. | 권한만으로 막는 원장, 프로그램 코드나 따라가지 못한 SQL이 트리거·트리거 함수·`session_replication_role`을 바꾸거나 원장을 지우는 경우, 설정값 등의 조건에 따라 변경을 통과시키는 트리거 함수(각각 `not_checked`. 이때 전체 결과도 `incomplete`입니다), 슈퍼유저의 변경 |
 
 ---
 

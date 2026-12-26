@@ -221,9 +221,9 @@ test('a plant column is recognised in the spellings that are in use', () => {
   const table = (column) => later(`CREATE TABLE mes.scrap (id bigint PRIMARY KEY, ${column}, qty int);`);
   const alone = (sql, id = 'T16') => control(check([F('a.sql', sql)]), id);
   each([
-    ...['plant_cd varchar(4)', '"plantId" int', '"PLANT_CD" int', 'site_nm text', '공장 text', '"공장ID" int', 'plant_id int'].map((c) => ['T16', 'fail', c, table(c)]),
+    ...['plant_cd varchar(4)', '"plantId" int', '"PLANT_CD" int', 'site_cd text', '공장 text', '"공장ID" int', 'plant_id int'].map((c) => ['T16', 'fail', c, table(c)]),
     ['T16', 'not_checked', 'only resembles one', table('mfg_plant_ref int')],
-    ['', 'quiet', 'other columns', table('machine_cd text, composite_no int, website text, transplant_id int, company_name text')],
+    ['', 'quiet', 'other columns', table('machine_cd text, composite_no int, website text, transplant_id int, company_name text, site_nm text')],
     ['', 'quiet', 'protected by plant_cd', later(`CREATE TABLE mes.scrap (id bigint, plant_cd text NOT NULL);\nALTER TABLE mes.scrap ENABLE ROW LEVEL SECURITY;\nALTER TABLE mes.scrap FORCE ROW LEVEL SECURITY;\nCREATE POLICY p ON mes.scrap USING (plant_cd = NULLIF(current_setting('app.plant_cd', true), ''));`)],
   ]);
   assert.match(control(check([SOUND, ...table('mfg_plant_ref int')]), 'T16').notChecked.map((x) => x.reason).join(), /mfg_plant_ref/);
