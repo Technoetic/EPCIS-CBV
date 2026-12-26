@@ -1,8 +1,7 @@
 # Outside test vectors
 
 Expected values in this folder were not computed by the code in this repository.
-Used by `test/event-hash.test.cjs` and `test/outside-vectors.test.cjs`. The npm
-package does not contain them.
+Used by `test/event-hash.test.cjs` and `test/outside-vectors.test.cjs`.
 
 ## event-hash/
 
