@@ -49,8 +49,11 @@ const amount = q => (typeof q === 'number' && Number.isFinite(q) && q > 0 ? q : 
  * entries [{ key, quantity, uom, eventID, inside }] inside names the containers
  * parts   keys that went in as part of a listed product
  * open    whether a container went in with nothing known to be inside it
+ *
+ * A drum that feeds several batches gives each of them a part that nobody
+ * recorded: shared holds the stays that more than one process drew on.
  */
-function intake(p, reusable, unknown) {
+function intake(p, reusable, unknown, shared) {
   const entries = [], parts = new Set(), serials = new Map(), loads = new Map(), containers = [];
   const inner = new Map(); // event and container -> what was directly in it
   for (const x of p.contents) push(inner, x.eventID + ' ' + x.membership.container, x);
@@ -62,7 +65,7 @@ function intake(p, reusable, unknown) {
       if (!x.serial && known.quantity !== amount(x.quantity)) known.quantity = null;
       return;
     }
-    const row = { key: x.key, quantity: amount(x.quantity), uom: x.uom || null, eventID: x.eventID, inside: [...inside] };
+    const row = { key: x.key, quantity: shared.has(x.membership) ? null : amount(x.quantity), uom: x.uom || null, eventID: x.eventID, inside: [...inside] };
     // A lot that is listed by itself and also lies in a container that went in:
     // the same amount is the same goods, anything else is not known.
     const listed = !x.serial && x.membership && entries.find(e => e.key === x.key && !e.inside.length);
@@ -250,8 +253,13 @@ function weightedBlastRadius(documents, options = {}) {
 
   const flows = new Map(), massBalance = [], commingling = [], uncapturedInputs = [], unitConversions = [], deprecatedUnits = [];
   const unknown = new Set(unknownInputs(r).map(x => x.p));
+  const drawn = new Map(), shared = new Set();
+  for (const p of J.processes.values()) for (const { membership } of p.contents) {
+    if (drawn.has(membership) && drawn.get(membership) !== p) shared.add(membership);
+    drawn.set(membership, p);
+  }
   for (const p of J.processes.values()) {
-    const taken = intake(p, reusable, unknown);
+    const taken = intake(p, reusable, unknown, shared);
     const serials = new Set(), sealed = p.outputs.some(x => reusable(x.key));
     let entries = taken.entries;
     let outputs = p.outputs.filter(x => !reusable(x.key) && (!x.serial || (!serials.has(x.key) && serials.add(x.key))))
