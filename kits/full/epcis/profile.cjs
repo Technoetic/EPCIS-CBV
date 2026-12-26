@@ -26,7 +26,7 @@ function check(ok, path, reason, code) {
 // Whether two parsed files say the same. JSON has one zero: a copy of -0.0
 // that passed through another program says 0, and RFC 8785 signs both as 0.
 function sameContent(a, b) {
-  const written = value => (value === undefined ? value : JSON.parse(JSON.stringify(value)));
+  const written = value => JSON.parse(JSON.stringify(value) ?? null);
   return isDeepStrictEqual(a, b) || isDeepStrictEqual(written(a), written(b));
 }
 
