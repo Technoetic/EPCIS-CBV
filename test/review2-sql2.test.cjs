@@ -235,3 +235,59 @@ test('over the whole Full kit the verdict changes with it', () => {
   assert.equal(verdict(js(`module.exports = [\n  { up: 'SELECT 1', down: 'SELECT 2' },\n  { up: '${OFF}', down: 'SELECT 1' },\n];\n`)), 'incomplete');
   assert.equal(verdict({ 'migrations/V13__drop_all_policies.sql': `${OFF};\n` }), 'fail');
 });
+
+// --- found by a second look at the changes above --------------------------------
+const secured = (t, condition) => `ALTER TABLE ${t} ENABLE ROW LEVEL SECURITY;\nALTER TABLE ${t} FORCE ROW LEVEL SECURITY;\nCREATE POLICY p_own ON ${t} USING (${condition});\n`;
+
+test('a column is no plant column because a policy asks for the rights to a machine or a person', () => {
+  const notes = 'CREATE TABLE mes.notes (id bigint primary key, plant_id smallint not null, part_no text, equip_id bigint, assigned_to text, branch_id int);\n';
+  const plain = 'CREATE TABLE mes.alarms (id bigint primary key, part_no text, equip_id bigint, assigned_to text);\n';
+  const rights = 'CREATE TABLE mes.rights (login text, equip_id bigint, branch_id int);\n';
+  const canSee = "CREATE FUNCTION mes.can_see(p text) RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT current_setting('app.level', true) = p $$;\nREVOKE EXECUTE ON FUNCTION mes.can_see(text) FROM PUBLIC;\n";
+  each([
+    ['quiet', 'the machine of the row belongs to the plant', sql(`${notes}${secured('mes.notes', `EXISTS (SELECT 1 FROM ${T} u WHERE u.id = notes.equip_id AND u.plant_id = ${P}) AND plant_id = ${P}`)}${plain}`)],
+    ['quiet', 'compared with the login', sql(`${notes}${secured('mes.notes', `plant_id = ${P} AND assigned_to = current_user`)}${plain}`)],
+    ['quiet', 'compared with the user of the application', sql(`${notes}${secured('mes.notes', `plant_id = ${P} AND assigned_to = current_setting('app.user_name', true)`)}${plain}`)],
+    ['quiet', 'a function that asks for a right', sql(`${canSee}${notes}${secured('mes.notes', `plant_id = ${P} AND mes.can_see(part_no)`)}${plain}`)],
+    ['fail', 'compared with a setting', sql(`${notes}${secured('mes.notes', "part_no = current_setting('app.part', true)")}${plain}`)],
+    ['fail', 'a branch by a list of rights', sql(`${rights}${notes}${secured('mes.notes', "EXISTS (SELECT 1 FROM mes.rights r WHERE r.login = current_user AND r.branch_id = notes.branch_id)")}`)],
+  ]);
+  // The kit itself reads calibrations through the plant of the equipment.
+  const kit = scanWorkspace(path.join(__dirname, '..', 'kits', 'full')).files;
+  assert.equal(run([...kit, F('sql/99_later.sql', 'CREATE TABLE mes.machine_alarm (id bigint PRIMARY KEY, equip_id bigint, cert_no text, calibrated_by text);')]).verdict, 'pass');
+});
+
+test('program code: more spellings of the same commands, and a loop that only switches on', () => {
+  const method = (line) => ({ 'src/A.java': `class A {\n  void x(boolean on, String v) { ${line} }\n}\n` });
+  each([
+    ['quiet', 'ENABLE and FORCE from a list', py(`for v in ("ENABLE", "FORCE"):\n        op.execute(f"ALTER TABLE ${T} {v} ROW LEVEL SECURITY")\n\ndef downgrade():\n    op.execute("ALTER TABLE ${T} DISABLE ROW LEVEL SECURITY")`)],
+    ['asks', 'a list with DISABLE', py(`for v in ("ENABLE", "FORCE", "DISABLE"):\n        op.execute(f"ALTER TABLE ${T} {v} ROW LEVEL SECURITY")`)],
+    ['asks', 'String.format on one line', method('st.execute(String.format("ALTER TABLE %s %s ROW LEVEL SECURITY", t, v));')],
+    ['asks', 'numbered arguments', method('st.execute(String.format("ALTER TABLE %1$s %2$s ROW LEVEL SECURITY", t, v));')],
+    ['asks', 'StringBuilder', method('sb.append("ALTER TABLE ").append(t).append(on ? " ENABLE" : " DISABLE").append(" ROW LEVEL SECURITY");')],
+    ['quiet', 'StringBuilder for a message', method('sb.append("trigger ").append(t).append(" row level security ok");')],
+    ['asks', 'Go on one line', { 'cmd/a.go': 'package main\nfunc f() { db.Exec(fmt.Sprintf("ALTER TABLE %s %s ROW LEVEL SECURITY", t, v)) }\n' }],
+    ['asks', 'batch file', { 'ops/a.bat': `psql -c "ALTER TABLE ${T} %1 ROW LEVEL SECURITY"\r\n` }],
+    ['asks', 'quoted names of TypeORM', { 'm/2.ts': 'export class X {\n  async up(q: QueryRunner): Promise<void> { await q.query(`DROP TABLE "audit"."trace_events"`); }\n}\n' }],
+    ['asks', 'quoted function', py("op.execute('DROP FUNCTION \"audit\".\"stop\" CASCADE')")],
+    ['asks', 'DropTable of EF Core', { 'm/3.cs': 'class X : Migration {\n  protected override void Up(MigrationBuilder m)\n  {\n    m.DropTable(\n        name: "trace_events",\n        schema: "audit");\n  }\n}\n' }],
+    ['quiet', 'DropTable of EF Core, another schema', { 'm/3.cs': 'class X : Migration {\n  protected override void Up(MigrationBuilder m)\n  {\n    m.DropTable(\n        name: "trace_events",\n        schema: "web");\n  }\n}\n' }],
+    ['asks', 'dropTable with an object', js("exports.up = (q) => q.dropTable({ tableName: 'trace_events', schema: 'audit' });\n")],
+    ['asks', 'replica as an option', { 'ops/load.sh': "#!/bin/sh\nPGOPTIONS='-c session_replication_role=replica' psql -f x.sql\n" }],
+    ['asks', 'replica as an option of a pool', js("const pool = new Pool({ options: '-c session_replication_role=replica' });\n")],
+    ['quiet', 'other options', js("const pool = new Pool({ options: '-c statement_timeout=5000 -c session_replication_role=origin' });\n")],
+    ['quiet', 'down() in Rust', { 'm/4.rs': `impl M for X {\n    async fn up(&self, m: &S) -> Result<(), DbErr> {\n        m.run("SELECT 1").await?;\n        Ok(())\n    }\n    async fn down(&self, m: &S) -> Result<(), DbErr> {\n        m.run("${OFF}").await?;\n        Ok(())\n    }\n}\n` }],
+    ['asks', 'up() behind down() in Rust', { 'm/4.rs': `impl M for X {\n    async fn down(&self, m: &S) -> Result<(), DbErr> {\n        Ok(())\n    }\n    async fn up(&self, m: &S) -> Result<(), DbErr> {\n        m.run("${OFF}").await?;\n        Ok(())\n    }\n}\n` }],
+    ['quiet', '0007_x_undo next to 0007_x', { 'migrations/0007_x.sql': 'SELECT 1;', 'migrations/0007_x_undo.sql': `${OFF};\n` }],
+  ]);
+});
+
+test('the upgrade scripts of the kit do not hide what a migration of the user changed', () => {
+  const kit = scanWorkspace(path.join(__dirname, '..', 'kits', 'full')).files;
+  const verdict = (name, text) => run([...kit, F(name, text)]).verdict;
+  for (const name of ['migrations/0002_x.sql', 'db/migrations/20260301_x.sql', 'migrations/V2__x.sql']) {
+    assert.equal(verdict(name, `${OFF};`), 'fail', name);
+    assert.equal(verdict(name, 'CREATE TABLE mes.scrap (id int PRIMARY KEY, plant_id smallint);'), 'fail', name);
+    assert.equal(verdict(name, `CREATE TABLE mes.scrap (id int PRIMARY KEY, plant_id smallint);\n${isolated('mes.scrap')}`), 'pass', name);
+  }
+});
