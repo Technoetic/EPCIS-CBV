@@ -133,6 +133,10 @@ const NO_READING = { ...REPORT, ...Object.fromEntries([...Object.keys(READING), 
 // A coordinate names the place that readPoint hides. Any reading that refers
 // to a coordinate system can be one, and so can an axis this file cannot read.
 const POSITION = ['latitude', 'longitude', 'easting', 'northing', 'altitude'];
+// A length or an angle along any axis is a position too. EPCIS 2.0.1 assumes
+// WGS-84 when no coordinate system is named, so x, y and z are a place on earth.
+// A plain number along an axis can be the same. An acceleration cannot.
+const DISTANCES = ['Length', 'Angle', 'Dimensionless', 'Count'];
 function hidesReading(report) {
   const type = known(report?.type);
   if (type?.group !== 'MeasurementType' || type.term === 'Altitude') return true;
@@ -140,7 +144,7 @@ function hidesReading(report) {
   // An angle without an axis can be one half of a position.
   if (report.component === undefined) return type.term === 'Angle';
   const axis = known(report.component);
-  return axis?.group !== 'Comp' || POSITION.includes(axis.term);
+  return axis?.group !== 'Comp' || POSITION.includes(axis.term) || DISTANCES.includes(type.term);
 }
 
 const EVENT = members({

@@ -125,8 +125,8 @@ test('a coordinate names the hidden place and goes too', () => {
   const report = more => maskEvents(event({ sensorElementList: [{ sensorReport: [{ type: 'Length', value: 41.5, uom: 'MTR', ...more }] }] }), { secret })
     .events[0].sensorElementList[0].sensorReport[0].value;
   for (const more of [{ component: 'latitude' }, { component: 'https://ref.gs1.org/cbv/Comp-longitude' }, { component: 'easting' }, { component: 'https://example.com/lat' },
-    { component: 'x', coordinateReferenceSystem: 'http://www.opengis.net/def/crs/EPSG/0/4978' }]) assert.equal(report(more), undefined, JSON.stringify(more));
-  for (const more of [{}, { component: 'x' }, { component: 'height' }]) assert.equal(report(more), 41.5, JSON.stringify(more));
+    { component: 'x', coordinateReferenceSystem: 'http://www.opengis.net/def/crs/EPSG/0/4978' }, { component: 'x' }, { component: 'height' }]) assert.equal(report(more), undefined, JSON.stringify(more));
+  for (const more of [{}, { type: 'Acceleration', component: 'x', uom: 'MSK' }]) assert.equal(report(more), 41.5, JSON.stringify(more));
 });
 
 test('the same thing stays recognizable: spellings, corrections, both ends', () => {
