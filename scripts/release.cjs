@@ -243,19 +243,61 @@ async function requireAttestations(dir, version, commit, repo, { run = execFileS
   }
 }
 
+// The keys of a job and of its steps, for workflows in the plain style of this repository. The lines below a key are
+// joined to its value. Everything else (quoted keys, {...}, other indentation) is an error, so that no key is missed.
+function readJob(text, name) {
+  const job = { steps: [] };
+  let inside = false, inSteps = false, step = null, open = null;
+  const add = (to, key, value = '', indent) => {
+    if (Object.hasOwn(to, key)) throw new Error(`${key} is there twice in job ${name}`);
+    to[key] = value;
+    open = { to, key, indent };
+  };
+  for (const line of text.replace(/\r\n/g, '\n').split('\n')) {
+    if (/^ {0,2}[^ #]/.test(line)) { inside = line === `  ${name}:`; continue; }
+    if (!inside || /^\s*(#|$)/.test(line)) continue;
+    const ofJob = /^ {4}([\w-]+):(?: (.*))?$/.exec(line);
+    const ofStep = inSteps && /^ {6}(- | {2})([\w-]+):(?: (.*))?$/.exec(line);
+    if (ofJob) {
+      inSteps = ofJob[1] === 'steps';
+      if (inSteps) open = step = null;
+      else add(job, ofJob[1], ofJob[2], 4);
+    } else if (ofStep && (ofStep[1] === '- ' || step)) {
+      if (ofStep[1] === '- ') job.steps.push(step = {});
+      add(step, ofStep[2], ofStep[3], 8);
+    } else if (open && line.search(/\S/) > open.indent) open.to[open.key] += '\n' + line.trim();
+    else throw new Error(`cannot read this line of job ${name}: ${line.trim()}`);
+  }
+  return job;
+}
+
 // A pull request has no permission to sign, so all it can show is that publishing cannot skip the signature.
+// Only what is known to be harmless is accepted: a key such as if, shell or defaults can switch a step off.
 function signingStep(text = fs.readFileSync(path.join(ROOT, '.github/workflows/release.yml'), 'utf8')) {
-  const job = text.replace(/\r\n/g, '\n').split('\n  publish:\n')[1] || '';
-  const steps = job.split('\n      - ').slice(1);
-  const at = pattern => steps.findIndex(step => pattern.test(step));
-  const sign = at(/^uses: actions\/attest-build-provenance@[0-9a-f]{40} |\n        uses: actions\/attest-build-provenance@[0-9a-f]{40} /);
-  const order = [at(/release\.cjs build "\$RUNNER_TEMP\/release"/), at(/release\.cjs draft "\$RUNNER_TEMP\/release"/), sign,
-    at(/release\.cjs publish "\$RUNNER_TEMP\/release"/)];
-  const ok = order.every((n, i) => n > (i ? order[i - 1] : -1)) && !/continue-on-error|\n        if:/.test(job) &&
-    /subject-path: \$\{\{ runner\.temp \}\}\/release\/\*\n/.test(steps[sign]) &&
-    ['id-token', 'attestations'].every(name => job.includes(`\n      ${name}: write`));
-  if (!ok) throw new Error('release.yml must build, draft, sign the provenance of every file and publish, in that order');
-  return /attest-build-provenance@[0-9a-f]{40} # v[\d.]+/.exec(steps[sign])[0];
+  const need = (ok, why) => {
+    if (!ok) throw new Error(`release.yml must build, draft, sign the provenance of every file and publish, in that order: ${why}`);
+  };
+  const only = (keys, known, where) => {
+    const other = keys.filter(key => !known.includes(key));
+    need(!other.length, `${where} has ${other.join(', ')}`);
+  };
+  only([...text.matchAll(/^([^\s#][^:\r\n]*)/gm)].map(m => m[1]), ['name', 'on', 'permissions', 'concurrency', 'jobs'], 'the workflow');
+  let job;
+  try { job = readJob(text, 'publish'); } catch (error) { need(false, error.message); }
+  only(Object.keys(job), ['name', 'needs', 'if', 'timeout-minutes', 'runs-on', 'environment', 'permissions', 'steps'], 'the job');
+  for (const step of job.steps) {
+    const where = `the step "${step.name || step.run || step.uses}"`;
+    only(Object.keys(step), ['name', 'id', 'uses', 'with', 'env', 'run', 'timeout-minutes'], where);
+    need([undefined, '\nGITHUB_TOKEN: ${{ github.token }}'].includes(step.env), `${where} sets other variables`);
+  }
+  const signs = step => /^actions\/attest-build-provenance@[0-9a-f]{40} # v[\d.]+$/.test(step.uses);
+  const found = job.steps.filter(step => step.run !== undefined || signs(step)).map(step => step.run ?? 'sign');
+  const wanted = ['build', 'draft', 'sign', 'publish'].map(name => name === 'sign' ? name : `node scripts/release.cjs ${name} "$RUNNER_TEMP/release"`);
+  need(found.join('\n') === wanted.join('\n'), `the steps are ${found.join(' | ') || 'missing'}`);
+  const sign = job.steps.find(signs);
+  need(sign.with === '\nsubject-path: ${{ runner.temp }}/release/*', 'not every file is signed');
+  for (const name of ['id-token', 'attestations']) need(`${job.permissions}\n`.match(`\n${name}: write( #.*)?\n`), `${name}: write is missing`);
+  return sign.uses.replace('actions/', '');
 }
 
 async function compareBaseline(call, tag) {
@@ -290,11 +332,13 @@ async function forecast(call, version, base) {
   return `**Merging this publishes ${tag} to everyone.**${blocked}`;
 }
 
-async function main([command, value], env = process.env, fetch = globalThis.fetch) {
+// The last argument is for tests: head() is the commit that is checked out, gh the options of requireAttestations.
+async function main([command, value], env = process.env, fetch = globalThis.fetch,
+  { head = () => git(['rev-parse', 'HEAD']), gh } = {}) {
   const commit = env.GITHUB_SHA;
   const call = github({ token: env.GITHUB_TOKEN, repo: env.GITHUB_REPOSITORY, fetch });
   const report = text => { console.log(text); if (env.GITHUB_STEP_SUMMARY) fs.appendFileSync(env.GITHUB_STEP_SUMMARY, text + '\n'); };
-  const requireCheckout = () => { if (git(['rev-parse', 'HEAD']) !== commit) throw new Error('The checkout is not GITHUB_SHA'); };
+  const requireCheckout = () => { if (head() !== commit) throw new Error('The checkout is not GITHUB_SHA'); };
   if (command === 'check') {
     requireCheckout();
     const named = describe(packageVersion());
@@ -317,7 +361,7 @@ async function main([command, value], env = process.env, fetch = globalThis.fetc
     if (command === 'draft') await makeDraft(call, release, commit, assets, { log: report });
     else {
       await publishDraft(call, release, commit, assets,
-        () => requireAttestations(path.resolve(value), release.version, commit, env.GITHUB_REPOSITORY), { log: report });
+        () => requireAttestations(path.resolve(value), release.version, commit, env.GITHUB_REPOSITORY, gh), { log: report });
     }
   } else if (command === 'trial') {
     const { version } = readRelease();
@@ -348,4 +392,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { describe, readRelease, assetNames, github, inspect, requireChecks, requireCurrent, makeDraft, publishDraft, requireAttestations, signingStep, forecast, main, BOT };
+module.exports = { describe, readRelease, assetNames, github, inspect, requireChecks, requireCurrent, makeDraft, publishDraft, requireAttestations, readJob, signingStep, forecast, main, BOT };
