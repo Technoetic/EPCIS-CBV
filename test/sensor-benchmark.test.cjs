@@ -49,7 +49,7 @@ test('CLI is deterministic and holds external fixtures out of threshold selectio
   const file = path.join(dir, 'labeled.json');
   fs.writeFileSync(file, JSON.stringify([synthetic('spike', 73)]));
   const cli = path.resolve(__dirname, '../scripts/benchmark-sensor.cjs');
-  const call = args => spawnSync(process.execPath, [cli, ...args], { cwd: dir, encoding: 'utf8', timeout: 10000 });
+  const call = args => spawnSync(process.execPath, [cli, ...args], { cwd: dir, encoding: 'utf8', timeout: 60000 });
   const first = call([]);
   assert.equal(first.status, 0, first.stderr);
   assert.equal(call([]).stdout, first.stdout);

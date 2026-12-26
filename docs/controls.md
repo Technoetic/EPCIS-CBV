@@ -35,7 +35,7 @@
 - Full이나 Lite 키트의 테이블을 찾지 못했습니다. `--profile full`이나 `--profile lite`를 주었는데 그 키트의 테이블이 없을 때도 같습니다. SQL 파일이 하나도 없어도 마찬가지입니다.
 - `blocking` 항목 가운데 `not_checked`가 있거나, 관련 있는 항목의 절반도 판정하지 못했습니다.
 - 끝까지 읽을 수 없는 SQL이 있거나, 설치 스크립트가 부르는 파일이 없습니다.
-- 테이블을 프로그램 코드로 만듭니다. Django 모델, Alembic, SQLAlchemy의 `create_all`, Rails의 `create_table`, Laravel의 `Schema::create`, GORM의 `AutoMigrate`, TypeORM·MikroORM·JPA의 `@Entity`, Drizzle의 `pgTable`, Sequelize의 `sequelize.sync`, Peewee의 `create_tables`, Tortoise의 `generate_schemas`, EF Core의 `EnsureCreated`, Exposed의 `SchemaUtils.create`를 알아봅니다. SQLAlchemy, Rails, Laravel, TypeORM·MikroORM·JPA, Drizzle이면, 읽은 SQL에 같은 이름의 테이블이나 뷰가 있을 때는 묻지 않습니다. SQLite만 쓰는 코드도 묻지 않습니다.
+- 테이블을 프로그램 코드로 만듭니다. Django 모델, Alembic, SQLAlchemy의 모델과 `create_all`, Rails의 `create_table`, Laravel의 `Schema::create`, GORM의 `AutoMigrate`, TypeORM·MikroORM·JPA의 `@Entity`, Drizzle의 `pgTable`, Sequelize의 `sequelize.sync`, Peewee의 `create_tables`, Tortoise의 `generate_schemas`, EF Core의 `EnsureCreated`, Exposed의 `SchemaUtils.create`를 알아봅니다. SQLAlchemy, Rails, Laravel, TypeORM·MikroORM·JPA, Drizzle이면, 읽은 SQL에 같은 이름의 테이블이나 뷰가 있을 때는 묻지 않습니다. SQLite만 쓰는 코드도 묻지 않습니다.
 
 `--profile`에는 `auto`(기본값), `full`, `lite`만 쓸 수 있습니다. 다른 값은 오류이고 종료 코드는 1입니다.
 

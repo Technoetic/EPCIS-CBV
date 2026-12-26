@@ -243,6 +243,20 @@ table('departures that were taken back, and a second record of the same goods', 
   ['an order for 7, and 1 and 4 of others taken back', () => [R1, [make(1, [raw()], [q(L1, 200)]), desadv(3, [q(L1, 7)], 'consigning'), scan(4, 'shipping', [q(L1, 1)]), scan(5, 'shipping', [q(L1, 4)]), scan(6, 'void_shipping', [q(L1, 1)]), scan(7, 'void_shipping', [q(L1, 4)])]], { ask: [], ship: [0, 1], rest: 193 }],
   ['5 at two steps, both taken back', () => [R1, [make(1, [raw()], [q(L1, 200)]), scan(3, 'consigning', [q(L1, 5)]), scan(4, 'shipping', [q(L1, 5)]), scan(6, 'void_shipping', [q(L1, 5)]), scan(7, 'void_shipping', [q(L1, 5)])]], { ask: [], ship: [0, 0], rest: 200 }],
   ['5 at two steps, one taken back', () => [R1, [make(1, [raw()], [q(L1, 200)]), scan(3, 'consigning', [q(L1, 5)]), scan(4, 'shipping', [q(L1, 5)]), scan(6, 'void_shipping', [q(L1, 5)])]], { ask: ['REVIEW_VOID_SHIPPING'], ship: [0, 1], rest: 195 }],
+  ['1 at two steps, taken back, 2 more left, 1 taken back', () => [R1, [make(1, [raw()], [q(L1, 200)]), scan(3, 'consigning', [q(L1, 1)]), scan(4, 'shipping', [q(L1, 1)]), scan(5, 'void_shipping', [q(L1, 1)]), scan(6, 'shipping', [q(L1, 2)]), scan(7, 'void_shipping', [q(L1, 1)])]], { ask: ['REVIEW_VOID_SHIPPING'], ship: [0, 1] }],
+  ['1 at two steps, taken back twice, 2 more left, 1 taken back', () => [R1, [make(1, [raw()], [q(L1, 200)]), scan(3, 'consigning', [q(L1, 1)]), scan(4, 'shipping', [q(L1, 1)]), scan(5, 'void_shipping', [q(L1, 1)]), scan(5.5, 'void_shipping', [q(L1, 1)]), scan(6, 'shipping', [q(L1, 2)]), scan(7, 'void_shipping', [q(L1, 1)])]], { ask: [], ship: [0, 1], rest: 199 }],
+  ['1 left and was taken back, 2 more left, 1 taken back', () => [R1, [make(1, [raw()], [q(L1, 200)]), scan(4, 'shipping', [q(L1, 1)]), scan(5, 'void_shipping', [q(L1, 1)]), scan(6, 'shipping', [q(L1, 2)]), scan(7, 'void_shipping', [q(L1, 1)])]], { ask: [], ship: [0, 1], rest: 199 }],
+  ['5 at two steps and 8 of others left, then 5 taken back twice', () => [R1, [make(1, [raw()], [q(L1, 200)]), scan(3, 'consigning', [q(L1, 5)]), scan(4, 'shipping', [q(L1, 5)]), scan(5, 'shipping', [q(L1, 8)]), scan(6, 'void_shipping', [q(L1, 5)]), scan(7, 'void_shipping', [q(L1, 5)])]], { ask: [], ship: [0, 1], rest: 192 }],
+]);
+
+table('taken out of the wrong container, and the root is built in afterwards', [
+  ['the pallet it stands on leaves', () => [R1, [make(1, [raw()], [X]), pack(2, P, [S(1), S(2)]), unpack(3, C, [S(1)]), pack(4, S(1), [X]), scan(5, 'shipping', [P])]], { ask: ['UNMATCHED_DELETE'], ship: [1, 0] }],
+  ['the pallet it stands on is used up', () => [R1, [make(1, [raw()], [X]), pack(2, P, [S(1), S(2)]), unpack(3, C, [S(1)]), pack(4, S(1), [X]), make(5, [P], [S(9)])]], { ask: ['UNMATCHED_DELETE'] }],
+  ['it went into a part of that thing', () => [R1, [make(1, [raw()], [X]), pack(2, P, [S(1), S(2)]), unpack(3, C, [S(1)]), pack(4, S(1), [S(5)]), pack(4.5, S(5), [X]), scan(5, 'shipping', [P])]], { ask: ['UNMATCHED_DELETE'], ship: [1, 0] }],
+  ['the pallet stays', () => [R1, [make(1, [raw()], [X]), pack(2, P, [S(1), S(2)]), unpack(3, C, [S(1)]), pack(4, S(1), [X])]], { ask: [], ship: [0, 0] }],
+  ['it is taken off that pallet too', () => [R1, [make(1, [raw()], [X]), pack(2, P, [S(1), S(2)]), unpack(3, C, [S(1)]), pack(4, S(1), [X]), unpack(4.5, P, [S(1)]), scan(5, 'shipping', [P])]], { ask: [], ship: [0, 0] }],
+  ['it leaves by itself', () => [R1, [make(1, [raw()], [X]), pack(2, P, [S(1), S(2)]), unpack(3, C, [S(1)]), pack(4, S(1), [X]), scan(5, 'shipping', [S(1)])]], { ask: [], ship: [1, 0] }],
+  ['the root is built into the other thing', () => [R1, [make(1, [raw()], [X]), pack(2, P, [S(1), S(2)]), unpack(3, C, [S(1)]), pack(4, S(2), [X]), scan(5, 'shipping', [P])]], { ask: [], ship: [1, 0] }],
 ]);
 
 table('a serial that was made from the root, and its lot that is only on the list as contents', [

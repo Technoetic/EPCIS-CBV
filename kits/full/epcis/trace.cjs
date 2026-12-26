@@ -924,7 +924,7 @@ function trace(h, root, at, options = {}) {
   // on an order and at the dock. Nobody can say whether the void means that too.
   // Several scans of one line of an order may have been taken back one by one.
   const takenBack = new Map();
-  for (const { lines } of undone) for (const x of lines) push(takenBack, x.id, { ...x, taken: true });
+  for (const { time, lines } of undone) for (const x of lines) push(takenBack, x.id, { ...x, taken: true, at: time });
   for (const { eventID, time, prior, cancelled, lines } of undone) {
     // Another departure, and no arrival between the two.
     const again = seen => seen.some(x => x.leaving && x.time < time && !seen.some(y => !y.leaving && (y.time > x.time) !== (y.time > prior.time)));
@@ -933,7 +933,11 @@ function trace(h, root, at, options = {}) {
       if (x.load && again(all.filter(q => q.load === x.load).map(q => q.scan))) return true;
       const still = (amountsOf.shipped.get(x.id) || []).filter(q => q.scan !== prior && q.scan.time < time), stops = all.filter(q => !q.scan.leaving);
       const standing = new Set(still.map(q => q.scan)), others = takenBack.get(x.id).filter(l => l.scan !== prior && l.scan.time < time && !standing.has(l.scan));
-      return sameTwice([...still, x], stops, x) !== null || (others.length > 0 && sameTwice([...still, ...others, x], stops, x) !== null);
+      if (sameTwice([...still, x], stops, x) !== null || (others.length > 0 && sameTwice([...still, ...others, x], stops, x) !== null)) return true;
+      // The first record of these goods was taken back before, and more of the lot has
+      // left since: the void may mean a part of that.
+      return takenBack.get(x.id).some(l => l.scan !== prior && l.at > prior.time && l.at < time && sameTwice([l, x], stops) !== null &&
+        still.some(q => q.scan.time > l.at && q.uom === x.uom && !(q.quantity < x.quantity)));
     };
     const ids = new Set([...cancelled.filter(id => again(trail.get(id) || [])), ...lines.filter(twin).map(x => x.id)]);
     if (ids.size) alerts.push({ eventID, reason: 'REVIEW_VOID_SHIPPING', ids: [...ids].slice(0, EXAMPLES) });
@@ -1421,6 +1425,11 @@ function trace(h, root, at, options = {}) {
       alerts.push({ eventID, reason: 'OBSERVED_NOT_PACKED', id: parent, ids: missed.slice(0, EXAMPLES), ...(kind ? { bizStep: kind } : {}) });
     }
   }
+  // Where the wrong container was written, the records still have the thing in
+  // another one, and what is put into it later seems to go wherever that one goes.
+  const goesAlong = (id, time) => (reading.holding.get(id) || []).some(m => m.from <= time && (m.to === null || m.to > time) &&
+    [...(moves.get(m.container) || []).map(x => x.time), ...(uses.get(m.container) || []).map(x => x.time - 1n)]
+      .some(t => t > time && (m.to === null || t <= m.to) && touched(look([id], [], t))));
   for (const g of reading.gaps) {
     const { eventID, container, member } = g;
     if (member === null) {
@@ -1428,7 +1437,7 @@ function trace(h, root, at, options = {}) {
       // since it was last known to be empty.
       const empty = (reading.inside.get(container) || []).findLast(m => m.to !== null && m.to <= g.time)?.to ?? null;
       if ([...(moves.get(container) || []), ...(uses.get(container) || [])].some(x => x.time <= g.time && (empty === null || x.time >= empty) && hides(x.time, x.eventID))) alerts.push({ eventID, reason: 'UNMATCHED_DELETE_ALL', id: container });
-    } else if (affected(member) || mayInclude(member).length || touched(look([member], [], g.time))) {
+    } else if (affected(member) || mayInclude(member).length || touched(look([member], [], g.time)) || goesAlong(member, g.time)) {
       alerts.push({ eventID, reason: 'UNMATCHED_DELETE', id: member, container });
     }
   }
