@@ -39,10 +39,11 @@ function distinct(values, path) {
 function instant(value, path = 'time') {
   // JS Date rounds to milliseconds and normalizes invalid calendar dates.
   // Validate the civil day first and compare using signed epoch microseconds.
-  const m = typeof value === 'string' && /^(\d{4}-\d\d-\d\d)T([01]\d|2[0-3]):([0-5]\d):([0-5]\d)(?:\.(\d{1,6}))?(Z|[+-]\d\d:\d\d)$/.exec(value);
+  const m = typeof value === 'string' && /^(\d{4}-\d\d-\d\d)T([01]\d|2[0-3]):([0-5]\d):([0-5]\d)(?:\.(\d+))?(Z|[+-]\d\d:\d\d)$/.exec(value);
   check(m && !value.startsWith('0000') && (m[6] === 'Z' || OFFSET.test(m[6])) &&
     Number.isFinite(Date.parse(value)) && new Date(m[1]).toISOString().slice(0, 10) === m[1],
-  path, 'expected a real date and time with an explicit offset and 0..6 fractional digits');
+  path, 'expected a real date and time with an explicit offset');
+  check(!(m[5]?.length > 6), path, 'the standard allows any number of fraction digits, but this version reads up to 6. If you write the document, use 6 or fewer', 'Unsupported');
   return BigInt(Date.parse(value)) * 1000n + BigInt((m[5] || '').padEnd(6, '0').slice(3));
 }
 
