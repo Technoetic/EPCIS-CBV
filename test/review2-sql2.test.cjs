@@ -290,4 +290,7 @@ test('the upgrade scripts of the kit do not hide what a migration of the user ch
     assert.equal(verdict(name, 'CREATE TABLE mes.scrap (id int PRIMARY KEY, plant_id smallint);'), 'fail', name);
     assert.equal(verdict(name, `CREATE TABLE mes.scrap (id int PRIMARY KEY, plant_id smallint);\n${isolated('mes.scrap')}`), 'pass', name);
   }
+  // A numbered step of the user that installs the protection again stays the last word.
+  const back = [F('migrations/0002_load.sql', `${OFF};`), F('migrations/0003_protect.sql', '\\ir ../sql/05_rls_and_grants.sql\n')];
+  assert.equal(run([...kit, ...back]).verdict, 'pass');
 });
