@@ -21,7 +21,7 @@ const { evidenceCoverage, tableReport } = require('./evidence.cjs');
 const { weightedBlastRadius, judge, checkJudgment } = require('./lineage.cjs');
 const { readKeyFile, signDataIntegrity, verifyArtifact, trustExitCode } = require('./signing.cjs');
 const {
-  createTransparencyLog, transparencyReceipt, verifyTransparencyReceipt,
+  LOG_REFUSALS, createTransparencyLog, transparencyReceipt, verifyTransparencyReceipt,
   transparencyConsistencyProof, verifyTransparencyConsistency,
 } = require('./transparency.cjs');
 const { auditUnitCodes, auditDocumentUnits, convertUnit } = require('./cbv/unit-convert.cjs');
@@ -39,6 +39,19 @@ function outputReview(report, opts) {
   output(report);
   reviewLine(report);
   if (report.reviewRequired && opts['fail-on-review']) process.exitCode = 2;
+}
+
+// What was made from a log, or why nothing was. A log that does not fit its own
+// signature is a negative verdict on that log, not a mistake on the command line.
+function outputLog(make) {
+  let report;
+  try { report = make(); } catch (e) {
+    if (!(e instanceof ProfileError) || !LOG_REFUSALS.includes(e.code)) throw e;
+    report = { ok: false, code: e.code, reason: e.reason, reviewRequired: true, alerts: [{ reason: e.code, detail: e.reason }] };
+    process.exitCode = 2;
+  }
+  output(report);
+  reviewLine(report);
 }
 
 function readFiles(files, min = 1, max = 16) {
@@ -354,13 +367,12 @@ function runContracts(args) {
     check(files.length <= 256, 'file', 'supply at most 256 artifacts per call', 'InvalidInput');
     const artifacts = files.map(readReceipt);
     const existingLog = opts['existing-log'] !== undefined ? readReceipt(opts['existing-log']) : undefined;
-    const log = createTransparencyLog(artifacts, {
+    outputLog(() => createTransparencyLog(artifacts, {
       ...(existingLog !== undefined ? { existingLog } : {}),
       ...(opts.timestamp !== undefined ? { timestamp: opts.timestamp } : {}),
+      ...(opts['verify-key'] !== undefined ? { verifyKey: readKeyFile(opts['verify-key'], 'public') } : {}),
       ...signingOptions(opts),
-    });
-    output(log);
-    reviewLine(log);
+    }));
     return;
   }
   if (name === 'transparencyReceipt') {
@@ -368,7 +380,7 @@ function runContracts(args) {
     check(opts.log, 'log', 'supply --log <log.json>', 'InvalidInput');
     const index = numberOpt(opts, 'index');
     check(index !== undefined, 'index', 'supply --index <N>', 'InvalidInput');
-    output(transparencyReceipt(readReceipt(opts.log), index));
+    outputLog(() => transparencyReceipt(readReceipt(opts.log), index));
     return;
   }
   if (name === 'transparencyConsistency') {
@@ -376,7 +388,7 @@ function runContracts(args) {
     check(opts.log, 'log', 'supply --log <log.json>', 'InvalidInput');
     const oldSize = numberOpt(opts, 'old-size');
     check(oldSize !== undefined, 'old-size', 'supply --old-size <M>', 'InvalidInput');
-    output(transparencyConsistencyProof(readReceipt(opts.log), oldSize));
+    outputLog(() => transparencyConsistencyProof(readReceipt(opts.log), oldSize));
     return;
   }
   if (name === 'verifyTransparency') {

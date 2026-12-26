@@ -1,0 +1,133 @@
+'use strict';
+
+// Logs, receipts and judgments that somebody without a key has rewritten. The
+// attacks are written here by hand: every hash is computed in this file from
+// RFC 9162 section 2.1.1 and RFC 8785, as an intruder would do it.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { createEd25519KeyPair, signDataIntegrity } = require('../kits/full/epcis/signing.cjs');
+const { createTransparencyLog, transparencyReceipt, transparencyConsistencyProof, verifyTransparencyReceipt } = require('../kits/full/epcis/transparency.cjs');
+const { runContracts } = require('../kits/full/epcis/extras.cjs');
+
+const OPERATOR = 'did:web:example.org', TIME = '2026-01-01T00:00:00Z', LATER = '2026-02-01T00:00:00Z', AT = '2026-06-01T00:00:00Z';
+const pair = createEd25519KeyPair(), other = createEd25519KeyPair();
+const signer = { signKey: pair.privateKeyPem, verificationMethod: OPERATOR + '#key-1' };
+const mine = { verifyKey: pair.publicKeyPem, keyOwner: OPERATOR, at: AT };
+const reasons = list => (list || []).map(x => x.reason);
+
+const sha = (...parts) => crypto.createHash('sha256').update(Buffer.concat(parts.map(p => Buffer.from(p)))).digest();
+const named = bytes => 'sha256:' + bytes.toString('hex');
+// Enough of RFC 8785 for this data: no numbers or characters that need care.
+const jcs = v => (Array.isArray(v) ? '[' + v.map(jcs).join(',') + ']' : v && typeof v === 'object'
+  ? '{' + Object.keys(v).sort().map(k => JSON.stringify(k) + ':' + jcs(v[k])).join(',') + '}' : JSON.stringify(v));
+
+// A whole log of one or two entries, consistent in itself. head is copied in.
+function written(statements, head, format = '2.0') {
+  const entries = statements.map((statement, index) => {
+    const said = { recordedAt: TIME, artifactSchema: statement.schema ?? null, artifactDigest: named(sha(jcs(statement))) };
+    const leaf = format === '1.0' ? statement : { ...said, schema: 'epcis/transparency-leaf/2.0' };
+    return { index, ...said, leafHash: named(sha([0], jcs(leaf))), statement };
+  });
+  const [a, b] = entries.map(e => Buffer.from(e.leafHash.slice(7), 'hex'));
+  return { schema: 'epcis/transparency-log/' + format, hashAlgorithm: 'sha256', treeSize: entries.length, rootHash: named(b ? sha([1], a, b) : a), entries,
+    ...(head === undefined ? {} : { signedTreeHead: head }), limits: [] };
+}
+
+function withDir(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'epcis-records-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return (name, value) => {
+    const file = path.join(dir, name);
+    fs.writeFileSync(file, typeof value === 'string' ? value : JSON.stringify(value));
+    return file;
+  };
+}
+// The command in this process: starting node is slow.
+function cli(t, ...args) {
+  const out = t.mock.method(console, 'log', () => {}), err = t.mock.method(console, 'error', () => {}), before = process.exitCode;
+  process.exitCode = undefined;
+  try {
+    runContracts(args);
+    return { code: process.exitCode ?? 0, report: JSON.parse(out.mock.calls[0].arguments[0]), stderr: err.mock.calls.map(c => c.arguments[0]).join('\n') };
+  } finally { process.exitCode = before; out.mock.restore(); err.mock.restore(); }
+}
+
+const honest = createTransparencyLog([{ n: 'one' }, { n: 'two' }], { timestamp: TIME, ...signer });
+const head = honest.signedTreeHead;
+
+test('the logs written in this file are those of the tool', () => {
+  assert.equal(written([{ n: 'one' }, { n: 'two' }]).rootHash, honest.rootHash);
+  assert.equal(createTransparencyLog([{ n: 'three' }], { existingLog: written([{ n: 'one' }, { n: 'two' }], head), timestamp: LATER, ...signer }).treeSize, 3);
+});
+
+test('a log that differs from its signed tree head is refused by everything that reads it', () => {
+  const cases = {
+    'entry replaced': written([{ n: 'FORGED' }, { n: 'two' }], head),
+    'entries swapped': written([{ n: 'two' }, { n: 'one' }], head),
+    'last entry removed': written([{ n: 'one' }], head),
+    'head of another format': written([{ n: 'one' }, { n: 'two' }], { ...head, schema: 'epcis/transparency-tree-head/1.0' }),
+    'head is null': written([{ n: 'one' }, { n: 'two' }], null),
+    'head without a size': written([{ n: 'one' }, { n: 'two' }], { ...head, treeSize: undefined }),
+  };
+  for (const [name, log] of Object.entries(cases)) {
+    const refused = e => e.code === 'TREE_HEAD_MISMATCH';
+    assert.throws(() => createTransparencyLog([{ n: 'three' }], { existingLog: log, timestamp: LATER, ...signer }), refused, name);
+    assert.throws(() => createTransparencyLog([{ n: 'three' }], { existingLog: log, timestamp: LATER }), refused, name + ', unsigned');
+    assert.throws(() => transparencyReceipt(log, 0), refused, name);
+    assert.throws(() => transparencyConsistencyProof(log, 1), refused, name);
+  }
+});
+
+test('a head that was made to fit is caught by its signature when the log is signed again', () => {
+  const forged = written([{ n: 'FORGED' }, { n: 'two' }]), fitted = { ...forged, signedTreeHead: { ...head, rootHash: forged.rootHash } };
+  const { proof, ...bare } = fitted.signedTreeHead;
+  const add = (log, more) => () => createTransparencyLog([{ n: 'three' }], { existingLog: log, timestamp: LATER, ...signer, ...more });
+  const invalid = e => e.code === 'INVALID_TREE_HEAD_SIGNATURE';
+  assert.throws(add(fitted), invalid);
+  assert.throws(add({ ...forged, signedTreeHead: bare }), invalid);
+  // Signed by the intruder: the address of the operator's key is only a claim.
+  const own = signDataIntegrity(bare, { privateKey: other.privateKeyPem, verificationMethod: OPERATOR + '#key-1', created: TIME });
+  assert.throws(add({ ...forged, signedTreeHead: own }), invalid);
+  // A new key goes on with a log of the old one, if the caller names the old one.
+  const renewed = { signKey: other.privateKeyPem, verificationMethod: OPERATOR + '#key-2' };
+  assert.throws(add(honest, renewed), e => invalid(e) && /--verify-key/.test(e.reason));
+  const next = add(honest, { ...renewed, verifyKey: pair.publicKeyPem })();
+  assert.deepEqual([next.treeSize, next.alerts], [3, undefined]);
+  assert.throws(add(fitted, { ...renewed, verifyKey: pair.publicKeyPem }), invalid);
+  assert.throws(add(written([{ n: 'one' }]), { verifyKey: pair.publicKeyPem }), e => e.code === 'MISSING_SIGNED_TREE_HEAD');
+  assert.throws(() => createTransparencyLog([{ n: 1 }], { verifyKey: pair.publicKeyPem }), e => e.code === 'InvalidInput');
+});
+
+test('signing a log that has no signed head needs a look, and a normal log stays quiet', () => {
+  const grow = (log, more = {}) => createTransparencyLog([{ n: 'three' }], { existingLog: log, timestamp: LATER, ...more });
+  const cut = grow(written([{ n: 'FORGED' }, { n: 'two' }]), signer);
+  assert.deepEqual([cut.reviewRequired, reasons(cut.alerts), cut.alerts[0].count], [true, ['EXISTING_LOG_NOT_SIGNED'], 2]);
+  for (const [name, log] of Object.entries({
+    'signed again': grow(honest, signer), 'never signed': grow(written([{ n: 'one' }])), 'started and signed': honest,
+    'empty log, now signed': grow(createTransparencyLog([], { timestamp: TIME }), signer), 'the one that was looked at': createTransparencyLog([], { existingLog: cut, timestamp: LATER, ...signer }),
+  })) assert.equal(Object.hasOwn(log, 'alerts'), false, name);
+  assert.equal(transparencyReceipt(written([{ n: 'one' }]), 0).treeSize, 1);
+});
+
+test('the command line ends with 2 and writes no log, receipt or proof', t => {
+  const put = withDir(t), forged = put('forged.json', written([{ n: 'FORGED' }, { n: 'two' }], head)), good = put('good.json', honest);
+  const item = put('three.json', { n: 'three' }), key = put('key.pem', pair.privateKeyPem), pub = put('pub.pem', pair.publicKeyPem);
+  const newKey = put('new.pem', other.privateKeyPem);
+  const sign = ['--sign-key', key, '--verification-method', signer.verificationMethod];
+  for (const args of [['transparencyLog', '--existing-log', forged, '--file', item, ...sign], ['transparencyReceipt', '--log', forged, '--index', '0'],
+    ['transparencyConsistency', '--log', forged, '--old-size', '1']]) {
+    const { code, report, stderr } = cli(t, ...args);
+    assert.deepEqual([code, report.ok, report.code, report.reviewRequired], [2, false, 'TREE_HEAD_MISMATCH', true], args[0]);
+    for (const field of ['schema', 'signedTreeHead', 'auditPath', 'consistencyPath']) assert.equal(Object.hasOwn(report, field), false, field);
+    assert.match(stderr, /review required — .*TREE_HEAD_MISMATCH/);
+    const fine = cli(t, ...args.map(x => (x === forged ? good : x)));
+    assert.deepEqual([fine.code, fine.stderr], [0, ''], args[0]);
+  }
+  const add = ['transparencyLog', '--existing-log', good, '--file', item, '--sign-key', newKey, '--verification-method', OPERATOR + '#key-2'];
+  assert.equal(cli(t, ...add).code, 2);
+  assert.equal(cli(t, ...add, '--verify-key', pub).code, 0);
+});

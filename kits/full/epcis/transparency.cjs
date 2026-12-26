@@ -8,8 +8,8 @@
 const crypto = require('node:crypto');
 const { check, instant } = require('./profile.cjs');
 const {
-  jcsCanonicalize, jcsSha256Hex, signDataIntegrity, assessTrust, alertsFrom, entry: entryOf,
-} = require('./signing.cjs');
+  jcsCanonicalize, jcsSha256Hex, signDataIntegrity, verifyDataIntegrity, loadPrivateKey, assessTrust, alertsFrom, entry: entryOf,
+} =require('./signing.cjs');
 
 const LEAF_PREFIX = Buffer.from([0x00]);
 const NODE_PREFIX = Buffer.from([0x01]);
@@ -230,7 +230,32 @@ function entryLeafHashes(log) {
   }
   const computedRoot = formatDigest(merkleTreeHash(hashes));
   check(log.rootHash === computedRoot, 'log.rootHash', 'log rootHash does not match Merkle root of entries', 'InvalidInput');
+  checkTreeHead(log, computedRoot);
   return hashes;
+}
+
+// Anybody who can write the file can recompute the hashes of a changed log,
+// but not the signature. So a log that differs from its signed tree head was
+// changed after it was signed, and nothing may be made from it.
+const LOG_REFUSALS = Object.freeze(['TREE_HEAD_MISMATCH', 'INVALID_TREE_HEAD_SIGNATURE', 'MISSING_SIGNED_TREE_HEAD']);
+function checkTreeHead({ schema, entries, signedTreeHead: head }, rootHash) {
+  if (head === undefined) return;
+  check(head !== null && typeof head === 'object' && head.schema === headSchemaOf(schema), 'log.signedTreeHead',
+    'expected an ' + headSchemaOf(schema) + ' object for a log of this format', 'TREE_HEAD_MISMATCH');
+  check(head.treeSize === entries.length && head.rootHash === rootHash, 'log.signedTreeHead',
+    `the signature covers ${head.treeSize} entries with root ${head.rootHash}, the log holds ${entries.length} with root ${rootHash}. ` +
+    'The log was changed after it was signed; go back to the copy that was signed', 'TREE_HEAD_MISMATCH');
+}
+
+// verifyKey is for a log that was signed with another key than the one that
+// signs now. Without either key only the fit above is checked.
+function checkOldSignature({ signedTreeHead: head }, { verifyKey, signKey, privateKey }) {
+  if (verifyKey === undefined && (head === undefined || (privateKey ?? signKey) === undefined)) return;
+  check(head !== undefined, 'log.signedTreeHead', '--verify-key was supplied, but the existing log has no signed tree head', 'MISSING_SIGNED_TREE_HEAD');
+  const report = verifyDataIntegrity(head, { publicKey: verifyKey ?? crypto.createPublicKey(loadPrivateKey(privateKey ?? signKey)) });
+  check(report.verified, 'log.signedTreeHead', 'the signature of the existing log does not verify with ' +
+    (verifyKey === undefined ? 'the key that signs now; if the log was signed with another key, supply its public key with --verify-key' : 'the supplied public key') +
+    ' (' + report.errors.map(e => e.code).join(', ') + ')', 'INVALID_TREE_HEAD_SIGNATURE');
 }
 
 function createTransparencyLog(artifacts = [], options = {}) {
@@ -238,9 +263,10 @@ function createTransparencyLog(artifacts = [], options = {}) {
   let baseEntries = [], version = LOG_V2;
   if (options.existingLog !== undefined) {
     entryLeafHashes(options.existingLog);
+    checkOldSignature(options.existingLog, options);
     baseEntries = options.existingLog.entries.map(e => structuredClone(e));
     version = options.existingLog.schema;
-  }
+  } else check(options.verifyKey === undefined, 'verify-key', 'checks the signature of an existing log; supply it with --existing-log', 'InvalidInput');
   const timestamp = options.timestamp === undefined
     ? new Date().toISOString().replace(/\.\d{3}Z$/, 'Z')
     : options.timestamp;
@@ -278,8 +304,14 @@ function createTransparencyLog(artifacts = [], options = {}) {
       proofPurpose: options.proofPurpose,
     });
   }
-  const alerts = !signedTreeHead && options.existingLog?.signedTreeHead
-    ? [entryOf('TREE_HEAD_NOT_SIGNED', 'the log had a signed tree head and the new one is not signed; add --sign-key, or its receipts have no trust anchor')] : [];
+  const wasSigned = options.existingLog?.signedTreeHead !== undefined, alerts = [];
+  if (!signedTreeHead && wasSigned) {
+    alerts.push(entryOf('TREE_HEAD_NOT_SIGNED', 'the log had a signed tree head and the new one is not signed; add --sign-key, or its receipts have no trust anchor'));
+  }
+  if (signedTreeHead && !wasSigned && baseEntries.length) {
+    alerts.push(entryOf('EXISTING_LOG_NOT_SIGNED', 'the existing log has no signed tree head, so nothing shows whether its entries were changed or its signature was taken out; ' +
+      'compare its rootHash with one you noted, because your signature now covers these entries', { count: baseEntries.length, rootHash: options.existingLog.rootHash }));
+  }
   return {
     schema: version,
     hashAlgorithm: 'sha256',
@@ -502,6 +534,7 @@ module.exports = {
   verifyInclusionPath,
   buildConsistencyPath,
   verifyConsistencyPath,
+  LOG_REFUSALS,
   createTransparencyLog,
   transparencyReceipt,
   verifyTransparencyReceipt,
