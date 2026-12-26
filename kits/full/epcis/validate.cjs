@@ -12,12 +12,16 @@ const EXTRA = {
 };
 const UOM = /^[A-Z0-9]{2,3}$/;
 
-function fields(obj, names, path, ext = {}) {
+// ext is left out where the standard has no extension point.
+function fields(obj, names, path, ext) {
   const known = names.split(' ');
   for (const k of Object.keys(object(obj, path))) {
     if (known.includes(k)) continue;
-    const m = /^(\w+):[A-Za-z_][A-Za-z0-9._-]*$/.exec(k);
-    check(m && Object.hasOwn(ext, m[1]), path, 'unsupported field or undeclared extension');
+    const m = /^(\w+):([A-Za-z_][A-Za-z0-9._-]*)$/.exec(k);
+    // The GS1 context declares these prefixes itself.
+    check(!ext || !m || !['cbvmda', 'gs1'].includes(m[1]), path + '.' + k, 'the standard allows this field, but this version reads only fields with a prefix of your own. ' +
+      'If you write the document, declare a prefix such as ext in @context and write ext:' + m?.[2], 'Unsupported');
+    check(ext && m && Object.hasOwn(ext, m[1]), /^[\w:.-]{1,80}$/.test(k) ? path + '.' + k : path, 'unsupported field or undeclared extension');
     check(['string', 'boolean', 'number'].includes(typeof obj[k]), path + '.' + k, 'the standard allows nested or repeated content here, but this ' +
       'version reads scalar extensions only. If you write the document, give each value a name of its own', 'Unsupported');
   }

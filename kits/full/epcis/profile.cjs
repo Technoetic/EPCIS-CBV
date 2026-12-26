@@ -99,7 +99,10 @@ function uri(value, path = 'uri') {
 
 function term(kind, value, path = kind) {
   const hit = lookup(value);
-  if (hit?.entry.group === kind && hit.form !== 'urn') return hit.entry.term;
+  const ours = hit?.entry.group === kind;
+  if (ours && hit.form !== 'urn') return hit.entry.term;
+  // CBV 2.0 section 8.9.2 rule 15: JSON has the bare string.
+  check(!ours, path, 'the EPCIS JSON binding does not allow the URN spelling. Write ' + hit?.entry.term + ', or convert the document with cbv normalize');
   uri(value, path);
   // Keep the original EPCIS-only namespace policy for archives and queries.
   // Stricter binding and role checks are selected explicitly with --cbv.
