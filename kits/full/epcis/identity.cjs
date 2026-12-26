@@ -12,32 +12,27 @@
 // rule 17: https://id.gs1.org, no query string, and only the most fine-grained
 // level of identification. Anything that is not a GS1 identifier keeps its
 // exact text as its key.
-const { ORIGIN, toDigitalLink, validCheckDigit, dlEncode } = require('./digitallink.cjs');
-
-const DIGITS = n => new RegExp('^\\d{' + n + '}$');
-const checked = n => v => DIGITS(n).test(v) && validCheckDigit(v);
-const upTo = n => v => v.length >= 1 && v.length <= n;
-const headed = (n, tail) => v => checked(n)(v.slice(0, n)) && v.length <= n + tail;
+//
+// Lengths, characters and check digits are those of digitallink.cjs.
+const { ORIGIN, toDigitalLink, readLink, dlEncode, validCheckDigit } = require('./digitallink.cjs');
 
 // Primary keys, and their qualifiers from the finest level to the coarsest.
 // A qualifier that is not listed (22, 8019 and others) never changes the key.
 const PRIMARY = {
-  '00': { scheme: 'sscc', ok: checked(18), holds: 'always' },
-  '01': { scheme: 'gtin', ok: checked(14), pad: v => (/^(?:\d{8}|\d{12,13})$/.test(v) ? v.padStart(14, '0') : v),
-    finer: { 21: ['sgtin', 'instance', upTo(20)], 235: ['upui', 'instance', upTo(28)], 10: ['lgtin', 'lot', upTo(20)] } },
-  253: { scheme: 'gdti', ok: headed(13, 17), split: 13 },
-  255: { scheme: 'sgcn', ok: headed(13, 12), split: 13 },
-  401: { scheme: 'ginc', ok: upTo(30), holds: 'always' },
-  402: { scheme: 'gsin', ok: checked(17), holds: 'always' },
-  414: { scheme: 'sgln', ok: checked(13), finer: { 254: ['sgln', 'instance', upTo(20)] } },
-  417: { scheme: 'pgln', ok: checked(13) },
-  8003: { scheme: 'grai', ok: v => v[0] === '0' && headed(13, 16)(v.slice(1)), split: 14, holds: 'maybe' },
-  8004: { scheme: 'giai', ok: upTo(30), holds: 'maybe' },
-  8006: { scheme: 'itip', ok: v => DIGITS(18).test(v) && validCheckDigit(v.slice(0, 14)), coarse: 'class',
-    finer: { 21: ['itip', 'instance', upTo(20)], 10: ['itip', 'lot', upTo(20)] } },
-  8010: { scheme: 'cpi', ok: upTo(30), coarse: 'class', finer: { 8011: ['cpi', 'instance', upTo(12)] } },
-  8017: { scheme: 'gsrnp', ok: checked(18) },
-  8018: { scheme: 'gsrn', ok: checked(18) },
+  '00': { scheme: 'sscc', holds: 'always' },
+  '01': { scheme: 'gtin', finer: { 21: ['sgtin', 'instance'], 235: ['upui', 'instance'], 10: ['lgtin', 'lot'] } },
+  253: { scheme: 'gdti', split: 13 },
+  255: { scheme: 'sgcn', split: 13 },
+  401: { scheme: 'ginc', holds: 'always' },
+  402: { scheme: 'gsin', holds: 'always' },
+  414: { scheme: 'sgln', finer: { 254: ['sgln', 'instance'] } },
+  417: { scheme: 'pgln' },
+  8003: { scheme: 'grai', split: 14, holds: 'maybe' },
+  8004: { scheme: 'giai', holds: 'maybe' },
+  8006: { scheme: 'itip', coarse: 'class', finer: { 21: ['itip', 'instance'], 10: ['itip', 'lot'] } },
+  8010: { scheme: 'cpi', coarse: 'class', finer: { 8011: ['cpi', 'instance'] } },
+  8017: { scheme: 'gsrnp' },
+  8018: { scheme: 'gsrn' },
 };
 
 // EPC schemes that have no GS1 key and so no Digital Link. Their URN is the
@@ -74,61 +69,23 @@ function build(ai, value, qualifiers) {
   };
 }
 
-// Find a primary key in the path. A company may put its own path in front of
-// it. On a private domain a value that fails its check is simply not a GS1
-// identifier; on id.gs1.org it is a broken one, and that has to be said.
-function readPath(url, home) {
-  let segments;
-  try {
-    segments = url.pathname.split('/').slice(1).map(decodeURIComponent);
-  } catch {
-    return null;
-  }
-  for (let i = 0; i + 1 < (home ? 2 : segments.length); i++) {
-    const spec = Object.hasOwn(PRIMARY, segments[i]) && PRIMARY[segments[i]];
-    const rest = segments.slice(i + 2);
-    if (!spec || rest.length % 2) continue;
-    const value = spec.pad ? spec.pad(segments[i + 1]) : segments[i + 1];
-    if (!spec.ok(value)) continue;
-    const qualifiers = {};
-    let sound = true;
-    for (let j = 0; j < rest.length; j += 2) {
-      const limit = spec.finer?.[rest[j]]?.[2];
-      if (!/^\d{2,4}$/.test(rest[j]) || rest[j] in qualifiers || !rest[j + 1] || (limit && !limit(rest[j + 1]))) sound = false;
-      qualifiers[rest[j]] = rest[j + 1];
-    }
-    if (sound) return build(segments[i], value, qualifiers);
-  }
-  return null;
-}
-
-const PATTERN = /^urn:epc:idpat:(sgtin|upui|itip|grai|gdti|sgcn|cpi):(.+)\.\*$/i;
-
-function readUrn(value) {
-  const pattern = PATTERN.exec(value);
-  if (!pattern) return new URL(toDigitalLink(value).digitalLink);
-  // "Any serial of this class" is the class itself. Borrow a serial to reuse
-  // the instance rules for lengths and check digits, then drop it.
-  const scheme = pattern[1].toLowerCase();
-  const url = new URL(toDigitalLink('urn:epc:id:' + scheme + ':' + pattern[2] + '.1').digitalLink);
-  const path = url.pathname.split('/');
-  url.pathname = ['grai', 'gdti', 'sgcn'].includes(scheme) ? path.join('/').slice(0, -1) : path.slice(0, 3).join('/');
-  return url;
-}
-
 function read(value) {
+  let address = value;
   if (/^urn:epc:/i.test(value)) {
     const alone = /^urn:epc:id:([a-z]+):./i.exec(value)?.[1].toLowerCase();
     if (Object.hasOwn(URN_ONLY, alone)) return other(value, null, { scheme: alone, level: 'instance', holds: URN_ONLY[alone] });
     try {
-      return readPath(readUrn(value), true) || other(value, 'the EPC URN does not describe a valid GS1 key');
+      address = toDigitalLink(value).digitalLink;
     } catch (e) {
       return other(value, e.reason || e.message);
     }
   }
-  if (!/^https?:/i.test(value) || !URL.canParse(value)) return other(value);
-  const url = new URL(value), home = /^id\.gs1\.org\.?$/i.test(url.hostname);
-  return readPath(url, home) || other(value, home ? 'not a valid GS1 Digital Link path' : null);
+  if (!/^https?:/i.test(address) || !URL.canParse(address)) return other(value);
+  const link = readLink(address);
+  // On a private domain a value that fails its check is simply not a GS1
+  // identifier; on id.gs1.org it is a broken one, and that has to be said.
+  if (link.problem) return other(value, link.home ? link.problem.reason : null);
+  return build(link.ai, link.value, link.qualifiers);
 }
 
 const cache = new Map();
@@ -156,4 +113,26 @@ function describe(value) {
 
 const keyOf = value => describe(value).key;
 
-module.exports = { describe, keyOf, PRIMARY };
+/**
+ * Why an identifier is not the GS1 identifier that it looks like, or null.
+ * { reason, sure }: sure is false for an address on a private domain, which
+ * may only look like a GS1 Digital Link.
+ */
+function flaw(value) {
+  const { problem } = describe(value);
+  if (problem) return { reason: problem, sure: true };
+  // CBV 2.0 section 8.5.3: a business transaction named under a GLN.
+  if (/^urn:epcglobal:cbv:bt:/i.test(value)) {
+    const gln = /^urn:epcglobal:cbv:bt:(\d{13}):[^:]+$/i.exec(value)?.[1];
+    if (!gln) return { reason: 'expected urn:epcglobal:cbv:bt:<GLN of 13 digits>:<number without a colon>', sure: true };
+    return validCheckDigit(gln) ? null : { reason: 'invalid GS1 check digit in the GLN of the business transaction', sure: true };
+  }
+  if (/^urn:epc:id:(?:sgln|grai|gdti|sgcn):[^.]*\.[^.]*$/i.test(value)) {
+    return { reason: 'an EPC URN of this scheme ends in a serial number, or in the extension of a location. Write .0 for a location without extension', sure: true };
+  }
+  if (!/^https?:.*\/(?:00|01|253|255|402|41[47]|800[346]|801[078])\/\d{12}/i.test(value) || describe(value).gs1) return null;
+  const { problem: near } = readLink(value);
+  return near && near.code !== 'UnsupportedDomain' ? { reason: near.reason, sure: false } : null;
+}
+
+module.exports = { describe, keyOf, flaw, PRIMARY };

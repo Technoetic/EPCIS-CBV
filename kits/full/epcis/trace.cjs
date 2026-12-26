@@ -882,10 +882,20 @@ function trace(h, root, at, options = {}) {
   const linked = new Set(broken.has(asked) || affected(asked) ? [asked] : []);
   if (broken.size) {
     const near = new Set([...relevant, ...associations.map(x => x.parent)]);
+    // While something affected is not seen leaving, a name that nobody can read
+    // may be that thing, or what it is packed in, once it moved, was packed or
+    // was used. Not when its item can be read and is none of those in question.
+    const got = perUnit(amountsOf.received.get(root) || []), spent = perUnit(used.get(root) || []);
+    const usedUp = spent.length > 0 && got.every(q => spent.some(x => x.uom === q.uom && x.quantity >= q.quantity));
+    const open = here.length + lotsHere.length > 0 || (observed && amounted.has(root) && !lotSerials.has(root) && !left(root) && !usedUp);
+    const items = new Set([...near].map(id => describe(id).item));
+    const hidden = id => open && (itemText(id) === null || items.has(itemText(id)));
+    const travelled = new Set([...scans.flatMap(s => [...s.items, ...s.view.nested, ...s.view.vague]), ...passing.keys()]);
     for (const { ev } of events) {
-      const keys = [...named(ev).items, ...named(ev).amounts.map(q => q.key)];
-      if (!keys.some(id => near.has(id) || affected(id))) continue;
-      for (const id of keys) if (broken.has(id)) linked.add(id);
+      const n = named(ev), keys = [...n.items, ...n.amounts.map(q => q.key)];
+      const close = keys.some(id => near.has(id) || affected(id));
+      const moved = new Set(ev.type === 'TransformationEvent' ? things(ev, 'input').map(x => x.key) : /^A/.test(ev.type) ? keys : []);
+      for (const id of keys) if (broken.has(id) && (close || ((moved.has(id) || travelled.has(id)) && hidden(id)))) linked.add(id);
     }
   }
   const unread = [...broken].sort(([a], [b]) => compareText(a, b)).map(([id, detail]) => ({ id, reason: 'UNRESOLVED_EPC_SCHEME', detail }));
@@ -922,6 +932,15 @@ function trace(h, root, at, options = {}) {
     }
   }
   return out;
+}
+
+// The key of the trade item in a name that cannot be read as a whole, or null
+// when that part cannot be read either.
+function itemText(id) {
+  const [, prefix, ref] = /^urn:epc:(?:id|class|idpat):(?:sgtin|lgtin|upui):(\d{6,12})\.(\d{1,7})\./i.exec(id) || [];
+  if (prefix) return describe('urn:epc:idpat:sgtin:' + prefix + '.' + ref + '.*').item;
+  const [, gtin] = /^https?:[^?#]*\/01\/(\d{14})(?:\/|$)/i.exec(id) || [];
+  return gtin ? describe('https://id.gs1.org/01/' + gtin).item : null;
 }
 
 // Up to three things in the documents that the reader may have meant.

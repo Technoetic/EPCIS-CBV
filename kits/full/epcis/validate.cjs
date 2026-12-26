@@ -18,7 +18,8 @@ function fields(obj, names, path, ext = {}) {
     if (known.includes(k)) continue;
     const m = /^(\w+):[A-Za-z_][A-Za-z0-9._-]*$/.exec(k);
     check(m && Object.hasOwn(ext, m[1]), path, 'unsupported field or undeclared extension');
-    check(['string', 'boolean', 'number'].includes(typeof obj[k]), path, 'only scalar extensions are supported');
+    check(['string', 'boolean', 'number'].includes(typeof obj[k]), path + '.' + k, 'the standard allows nested or repeated content here, but this ' +
+      'version reads scalar extensions only. If you write the document, give each value a name of its own', 'Unsupported');
   }
 }
 

@@ -41,7 +41,7 @@ test('the published hashes of the reference implementation come out for its own 
     listed(doc).forEach((event, i) => assert.equal(hashOf(preHash(event, declared(doc))), hashes[i], name + ' event ' + i));
     events += hashes.length;
   }
-  assert.equal(events, 47);
+  assert.equal(events, 48);
   const same = listed(read('equal.json')).map(e => preHash(e, declared(read('equal.json'))));
   assert.equal(new Set(same).size, 1);
 });

@@ -256,13 +256,14 @@ console.log(job.counts, count);
 | `TransactionEvent` | 비어 있지 않은 거래 목록이 필요합니다. 지정한 부모도 거래 대상에 포함합니다. 대상 목록을 모두 비우고 부모도 생략한 `DELETE`는 전체 연결을 해제합니다. |
 | `TransformationEvent` | `action`을 쓰지 않습니다. 입력과 출력이 있어야 합니다. 같은 `transformationID`로 나눠 기록할 때는 한쪽만 있는 사건도 처리합니다. 산출·출하 뒤에 투입이 기록되면 가능한 기여 관계를 표시하고 검토를 요청합니다. |
 
-- `eventTime`은 명시적 시차와 최대 마이크로초 단위로 받습니다. `eventTimeZoneOffset`은 현장의 숫자 시차입니다. 센서 시각은 사건 시각을 넘을 수 없습니다. 구간의 시작은 끝보다 앞서야 합니다.
+- `eventTime`은 명시적 시차와 최대 마이크로초 단위(소수점 아래 6자리)로 받습니다. 표준은 더 긴 자리와 중첩되거나 반복된 확장도 허용하지만 이 버전은 읽지 못합니다. 이때는 문서가 틀렸다고 하지 않고 `Unsupported`와 필드 이름을 알립니다. `eventTimeZoneOffset`은 현장의 숫자 시차입니다. 센서 시각은 사건 시각을 넘을 수 없습니다. 구간의 시작은 끝보다 앞서야 합니다.
 - 수량만 있으면 양의 정수 개수, 단위가 있으면 양의 수입니다. 수량과 단위가 모두 빠지면 미상입니다. `childQuantityList`를 개별 시리얼로 환산하지 않습니다. 로트 수량은 단위별로 더해 `lots`에 보여 줍니다. 클래스 수량에 대한 잔량 원장이 필요하면 별도의 단위·감모 규칙을 확정합니다.
 - `persistentDisposition`의 `set`과 `unset`은 품질 상태를 갱신합니다. 이동 사실만으로 부적합을 해제하지 않습니다. 포장 관계는 추가 시각 포함·삭제 시각 제외로 계산합니다. 같은 시각에는 포장, 해체, 스캔 순서로 평가합니다. 이는 실습의 운영 규칙입니다.
 - `void_shipping`(출하 취소)은 원료로 조회 범위를 좁히기 전의 **전체 출하 이력**을 확인합니다. 앞선 출하 한 건에서 스캔한 물건의 전부 또는 일부를 취소하면 그만큼만 뺍니다. 취소 근거는 `voided`에 남습니다. 어느 출하를 취소하는지 확실하지 않으면 출하를 그대로 두고 `REVIEW_VOID_SHIPPING`을 표시합니다.
 - `@context`에는 GS1의 [고정 주소](https://ref.gs1.org/standards/epcis/2.0.1/epcis-context.jsonld) 또는 [표준 주소](https://ref.gs1.org/standards/epcis/epcis-context.jsonld)를 사용합니다. 두 번째 원소로 `ext` 또는 `x_name` 접두사를 HTTPS 네임스페이스에 연결할 수 있습니다. [센서 예제](../kits/full/examples/epcis/cold-chain.json)를 참고하세요. 중첩 컨텍스트를 읽거나 외부 자원을 내려받지 않습니다.
 - 파일·HTTP 입력은 한 건에 4 MiB, 수집 문서는 최대 1,000사건입니다. 파일은 16개까지 함께 읽습니다. CLI는 중복 JSON 키, 일부 숫자의 정밀도 손실, 잘못된 UTF-8을 거부합니다. SQL에 JSONB를 직접 넘기면 이미 변환된 값을 받으므로 원본에서 먼저 검사합니다.
-- `id.gs1.org`의 AI 00·01·414·417은 자리수와 검증 숫자를 별도로 확인합니다. 발급 주체나 소유권은 검증하지 않습니다. 리콜 계산은 지원하는 SGTIN·LGTIN·SSCC·SGLN·PGLN URN을 Digital Link로 연결하고 `aliases`에 표시합니다. 읽지 못한 번호가 대상과 이어져 있으면 `UNRESOLVED_EPC_SCHEME`으로 경고합니다.
+- `id.gs1.org`의 AI 00·01·414·417은 자리수와 검증 숫자를 별도로 확인합니다. 발급 주체나 소유권은 검증하지 않습니다. 리콜 계산은 [16개 스킴](#dl)의 URN과 회사 도메인 주소를 `https://id.gs1.org` 주소로 연결하고 `aliases`에 표시합니다. 회사 주소에 GS1 번호처럼 보이는 숫자가 여럿이면 끝에서부터 찾아 처음으로 형식이 맞는 식별자를 씁니다. `https://example.com/room/401/A1`처럼 회사 코드가 없는 주소는 GS1 식별자로 읽지 않고 그대로 둡니다.
+- 읽지 못한 번호는 `UNRESOLVED_EPC_SCHEME`으로 알립니다. 대상과 같은 사건에 있거나, 대상이 나간 기록이 없는데 그 번호가 출하·입고·포장·투입에 나오면 대상의 다른 표기일 수 있으므로 경고(`alerts`)입니다. 품목이 다르다고 읽히거나 이동하지 않은 번호는 참고(`notices`)입니다.
 
 <a id="query"></a>
 ### 조회 조건
@@ -283,7 +284,7 @@ CLI와 HTTP는 추가로 `EQ_persistentDisposition_set`과 `EQ_persistentDisposi
 <a id="hash"></a>
 ### 해시를 확인하는 방법
 
-[CBV 2.0 8.9절](https://ref.gs1.org/standards/cbv/2.0.0/#page=93)의 속성 순서, 목록 정렬, UTC 밀리초, CBV 표기, 식별자 변환을 적용합니다. EPC URN과 회사 도메인의 GS1 Digital Link는 어느 필드에 있든 `https://id.gs1.org` 주소로 바꿔 계산합니다. 장소와 센서 안의 확장도 들어갑니다. 밀리초보다 자세한 시각은 반올림합니다. 실습 출하 사건의 해시 입력은 293바이트입니다.
+[CBV 2.0 8.9절](https://ref.gs1.org/standards/cbv/2.0.0/#page=93)의 속성 순서, 목록 정렬, UTC 밀리초, CBV 표기, 식별자 변환을 적용합니다. EPC URN과 회사 도메인의 GS1 Digital Link는 어느 필드에 있든 `https://id.gs1.org` 주소로 바꿔 계산합니다. 장소와 센서 안의 확장도 들어갑니다. 밀리초보다 자세한 시각은 반올림합니다. 실습 출하 사건의 해시 입력은 293바이트입니다. 회사 도메인 주소에 GS1 번호가 둘 이상이고 참조 구현과 다르게 읽히면 계산하지 않습니다.
 
 ```text
 ni:///sha-256;a33fa24f9f5ede15322e6434ede5f851689c1c7522dfc536f6d84656bbdfe009?ver=CBV2.0
@@ -291,7 +292,9 @@ ni:///sha-256;a33fa24f9f5ede15322e6434ede5f851689c1c7522dfc536f6d84656bbdfe009?v
 
 문서에 사건이 여럿이면 사건마다 `match`(일치), `mismatch`(불일치), `no-hash-id`(사건 ID가 해시가 아님), `declaration`(오류 선언), `unsupported`(계산하지 못함)로 표시합니다. 불일치가 있으면 종료 코드 2, 계산하지 못한 사건이 있으면 3입니다. **해시가 맞다는 것은 내용이 ID와 같다는 뜻이지 누가 만들었는지를 증명하지 않습니다.** 저장할 때는 해시를 자동으로 검사하지 않으므로 필요하면 먼저 확인하세요.
 
-오류 선언에는 원 사건 ID를 사용합니다. [공개 참조 구현](https://github.com/RalphTro/epcis-event-hash-generator)의 예제와 만들어 낸 사건으로 [비교](../test/vectors/README.md)했습니다. 계산 방법이 정해지지 않은 필드가 있으면 추측하지 않고 어느 필드인지 알리며 멈춥니다. XML 문서는 [참조 해시 계산기](https://github.com/RalphTro/epcis-event-hash-generator)를 쓰세요.
+**`match`는 글자까지 같다는 뜻이 아닙니다.** 표준은 숫자로 읽히는 글을 숫자로 바꿔 계산합니다. 그래서 로트 번호 `0100`, `+100`, `100.0`, `100`은 해시가 모두 같고, 누가 `0100`을 `100`으로 고쳐도 `match`입니다. 이렇게 바뀐 글이 있으면 그 위치를 `respelled`에 적습니다. 원래 `100`이라고 적힌 값에는 표시가 없습니다. 로트 번호를 구분해야 하면 `L0100`처럼 글자를 넣거나 서명된 봉투로 원본을 확인하세요. `hexBinaryValue`도 같아서 `0012`와 `12`의 해시가 같습니다.
+
+오류 선언에는 원 사건 ID를 사용합니다. [공개 참조 구현](https://github.com/RalphTro/epcis-event-hash-generator)의 예제와 만들어 낸 사건으로 [비교](../test/vectors/README.md)했습니다. 계산 방법이 정해지지 않은 필드가 있으면 추측하지 않고 어느 필드인지, 대신 어떻게 적으면 되는지 알리며 멈춥니다. 글의 처음이나 끝에 보이지 않는 문자(U+FEFF, U+0085, U+001C~U+001F)가 있을 때, 주소가 빗금으로 끝날 때, `hexBinaryValue`가 `12e4`처럼 지수로 읽힐 때도 멈춥니다. XML 문서는 [참조 해시 계산기](https://github.com/RalphTro/epcis-event-hash-generator)를 쓰세요.
 
 <a id="v060"></a>
 ### 식별자 변환, 시점 재구성, 봉투, 선택 기능
@@ -308,7 +311,7 @@ node scripts/epcis.cjs dl validate --value https://id.gs1.org/414/1234567890111/
 node scripts/epcis.cjs dl schemes
 ```
 
-SGTIN, LGTIN, SSCC, SGLN, PGLN, GRAI, GIAI, GSRN, GSRNP, GDTI, CPI, SGCN, GINC, GSIN, ITIP, UPUI 16개 스킴을 지원합니다. 체크디지트와 길이를 검증합니다. URN에는 체크디지트가 없으므로 URN→Digital Link에서 계산하고, Digital Link→URN에서는 검증합니다. Digital Link→URN에는 회사 코드(GS1 Company Prefix)의 길이가 필요합니다. 자동으로 찾지 않으니 `--gcp-length`, 반복 `--gcp-prefix <prefix>=<length>`, 또는 `--gcp-table <json>`으로 주세요. 없으면 추측하지 않고 `GcpLengthRequired`, 종료 코드 2로 멈춥니다. 회사 코드 등기 조회와 태그(TDS binary) 변환은 다루지 않습니다.
+SGTIN, LGTIN, SSCC, SGLN, PGLN, GRAI, GIAI, GSRN, GSRNP, GDTI, CPI, SGCN, GINC, GSIN, ITIP, UPUI 16개 스킴을 지원합니다. 체크디지트, 길이, 쓸 수 있는 문자를 두 방향에서 같은 표로 검증합니다. 체크디지트가 없는 GIAI·CPI·GINC는 `checkDigit`이 `none-in-this-key`입니다. 회사 도메인 주소와 물음표 뒤의 값이 붙은 주소도 읽으며, 식별자에 들어가지 않은 부분은 `dropped`에 적습니다. URN에는 체크디지트가 없으므로 URN→Digital Link에서 계산하고, Digital Link→URN에서는 검증합니다. Digital Link→URN에는 회사 코드(GS1 Company Prefix)의 길이가 필요합니다. 자동으로 찾지 않으니 `--gcp-length`, 반복 `--gcp-prefix <prefix>=<length>`, 또는 `--gcp-table <json>`으로 주세요. 없으면 추측하지 않고 `GcpLengthRequired`, 종료 코드 2로 멈춥니다. 확장이 없는 장소는 `urn:epc:id:sgln:9521234.56789.0`처럼 `.0`으로, 일련번호가 없는 자산·문서·쿠폰은 `urn:epc:idpat:grai:9521234.56789.*`처럼 종류를 가리키는 URN으로 적습니다. 회사 코드 등기 조회와 태그(TDS binary) 변환은 다루지 않습니다.
 
 <a id="fold"></a>
 #### 특정 시점의 이력 재구성(`fold`)
