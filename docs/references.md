@@ -31,7 +31,7 @@ EPCIS & CBV 플러그인의 스키마, SQL 함수, 24개 통제 항목(`T01`–`
 - **ISO 13485 & FDA 21 CFR Part 11** — Medical Device Traceability, ALCOA+ Data Integrity, Electronic Signatures (§11.50)
 - **EU Battery Regulation (EU) 2023/1542** — Digital Battery Passport & Long-term Retention Context
 
-## v0.8.0 계보 리드타임·위생 감사·원본/요약 격리·순서 불변성
+## v0.8.0 계보 리드타임·결측과 누출 점검·원본/요약 격리·순서 불변성
 
 v0.8.0은 아래 두 공개 자료의 **패턴만** 옵트인(opt-in, 기본 꺼짐) 기능으로 옮겼습니다. 데이터·모델·도구를 내려받거나 실행하지 않으며, 합성 수치는 현장 성능·GS1 인증·제품 적합성 판정이 아닙니다. 두 자료의 핵심 규모(Hydra의 MoE RL 학습·SDK·가상 도구 컨텍스트 압축 자체, via-align의 C++/`mkdssp`/PDB·mmCIF·3D 단백질 정렬과 단백질 전용 상수)는 **범위 밖**으로 남겼습니다.
 
@@ -47,7 +47,7 @@ v0.8.0은 아래 두 공개 자료의 **패턴만** 옵트인(opt-in, 기본 꺼
 | 공개 근거 | 적용·검증 |
 |---|---|
 | [GS1 TDS 2.3](https://ref.gs1.org/standards/tds/2.3.0/) · [GS1 Digital Link 표준](https://ref.gs1.org/standards/digital-link/) · [openepcis-epc-digitallink-translator](https://github.com/openepcis/openepcis-epc-digitallink-translator) | SGTIN·LGTIN·SSCC·SGLN·PGLN·GRAI·GIAI·GSRN·GSRNP·GDTI·CPI·SGCN·GINC·GSIN·ITIP·UPUI 16개 스킴의 URN ↔ Digital Link 규칙, GS1 체크디지트, 자리수와 퍼센트 인코딩을 [자체 구현](../kits/full/epcis/digitallink.cjs)으로 옮겼습니다. 공개 시험 벡터 16종으로 왕복을 확인했습니다. GCP 길이는 GS1 등기 목록을 내려받지 않고 호출자가 명시합니다. |
-| [UNTP Digital Traceability Events 0.8.0](https://untp.unece.org/docs/specification/traceability-event/) | W3C VC v2·UNTP·GS1 EPCIS 2.0.1 컨텍스트 순서, `[DigitalTraceabilityEvent, VerifiableCredential]` 유형, `credentialSubject` 배열, `issuer` 형식을 [경량 봉투 어댑터](../kits/full/epcis/dte.cjs)에 반영했습니다. 원본 사건은 수정하지 않으며 오프라인 구조 검증만 합니다. 서명 검증은 로컬 키 검증기의 후속 경계로 둡니다. |
+| [UNTP Digital Traceability Events 0.8.0](https://untp.unece.org/docs/specification/traceability-event/) | W3C VC v2·UNTP·GS1 EPCIS 2.0.1 컨텍스트 순서, `[DigitalTraceabilityEvent, VerifiableCredential]` 유형, `credentialSubject` 배열, `issuer` 형식을 [경량 봉투 어댑터](../kits/full/epcis/dte.cjs)에 반영했습니다. 원본 사건은 수정하지 않습니다. v0.6.0은 구조만 확인했고, v0.14.0부터 호출자가 준 공개키로 서명도 확인합니다([사용법](signing.md)). |
 | [GS1 Verifiable Credentials and end-to-end traceability (Draft v0.4, 2022)](https://ref.gs1.org/docs/2022/GS1-WhitePaper-VerifiableCredentials-EPCIS-end-to-end-traceability) | 객체 URI를 해시 URI로 치환하고 당사자·장소 GLN을 DID 매핑 또는 해시로 바꾸는 마스킹 투영과 평문 지식 기반 연결성 확인을 구현했습니다. 해시는 도메인 분리 태그를 포함하며 사전 추측 가능성과 DID 해석 경계는 [EPCIS 안내](epcis.md)에 명시했습니다. |
 | [jchen7222/supply-chain-event-platform (manifest)](https://github.com/jchen7222/supply-chain-event-platform) | `event_time`과 `record_time`을 분리한 append-only 원장, `event_id`를 재사용하는 `ErrorDeclaration` 정정, 특정 `as_of` 시점의 결정론적 `fold_state` 관점을 [시점 폴딩 구현](../kits/full/epcis/fold.cjs)과 고정 시험에 반영했습니다. 기존 PostgreSQL 스키마는 변경하지 않았습니다. |
 | [OreProof (arXiv:2609.00340)](https://arxiv.org/abs/2609.00340) | 민감 속성은 오프체인에 두고 커밋먼트·메타데이터·검증 참조만 공유하며, 불확실성을 별도 상태로 표면화하는 원칙을 반영했습니다. v0.6.0 코어는 솔트드 SHA-256 커밋먼트 도우미(`commitValue`/`verifyCommitment`)까지이며 Groth16 기반 ZK 술어 증명은 구현하지 않았습니다. |
@@ -147,19 +147,19 @@ v0.8.0은 아래 두 공개 자료의 **패턴만** 옵트인(opt-in, 기본 꺼
 | 참고 자료 | 이번에 적용한 내용 |
 |---|---|
 | [ASTRA spec](https://github.com/astra-project/astra-spec) | invalid 케이스가 정확히 하나의 규칙만 위반하고 기대 (오류 코드, JSON Pointer) 쌍을 선언하는 적합성 스위트 설계를 패턴으로 재구현했습니다. 스키마 자체는 가져오지 않았습니다. |
-| [Anthropic FlashProve](https://www.anthropic.com/research/progress-on-flashprove) | 규칙셋 커밋과 선택적 공개 패턴만 축소 적용했습니다. zk 증명기는 포함하지 않으며, 영수증은 SHA-256 해시 커밋입니다. 증명이 보장하지 않는 범위(규칙 준수와 현실 이동의 구분)를 영수증에 명시합니다. |
+| [Anthropic FlashProve](https://www.anthropic.com/research/progress-on-flashprove) | 규칙셋 커밋과 선택적 공개 패턴만 축소 적용했습니다. zk 증명기는 포함하지 않으며, 검증 기록은 SHA-256 해시 커밋입니다. 증명이 보장하지 않는 범위(규칙 준수와 현실 이동의 구분)를 검증 기록에 명시합니다. |
 | [SpannerCG](https://github.com/cloudspannerecosystem/spannercg) | census식 사전 제외, 정확도 티어링, 출력 예산 패턴을 로컬 그래프 탐색에 적용했습니다. Spanner 서비스는 도입하지 않았습니다. |
 
 <a id="evidence-v0110"></a>
-## v0.11.0 영수증 대조와 철회 기록
+## v0.11.0 검증 기록 대조와 철회 기록
 
-다음 표는 [영수증](../test/receipt-binding.test.cjs), [심은 오류](../test/planted-errors.test.cjs), [철회 기록](../test/withdrawal.test.cjs) 회귀 시험의 설계 근거입니다. 외부 프로젝트를 런타임 의존성으로 설치하지 않습니다.
+다음 표는 [검증 기록](../test/receipt-binding.test.cjs), [심은 오류](../test/planted-errors.test.cjs), [철회 기록](../test/withdrawal.test.cjs) 회귀 시험의 설계 근거입니다. 외부 프로젝트를 런타임 의존성으로 설치하지 않습니다.
 
 | 참고 자료 | 이번에 적용한 내용 |
 |---|---|
-| [Lean exports of OpenAI's proofs of weak BSD and related results](https://math.mit.edu/~drew/openai-bsd/) | 검사 대상 파일과 결과물의 SHA-256을 남기고, 검사 기계에서 받은 파일이 읽은 파일과 같은지 먼저 대조하는 절차를 참고했습니다. 영수증에 문서, 판정, 검사 코드의 해시를 묶고 원본으로 다시 검사합니다. 수학 증명이나 Lean 도구는 가져오지 않았습니다. |
+| [Lean exports of OpenAI's proofs of weak BSD and related results](https://math.mit.edu/~drew/openai-bsd/) | 검사 대상 파일과 결과물의 SHA-256을 남기고, 검사 기계에서 받은 파일이 읽은 파일과 같은지 먼저 대조하는 절차를 참고했습니다. 검증 기록에 문서, 판정, 검사 코드의 해시를 묶고 원본으로 다시 검사합니다. 수학 증명이나 Lean 도구는 가져오지 않았습니다. |
 | [Lean exports of OpenAI's proofs of weak BSD and related results](https://math.mit.edu/~drew/openai-bsd/) | 자료 사본에 오류 19종을 심어 검사가 실패할 수 있는지 확인한 방식을 참고했습니다. [심은 오류 시험](cbv.md#planted-errors)의 오류 종류와 대상 파일은 이 프로젝트에서 정했습니다. |
-| [openai/math 변경 이력](https://github.com/openai/math/blob/main/history.md) | 오류가 난 논문을 이유와 함께 철회하고 거기에 기댄 논문도 같은 기록에서 다루는 방식을 참고했습니다. 규칙을 철회하면 기댄 규칙과 영수증을 찾고, 옛 판정은 지우지 않습니다. 논문의 수학 내용은 가져오지 않았습니다. |
+| [openai/math 변경 이력](https://github.com/openai/math/blob/main/history.md) | 오류가 난 논문을 이유와 함께 철회하고 거기에 기댄 논문도 같은 기록에서 다루는 방식을 참고했습니다. 규칙을 철회하면 기댄 규칙과 검증 기록을 찾고, 옛 판정은 지우지 않습니다. 논문의 수학 내용은 가져오지 않았습니다. |
 
 <a id="evidence-v0120"></a>
 ## v0.12.0 수량 가중 계보와 판정 프로파일
@@ -188,8 +188,8 @@ v0.8.0은 아래 두 공개 자료의 **패턴만** 옵트인(opt-in, 기본 꺼
 
 | 참고 자료 | 이번에 적용한 내용 | 제외·한계 |
 |---|---|---|
-| [RFC 8785 (JCS)](https://www.rfc-editor.org/rfc/rfc8785) · [W3C VC Data Integrity 1.0](https://www.w3.org/TR/vc-data-integrity/) · [W3C Data Integrity EdDSA Cryptosuites (`eddsa-jcs-2022`)](https://www.w3.org/TR/vc-di-eddsa/) | UTF-16 코드 단위 키 정렬과 ES2015 숫자 직렬화 기반 RFC 8785 정규화, multibase Base58btc(`z`), `SHA-256(JCS(proofConfig)) \|\| SHA-256(JCS(document))` 해시 구조의 Ed25519 서명·검증을 [signing.cjs](../kits/full/epcis/signing.cjs)에 구현해 DTE·검증 영수증·판정 프로파일에 옵트인으로 연결했습니다. | 원격 DID 해석, JSON-LD RDFC-1.0(`eddsa-rdfc-2022`), 키 폐지 목록(StatusList/CRL) 조회, 원격 HSM/PKI 연동은 구현하지 않았습니다. 검증은 호출자가 전달한 공개키에 대한 오프라인 서명 일치만 확인합니다. |
-| [IETF SCITT Architecture (RFC 9943)](https://www.rfc-editor.org/rfc/rfc9943) · [IETF SCITT Receipts (RFC 9942)](https://www.rfc-editor.org/rfc/rfc9942) | 도메인 분리(`0x00`/`0x01`) SHA-256 append-only 머클 투명성 로그, 포함 영수증, 접두사 일관성 증명 및 선택적 서명 트리 헤드(STH)를 [transparency.cjs](../kits/full/epcis/transparency.cjs)에 오프라인 패턴으로 구현했습니다. | COSE/CBOR 바이너리 인코딩이나 외부 SCITT 투명성 서비스(네트워크 발행·목격자 가십 프로토콜)는 포함하지 않았습니다. |
+| [RFC 8785 (JCS)](https://www.rfc-editor.org/rfc/rfc8785) · [W3C VC Data Integrity 1.0](https://www.w3.org/TR/vc-data-integrity/) · [W3C Data Integrity EdDSA Cryptosuites (`eddsa-jcs-2022`)](https://www.w3.org/TR/vc-di-eddsa/) | UTF-16 코드 단위 키 정렬과 ES2015 숫자 직렬화 기반 RFC 8785 정규화, multibase Base58btc(`z`), `SHA-256(JCS(proofConfig)) \|\| SHA-256(JCS(document))` 해시 구조의 Ed25519 서명·검증을 [signing.cjs](../kits/full/epcis/signing.cjs)에 구현해 DTE·검증 검증 기록·판정 프로파일에 옵트인으로 연결했습니다. | 원격 DID 해석, JSON-LD RDFC-1.0(`eddsa-rdfc-2022`), 키 폐지 목록(StatusList/CRL) 조회, 원격 HSM/PKI 연동은 구현하지 않았습니다. 검증은 호출자가 전달한 공개키에 대한 오프라인 서명 일치만 확인합니다. |
+| [IETF SCITT Architecture (RFC 9943)](https://www.rfc-editor.org/rfc/rfc9943) · [IETF SCITT Receipts (RFC 9942)](https://www.rfc-editor.org/rfc/rfc9942) | 도메인 분리(`0x00`/`0x01`) SHA-256 append-only 머클 투명성 로그, 포함 검증 기록, 접두사 일관성 증명 및 선택적 서명 트리 헤드(STH)를 [transparency.cjs](../kits/full/epcis/transparency.cjs)에 오프라인 패턴으로 구현했습니다. | COSE/CBOR 바이너리 인코딩이나 외부 SCITT 투명성 서비스(네트워크 발행·목격자 가십 프로토콜)는 포함하지 않았습니다. |
 | [IVOA VOUnits (`arXiv:1509.07267`)](https://arxiv.org/abs/1509.07267) · [VOUnits Spec](https://www.ivoa.net/documents/VOUnits/) · [UCUM](https://github.com/ucum-org/ucum) · [QUDT Units](https://github.com/qudt/qudt-public-repo/blob/843d71a798ea18b13fbee69ce8d47da8363b6c8c/src/main/rdf/vocab/unit/VOCAB_QUDT-UNITS-ALL.ttl) | 이미 고정된 QUDT 스냅샷의 112개 `conversionMultiplier`/`conversionOffset`과 Rec 20 폐기(`D` 71건)·삭제 예정(`X` 309건) 목록을 [unit-conversions.json](../kits/full/epcis/cbv/unit-conversions.json)과 [unit-convert.cjs](../kits/full/epcis/cbv/unit-convert.cjs)로 정리하고 `verify-unit-table.py`에서 기계 대조합니다. 동일 차원이면서 물리량이 다른 쌍(`JOU`↔`NU`, `DD`↔`P1`, `HTZ`↔`BQL`)과 아핀 온도 비율 환산은 거부합니다. | 임의의 VOUnits/UCUM 복합식 파서(예: `kg.m-2.s-1` 구문 해석)나 물성 밀도 기반 질량↔부피 환산은 구현하지 않았습니다. |
 | [Poisson-FOCuS (`arXiv:2312.08817`, Dilillo 외)](https://arxiv.org/abs/2312.08817) · [Gaussian-FOCuS (`arXiv:2110.08205`, Romano 외, JMLR 2023)](https://arxiv.org/abs/2110.08205) | 인과형 워밍업 기준선과 2차 로그우도 상한 포락선 가지치기(FOCuS) 패턴을 [sensor-focus.cjs](../kits/full/epcis/sensor-focus.cjs)에 구현해 `sensorTraceAnomaly --method focus-online`와 `benchmark-sensor.cjs`에서 접두사 단조성(420/420 위반 0건)을 확보했습니다. | 포아송 계수 감마선 천체 배경 모델 자체는 이식하지 않았으며, 연속 온도 잔차의 가우시안형 근사와 경보 후 재무장(Page CUSUM)을 사용했습니다. 주기적 제상 모델링은 범위 밖입니다. |
 | [Irregular-Sampling Time-Series Interval Weighting (`arXiv:1304.6616`)](https://arxiv.org/abs/1304.6616) | 불규칙·군집 표본에 사다리꼴 인접 간격 가중치와 Kish 유효 표본 수(`n_eff`)를 적용하는 `--interval-weighted` 통계를 추가해 표본 군집 편향을 노출했습니다. | 갭 내부 미관측 구간의 물리적 복원이나 주파수 영역 스펙트럼 추정은 수행하지 않습니다. |

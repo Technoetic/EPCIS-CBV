@@ -8,7 +8,7 @@
 |---|---|
 | 새 Full DB | [install.sql](../kits/full/install.sql)로 네이티브 파티션과 업무 테이블 14개, 수신·EPCIS 테이블 3개, 감사 테이블 2개를 만듭니다. |
 | 표준 Full v0.1.0 | [이전 스크립트](../kits/full/migrations/from_0_1_0.sql)를 복구한 사본에서 먼저 실행합니다. 수집기와 조회 파일도 같은 버전으로 맞춥니다. |
-| 기본 Full v0.2.0 | [v0.3.0 이전 안내](epcis.md#upgrade)를 따릅니다. |
+| 기본 Full v0.2.0 | [DB 이전 안내](epcis.md#upgrade)를 따릅니다. |
 | 수정한 Full 스키마 | 기존 역할·소유자, 정책, 트리거, 열 이름과 자료형을 비교합니다. 사용자 변경을 보존한 이전 계획을 검토합니다. |
 | 기존 Lite | 스키마 변경은 없습니다. [질의 파일](../kits/lite/sql/queries)만 교체하고 조회 기준을 확인합니다. |
 
@@ -18,14 +18,15 @@
 
 명령 예시는 저장소 루트에서 실행합니다. DB 역할을 만들거나 변경하므로 먼저 격리된 PostgreSQL 17 시험 클러스터에서 설치 관리자 계정으로 검증합니다. 운영 도구와 포트, 인증서는 별도 구성합니다.
 
-```sh
+```text
 createdb pgtrace_demo
 psql -X -v ON_ERROR_STOP=1 -d pgtrace_demo -f kits/full/install.sql
 # 다음 명령은 합성 시험 데이터가 필요한 빈 데모에서만 실행합니다.
 psql -X -v ON_ERROR_STOP=1 -d pgtrace_demo -f kits/full/sql/07_demo_seed.sql
 ```
 
-네이티브 예제의 월별 파티션은 2026년 10월부터 2027년 3월까지 생성됩니다. 현장 달력에 맞춰 미리 만드세요. `pg_partman` 구성은 설치 파일에서 `02_partitions_native.sql` 한 줄을 `02_partitions_partman.sql`로 교체해 별도 시험합니다. 두 경로에 모두 `02_integrity.sql`이 필요합니다.
+<!-- check: d -->
+네이티브 예제의 월별 파티션은 2026년 10월부터 2027년 3월까지 생성됩니다. **그 밖의 날짜는 저장되지 않으므로** 쓰기 전에 현장 달력에 맞춰 미리 만드세요. `pg_partman` 구성은 설치 파일에서 `02_partitions_native.sql` 한 줄을 `02_partitions_partman.sql`로 교체해 별도 시험합니다. 두 경로에 모두 `02_integrity.sql`이 필요합니다.
 
 ### 기존 Full 데이터베이스
 
@@ -34,7 +35,7 @@ psql -X -v ON_ERROR_STOP=1 -d pgtrace_demo -f kits/full/sql/07_demo_seed.sql
 3. 표준 `archive` 스키마의 분리된 월별 파티션까지 수신 기록을 만듭니다. 외부 파일 저장소에만 있는 과거 데이터는 접근할 수 없습니다. 재전송 허용 기간 안의 외부 키는 별도로 대조하고 보관 기록에서 수신 이력을 복구한 뒤 전송을 재개하세요.
 4. 표준 스키마의 이전은 하나의 트랜잭션에서 실행합니다. 테이블 잠금을 획득하는 제한 시간은 10초이며, 전체 이력 검사·색인 생성·기록 적재에는 추가 시간과 저장 공간이 필요합니다. 오류가 발생하면 연결을 종료하고 원인을 정리합니다. 완료 이후 되돌려야 할 때는 백업에서 복구한 뒤 동일 시점의 대기열과 대조합니다.
 
-```sh
+```text
 psql -X -v ON_ERROR_STOP=1 -d pgtrace_restored -f kits/full/migrations/from_0_1_0.sql
 ```
 
@@ -49,6 +50,18 @@ ALTER TABLE master.items VALIDATE CONSTRAINT ck_items_gtin14_check_digit;
 기존 공정의 필수 선행 공정 번호와 요청 당시 종료 시각은 무손실 복원이 어렵습니다. 이전한 공정의 키는 보존하고 해당 키의 재시도는 `IDEMPOTENCY_CONFLICT`로 돌려줍니다. 새 공정은 두 값까지 기록합니다. 앱 역할은 이미 수집된 공정과 측정 내용을 직접 수정할 수 없습니다. 기존 SQL에서 열 순서를 가정한 `SELECT *` 또는 전체 행 복사를 사용했다면 두 열이 추가된 점도 대조하세요.
 
 ## 분할과 회수 범위
+
+공급사 원료를 두 로트로 나눈 뒤 한쪽만 완제품에 넣었다면, 나누기 전 번호로도 출하품을 찾을 수 있어야 합니다. 질문마다 쓰는 조회문이 다릅니다.
+
+| 현장에서 묻는 질문 | 실행 방법 |
+|---|---|
+| 같은 번호를 쓰는 공급사·품목은 무엇인가요? | [후보 목록 q09](../kits/full/sql/queries/q09_lot_candidates.sql)에서 로트 ID를 고릅니다. 모호한 번호로 보류를 실행하면 중단됩니다. |
+| 과거에 장착했던 완제품과 출하처는 어디인가요? | [정방향 q02](../kits/full/sql/queries/q02_forward_recall.sql)로 고객 후보와 분산 범위를 확인합니다. [역방향 q01](../kits/full/sql/queries/q01_backward_genealogy.sql)로 부모 로트를 확인합니다. |
+| 출하 당시와 현재 구성은 어떻게 다른가요? | [시점 비교 q08](../kits/full/sql/queries/q08_shipment_membership.sql)은 과거 노출, 출하 시점, 현재 상태를 나란히 반환합니다. [보류 q03](../kits/full/sql/queries/q03_contain_in_plant_holds.sql)은 현재 공장 안에 남은 대상에만 기록합니다. |
+| 같은 측정 ID에 값이 다르면 어떻게 되나요? | [수집기](../kits/full/edge/edge_store_and_forward.py)가 신규·동일 재전송·충돌 수를 분리합니다. 원본은 보존하고 충돌은 SQLite에 격리합니다. |
+
+<!-- check: d -->
+**조회문은 일련번호로 출하를 연결한 제품을 셉니다.** 로트를 수량으로만 출하했다면 출하 로트 수량까지 함께 확인하세요.
 
 Full의 `parent_lot_id`는 **물리적으로 분할된 원료의 상위 로트**로 해석합니다. 분류 코드나 창고 소속을 나타낸다면 이 전제를 먼저 정리하세요. 분할과 시리얼 배정에는 유효 시각 열이 없어 영구 관계로 봅니다. 여러 입력과 출력을 갖는 혼합에는 아래 변환 이벤트를 씁니다.
 

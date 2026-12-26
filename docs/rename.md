@@ -1,65 +1,123 @@
 # EPCIS & CBV 설치와 이전
 
-v0.12.0 제품명은 [EPCIS & CBV](https://github.com/Technoetic/EPCIS-CBV)입니다. GS1 EPCIS 2.0과 CBV 2.0을 지원하는 Technoetic의 독립 플러그인입니다.
+이 문서는 플러그인을 설치하고, 새 버전으로 올리고, 지우는 방법과 옛 이름 `pg-traceability`에서 옮기는 방법을 설명합니다. 현재 버전은 [v0.14.1](releases/v0.14.1.md)입니다.
 
-**v0.8.0 이하 사용자**는 같은 저장소에서 v0.12.0으로 플러그인을 갱신하세요. 기존 `epcis@epcis-local` ID와 `epcis` 명령은 유지됩니다. 설치 버전을 고정했다면 새 태그를 지정합니다. 새 세션에서 `cbv` 스킬을 선택하거나 새 버전의 루트에서 `node scripts/epcis.cjs cbv demo`를 실행합니다. DB 이전은 필요 없습니다. [일반 사건 검사](epcis.md#scope)와 [선택하는 CBV 검사](cbv.md)의 차이를 확인하세요.
+| 지금 상태 | 볼 곳 |
+|---|---|
+| 처음 설치 | [설치](#hosts) |
+| `epcis`를 이미 설치함 | [새 버전으로 올리기](#update) |
+| 그만 쓰고 싶음 | [지우기](#remove) |
+| `pg-traceability`로 설치함(v0.3.1 이전) | [옛 이름에서 옮기기](#old-name) |
+| 플러그인 없이 명령만 쓰고 싶음 | [CLI](#cli) |
 
-**v0.10.0에서 `--receipt`로 발행한 영수증**은 v0.11.0부터 기본으로 거절됩니다. 원본 문서로 다시 발행하세요. [이전 영수증 다루기](cbv.md#receipt)
+플러그인을 설치하거나 올려도 데이터베이스는 바뀌지 않습니다.
 
-v0.9.0부터 CBV 검사를 사용하는 수집 경로에서 측정 유형과 단위 차원이 충돌하면 거부될 수 있습니다. 먼저 `node scripts/epcis.cjs cbv validate --profile compatible --file input.json`으로 기존 메시지의 `UnitMismatch`를 확인하세요. 센서 분석에서 공백을 넘던 창은 제외되며 기록 시점 조회의 보고서에는 관련 누락 근거가 표시됩니다.
+<a id="hosts"></a>
 
-**v0.3.1 이전 설치**에서 다음 항목은 v0.4.0에 바뀌었습니다.
+## 설치
 
-| 항목 | v0.3.1까지 | v0.4.0부터 |
-|---|---|---|
-| 설치 ID | `pg-traceability` | `epcis` |
-| Codex와 Claude Code 선택자 | `pg-traceability@pg-traceability-local` | `epcis@epcis-local` |
-| 사건 추적 스킬 | `epcis` | `epcis` |
-| 제조 스키마 점검 스킬 | `pg-traceability` | `traceability` |
-| 명령 예시 | `node scripts/pg-trace.cjs epcis demo` | `node scripts/epcis.cjs demo` |
-
-## 저장소와 설치
-
-현재 저장소는 `Technoetic/EPCIS-CBV`입니다. 이전 주소 `Technoetic/epcis`와 `Technoetic/pg-traceability`는 새 주소로 연결됩니다. 기존 복제본의 폴더 이름과 `epcis@epcis-local`은 그대로 사용하세요.
-
-`git remote -v`로 원격 저장소를 확인합니다. `origin`이 Technoetic의 이전 주소일 때만 다음 명령을 사용하세요. 개인 포크의 `origin`은 변경하지 마세요.
-
-```sh
-git remote set-url origin https://github.com/Technoetic/EPCIS-CBV.git
-git fetch origin --tags
-```
-
-`pg-traceability` ID로 설치한 경우 호스트에서 새 플러그인을 한 번 등록합니다. 기존 설치를 그대로 갱신하면 새 ID가 자동으로 적용되지 않을 수 있습니다. 새 버전을 확인한 뒤 이전 등록을 정리하세요. 아래는 사용자 범위에서 설치한 경우입니다.
-
-### Codex
-
-```sh
-codex plugin marketplace add Technoetic/EPCIS-CBV@v0.14.1
-codex plugin add epcis@epcis-local
-codex plugin list
-```
-
-새 세션에서 `$epcis:cbv`로 어휘 검사, `$epcis:epcis`로 R7 실습을 실행해 보세요. 이전 설치도 있는 경우 `codex plugin remove pg-traceability@pg-traceability-local`을 실행합니다. 이전 전용 마켓플레이스에 더 사용할 항목이 없으면 `codex plugin marketplace remove pg-traceability-local`로 정리할 수 있습니다.
+사용자 계정 전체에 설치하는 명령입니다. 설치한 뒤에는 **새 세션**을 열어야 스킬이 보입니다.
 
 ### Claude Code
 
-```sh
+```text
 claude plugin marketplace add Technoetic/EPCIS-CBV
 claude plugin install epcis@epcis-local
 claude plugin list
 ```
 
-`/epcis:cbv`로 발신·수신 규칙을 비교합니다. `/epcis:epcis`로 사건 이력을 추적하고 `/epcis:traceability`로 제조 스키마를 점검합니다. 기존 설치가 있으면 설치했던 범위에서 `claude plugin uninstall pg-traceability@pg-traceability-local`로 정리합니다.
+`/epcis:cbv`는 어휘 검사, `/epcis:epcis`는 이력 추적, `/epcis:traceability`는 데이터베이스 점검입니다.
+
+### Codex
+
+```text
+codex plugin marketplace add Technoetic/EPCIS-CBV@v0.14.1
+codex plugin add epcis@epcis-local
+codex plugin list
+```
+
+스킬 이름은 `$epcis:cbv`, `$epcis:epcis`, `$epcis:traceability`입니다.
 
 ### Antigravity CLI
 
-새 [ZIP](https://github.com/Technoetic/EPCIS-CBV/releases/download/v0.12.0/epcis-0.12.0.zip)을 풀고 플러그인 루트에서 `agy plugin install .`과 `agy plugin list`를 실행합니다. 이전 ID가 함께 보이면 `agy plugin disable pg-traceability`로 비활성화합니다.
+[epcis-0.14.1.zip](https://github.com/Technoetic/EPCIS-CBV/releases/download/v0.14.1/epcis-0.14.1.zip)을 풀고 그 폴더에서 실행합니다. 저장소를 복제한 폴더도 됩니다.
+
+```text
+agy plugin install .
+agy plugin list
+```
+
+<a id="update"></a>
+
+## 새 버전으로 올리기
+
+[버전별로 달라진 점](whats-new.md)에서 결과가 달라지는 항목을 먼저 확인하세요. 올린 뒤 새 세션을 엽니다.
+
+**Claude Code**
+
+```text
+claude plugin marketplace update epcis-local
+claude plugin update epcis@epcis-local
+```
+
+**Codex**는 등록할 때 적은 버전 번호에 묶여 있습니다. 목록을 지우고 새 번호로 다시 등록합니다.
+
+```text
+codex plugin marketplace remove epcis-local
+codex plugin marketplace add Technoetic/EPCIS-CBV@v0.14.1
+codex plugin add epcis@epcis-local
+```
+
+**Antigravity CLI**는 새 ZIP을 새 폴더에 풀고 `agy plugin install .`을 다시 실행합니다. 이미 설치돼 있어 거절되면 앱을 닫고 다시 시도하세요.
+
+**저장소를 복제해 쓴다면** 새 태그를 받아 옮깁니다. 직접 고친 파일이 있으면 먼저 보관하세요.
+
+```text
+git fetch origin --tags
+git checkout v0.14.1
+```
+
+### 옛 버전에서 올릴 때 달라지는 결과
+
+- **v0.12.0**에서 저장한 `weightedBlastRadius` 결과와 판정은 원본으로 다시 계산하세요. 포장을 원료 이동으로 잘못 계산한 버전입니다.
+- **v0.10.0**에서 `--receipt`로 만든 검증 기록(receipt)은 기본으로 거절됩니다. 원본 문서로 다시 발행하세요. [이전 검증 기록 다루기](cbv.md#receipt)
+- **v0.8.0 이하**에서 올리면 CBV 검사가 측정 유형과 맞지 않는 단위를 거부할 수 있습니다. 먼저 `cbv validate --profile compatible`로 기존 파일의 `UnitMismatch`를 확인하세요.
+
+<a id="remove"></a>
+
+## 지우기
+
+플러그인을 지운 뒤, 설치 출처로 등록한 목록(마켓플레이스)도 지웁니다.
+
+**Claude Code**
+
+```text
+claude plugin uninstall epcis@epcis-local
+claude plugin marketplace remove epcis-local
+```
+
+프로젝트 범위로 설치했다면 그 폴더에서 첫 명령에 `--scope project`를 붙입니다.
+
+**Codex**
+
+```text
+codex plugin remove epcis@epcis-local
+codex plugin marketplace remove epcis-local
+```
+
+**Antigravity CLI**는 다음 명령으로 끕니다. 지우는 명령은 설치된 버전의 `agy plugin --help`에서 확인하세요.
+
+```text
+agy plugin disable epcis
+```
+
+`npm install --global .`로 짧은 명령을 등록했다면 `npm uninstall --global epcis`로 뺍니다. 프로젝트에 복사한 키트와 데이터베이스는 남습니다. 복사한 파일의 목록은 그 프로젝트의 `.pg-traceability/manifest.json`에 있습니다.
 
 <a id="cli"></a>
 
 ## CLI
 
-저장소 또는 ZIP 루트에서 Node.js 22.16 이상으로 실행합니다. 호스트 플러그인 설치와 셸 명령 등록은 별개입니다.
+플러그인을 등록하지 않아도 저장소나 ZIP을 푼 폴더에서 Node.js 22.16 이상으로 실행할 수 있습니다.
 
 ```sh
 node scripts/epcis.cjs --version
@@ -68,18 +126,54 @@ node scripts/epcis.cjs demo
 node scripts/epcis.cjs check --project kits/full --profile full --fail-on-finding
 ```
 
-셸에서 짧은 `epcis` 명령을 쓰려면 이 루트에서 `npm install --global .`을 실행할 수 있습니다. 로컬 폴더를 참조하므로 폴더를 유지하고 npm의 전역 실행 경로가 PATH에 있는지 확인합니다. 같은 이름의 기존 명령이 있는 경우에는 위의 Node.js 실행 방법을 사용하세요. 공개 npm 레지스트리에서 동명의 패키지를 받을 필요가 없습니다.
+짧은 `epcis` 명령을 쓰려면 이 폴더에서 `npm install --global .`을 실행합니다. 폴더를 가리키는 연결만 만들므로 폴더를 지우지 마세요. 공개 npm 저장소에는 이 도구를 올리지 않았습니다. `npm install epcis`로 받지 마세요.
 
-```sh
+```text
 epcis --version
-epcis cbv demo
 epcis demo
-epcis trace --file kits/full/examples/epcis/r7.json --root https://id.gs1.org/01/09520123456795/10/R7
 ```
 
-## 호환성
+<a id="old-name"></a>
 
-- 기존 `scripts/pg-trace.cjs` 진입점과 `scripts/install.cjs --skill pg-traceability` 인자를 계속 처리합니다. 새 자동화에는 `scripts/epcis.cjs`와 `--skill traceability`를 사용하세요.
-- 기존 검증 도구의 `pg-traceability/…` JSON 스키마 식별자, `.pg-traceability/manifest.json`, `PGTRACE_*` 환경 변수와 공장별 SQL 인터페이스는 유지합니다.
-- Full v0.3.x·v0.4.0과 Lite는 개명을 위한 DB 변경이 없습니다. 독립 복사한 Full 키트는 사용자 수정 사항과 `kits/full/epcis/` 코드와 `kits/full/examples/cbv/` 예제를 비교해 필요한 파일만 갱신합니다. v0.1.0·v0.2.0은 [버전별 DB 이전 안내](epcis.md#upgrade)를 따릅니다.
-- 이전 버전을 재현하려면 [v0.3.1](https://github.com/Technoetic/EPCIS-CBV/releases/tag/v0.3.1)을 별도 폴더에 풉니다. 설치 ID 전환으로 DB를 다시 초기화할 필요가 없습니다.
+## 옛 이름 `pg-traceability`에서 옮기기
+
+v0.4.0에서 이름이 바뀌었습니다.
+
+| 항목 | v0.3.1까지 | v0.4.0부터 |
+|---|---|---|
+| 설치 ID | `pg-traceability` | `epcis` |
+| Codex와 Claude Code 선택자 | `pg-traceability@pg-traceability-local` | `epcis@epcis-local` |
+| 제조 스키마 점검 스킬 | `pg-traceability` | `traceability` |
+| 명령 예시 | `node scripts/pg-trace.cjs epcis demo` | `node scripts/epcis.cjs demo` |
+
+옛 ID를 갱신해도 새 ID로 바뀌지 않습니다. [새로 설치](#hosts)하고 동작을 확인한 뒤 옛 등록을 지우세요.
+
+| 호스트 | 옛 등록 지우기 |
+|---|---|
+| Claude Code | `claude plugin uninstall pg-traceability@pg-traceability-local` |
+| Codex | `codex plugin remove pg-traceability@pg-traceability-local`, 다른 플러그인이 없으면 `codex plugin marketplace remove pg-traceability-local` |
+| Antigravity CLI | `agy plugin disable pg-traceability` |
+
+### 복제한 저장소의 주소
+
+옛 주소 `Technoetic/epcis`와 `Technoetic/pg-traceability`는 새 주소로 연결됩니다. `git remote -v`로 확인해 `origin`이 옛 주소일 때만 바꿉니다. 개인 포크의 `origin`은 바꾸지 마세요.
+
+```text
+git remote set-url origin https://github.com/Technoetic/EPCIS-CBV.git
+git fetch origin --tags
+```
+
+### 출력에 옛 이름이 남아 있는 이유
+
+이미 저장된 결과와 자동화가 깨지지 않도록 다음 이름은 바꾸지 않았습니다. 잘못 설치된 것이 아닙니다.
+
+| 남아 있는 이름 | 어디에 보이나 |
+|---|---|
+| `pg-traceability/epcis/2.0` 같은 값 | `validate`의 `profile`, `check`와 `scaffold`의 `schema` |
+| `.pg-traceability/manifest.json` | 키트를 복사한 프로젝트 폴더 |
+| `PGTRACE_…` 환경 변수 | 로컬 HTTP와 데이터베이스 시험 |
+| `scripts/pg-trace.cjs`, `--skill pg-traceability` | 옛 명령을 쓰는 자동화. 새로 만들 때는 `scripts/epcis.cjs`와 `--skill traceability`를 쓰세요. |
+
+### 데이터베이스
+
+Full v0.3.x 이후와 Lite는 이름 변경 때문에 할 일이 없습니다. Full v0.1.0과 v0.2.0은 [버전별 DB 이전 안내](epcis.md#upgrade)를 따릅니다. 프로젝트에 복사해 고친 키트는 새 폴더에 다시 복사해 차이를 비교한 뒤 필요한 파일만 옮기세요.
