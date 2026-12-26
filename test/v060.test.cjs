@@ -77,7 +77,8 @@ test('Digital Link translator round-trips all 16 EPCIS identifier schemes', () =
     assert.equal(out.checkDigit, 'not-present-in-urn');
     const back = dl.toUrn(link, { gcpLength: gcp });
     assert.equal(back.urn, urn, link);
-    assert.equal(back.checkDigit, 'valid');
+    // Asset, component and consignment numbers have no check digit to be valid.
+    assert.equal(back.checkDigit, /^urn:epc:id:(?:giai|cpi|ginc):/.test(urn) ? 'none-in-this-key' : 'valid', urn);
     assert.equal(dl.toUrn(out.digitalLink, { gcpLength: gcp }).urn, urn);
     const info = dl.inspectIdentifier(link, { gcpLength: gcp });
     assert.equal(info.ok, true);
@@ -109,9 +110,17 @@ test('Digital Link translator rejects bad check digits, unsupported schemes and 
     e => e.code === 'UnsupportedScheme');
   assert.throws(() => dl.toDigitalLink('urn:epc:id:sgtin:12345.1234567.1'),
     e => e.code === 'InvalidIdentifier');
-  assert.throws(() => dl.toUrn('https://example.org/00/012345666638689852', { gcpLength: 6 }),
-    e => e.code === 'UnsupportedDomain');
-  assert.throws(() => dl.toUrn('https://id.gs1.org/00/012345666638689852?foo=1', { gcpLength: 6 }),
+  // Digital Links on other domains and with a query are read. The result
+  // names what is not part of the identifier.
+  for (const [value, dropped] of [
+    ['https://example.org/00/012345666638689852', [{ part: 'domain', value: 'example.org' }]],
+    ['https://id.gs1.org/00/012345666638689852?foo=1', [{ part: 'query', value: 'foo=1' }]],
+  ]) {
+    const out = dl.toUrn(value, { gcpLength: 6 });
+    assert.equal(out.urn, 'urn:epc:id:sscc:123456.06663868985');
+    assert.deepEqual(out.dropped, dropped);
+  }
+  assert.throws(() => dl.toUrn('https://example.org/page', { gcpLength: 6 }),
     e => e.code === 'UnsupportedDomain');
   assert.equal(dl.validCheckDigit('012345666638689852'), true);
   assert.equal(dl.validCheckDigit('012345666638689853'), false);
