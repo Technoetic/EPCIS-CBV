@@ -118,7 +118,7 @@ test('weighted lineage keeps budget, depth and census discipline', () => {
   assert.equal(excluded.counts.censusExcluded, 1);
   assert.ok(!excluded.affected.some(x => x.id === serial(1001)));
   // The unweighted contract is untouched by the weighted layer.
-  assert.equal(blastRadius([d], { root: lot('A') }).schema, 'epcis/blast-radius/1.0');
+  assert.equal(blastRadius([d], { root: lot('A') }).schema, 'epcis/blast-radius/2.0');
 });
 
 test('profiles declare every decision and reject partial declarations', () => {
@@ -194,6 +194,7 @@ test('CLI keeps historical packing neighbors separate from material shares and f
   const file = path.join(dir, 'events.json');
   const judgmentFile = path.join(dir, 'judgment.json');
   const pallet = 'urn:epc:id:sscc:0614141.1234567890';
+  const palletKey = 'https://id.gs1.org/00/106141412345678908';
   const sibling = serial(2002);
   const d = commingled();
   const run = (name, args = []) => JSON.parse(execFileSync(process.execPath,
@@ -204,10 +205,10 @@ test('CLI keeps historical packing neighbors separate from material shares and f
   const packing = (type, action, children) => event({ type, action, parentID: pallet, childEPCs: children });
   for (const [add, expectedPhysical] of [
     [null, []],
-    [packing('AggregationEvent', 'ADD', [serial(1001)]), [pallet]],
-    [packing('AggregationEvent', 'ADD', [sibling]), [pallet, sibling]],
-    [packing('AggregationEvent', 'DELETE', [serial(1001), sibling]), [pallet, sibling]],
-    [packing('AssociationEvent', 'OBSERVE', [serial(1001), serial(2003)]), [pallet, sibling]],
+    [packing('AggregationEvent', 'ADD', [serial(1001)]), [palletKey]],
+    [packing('AggregationEvent', 'ADD', [sibling]), [palletKey, sibling]],
+    [packing('AggregationEvent', 'DELETE', [serial(1001), sibling]), [palletKey, sibling]],
+    [packing('AssociationEvent', 'OBSERVE', [serial(1001), serial(2003)]), [palletKey, sibling]],
   ]) {
     if (add) events.push(add);
     fs.writeFileSync(file, JSON.stringify(d));

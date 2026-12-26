@@ -68,7 +68,8 @@ function lotNumbers(ev) {
  * brings what was put into it at that same moment.
  *
  * processes   Map id -> { id, transformationID, events, inputs, outputs, contents }
- *             contents: things that went in only because their container did
+ *             contents: things that went in only because their container did;
+ *             container is the input, membership says where they were in it
  * memberships [{ container, member, kind, serial, quantity, uom, from, to, addedBy, removedBy }]
  *             kind is packed (AggregationEvent) or attached (AssociationEvent);
  *             the period is [from, to) in microseconds, to is null while open;
@@ -93,13 +94,16 @@ function read(events, options = {}) {
   const note = id => { if (id) { named.add(id); seen.add(keyOf(id)); } };
   const push = (map, key, value) => { if (!map.has(key)) map.set(key, []); map.get(key).push(value); };
 
-  // Everything inside a container right now, through any depth.
+  // Everything inside a container right now, through any depth. A serial is one
+  // thing, but two cases on one pallet can each hold an amount of the same lot.
   function contents(container) {
-    const found = new Map(), queue = [container];
+    const visited = new Set([container]), found = [], queue = [container];
     for (const at of queue) {
       for (const m of live.get(at)?.values() || []) {
-        if (found.has(m.member) || m.member === container) continue;
-        found.set(m.member, m);
+        if (m.serial && visited.has(m.member)) continue;
+        found.push(m);
+        if (!m.serial) continue;
+        visited.add(m.member);
         queue.push(m.member);
       }
     }
@@ -175,9 +179,9 @@ function read(events, options = {}) {
       p.inputs.push(...inputs.map(stamp));
       p.outputs.push(...things(ev, 'output').map(stamp));
       for (const input of inputs) {
-        for (const m of contents(input.key).values()) {
+        for (const m of contents(input.key)) {
           p.contents.push({ key: m.member, id: m.member, serial: m.serial, quantity: m.quantity, uom: m.uom,
-            eventID: ev.eventID, time, container: input.key, addedBy: m.addedBy });
+            eventID: ev.eventID, time, container: input.key, addedBy: m.addedBy, membership: m });
         }
       }
     } else if ((ev.type === 'AggregationEvent' || ev.type === 'AssociationEvent') && ev.parentID && ev.action !== 'OBSERVE') {
