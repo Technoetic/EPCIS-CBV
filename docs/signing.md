@@ -1,0 +1,163 @@
+# 서명, 투명성 로그, 식별자 가리기
+
+거래처에 넘긴 파일이 그대로인지, 누가 보냈는지 확인할 때 씁니다. 모두 선택 기능이고 인터넷 연결 없이 동작합니다. 어휘 검사나 출하 추적에는 필요하지 않습니다.
+
+| 하려는 일 | 쓰는 것 |
+|---|---|
+| 보낸 파일이 바뀌지 않았음을 확인하게 하기 | [서명](#sign) |
+| 기록을 나중에 끼워 넣거나 지우지 않았음을 보이기 | [투명성 로그](#log) |
+| 로트·일련번호를 숨긴 채 사건만 넘기기 | [가리기](#mask) |
+
+명령은 플러그인 루트에서 실행합니다. **Windows PowerShell 5.1에서는 `>` 대신 [Out-File로 저장](results.md#save)하세요.** 예제의 `did:web:example.org`는 여러분 회사의 식별자로 바꿉니다.
+
+<a id="keys"></a>
+## 1. 키 만들기
+
+Node.js만 있으면 됩니다. 다음 한 줄은 PowerShell과 sh에서 그대로 동작합니다. 저장소 밖의 `my-keys` 폴더에 파일 두 개를 만들고, 같은 이름의 파일이 있으면 덮어쓰지 않고 멈춥니다.
+
+```sh
+node -e "const c=require('node:crypto'),f=require('node:fs'),d='../my-keys/',k=c.generateKeyPairSync('ed25519');f.mkdirSync(d,{recursive:true});f.writeFileSync(d+'signing-key.pem',k.privateKey.export({type:'pkcs8',format:'pem'}),{flag:'wx',mode:0o600});f.writeFileSync(d+'signing-key.pub.pem',k.publicKey.export({type:'spki',format:'pem'}),{flag:'wx'})"
+```
+
+| 파일 | 다루는 법 |
+|---|---|
+| `signing-key.pem` (개인키) | **아무에게도 주지 않습니다.** 이 파일을 가진 사람은 여러분 이름으로 서명할 수 있습니다. 저장소, 메신저, 공유 폴더에 올리지 마세요. Windows에서는 폴더의 접근 권한을 담당자로 제한합니다. |
+| `signing-key.pub.pem` (공개키) | 확인할 사람에게 줍니다. 받는 쪽이 진짜 여러분의 키인지 알 수 있도록 파일을 보낸 메일이 아닌 다른 길(전화, 계약서, 회사 웹사이트)로 한 번 더 확인하게 하세요. |
+
+키는 Ed25519이고 PEM과 JWK 형식을 읽습니다. 개인키를 잃어버렸거나 새어 나갔다면 새 키를 만들고 거래처에 옛 공개키를 쓰지 말라고 알리세요. 이 도구에는 키 폐지 목록이 없습니다.
+
+<a id="sign"></a>
+## 2. 서명하기
+
+`--verification-method`에는 어떤 키로 서명했는지 가리키는 주소를 적습니다. 회사 식별자 뒤에 `#키이름`을 붙이는 방식이 보통입니다.
+
+```sh
+node scripts/epcis.cjs dte wrap --file kits/full/examples/epcis/r7.json --id https://example.org/credentials/dte-r7 --issuer did:web:example.org --issuer-name "Example Org" --valid-from 2026-12-26T00:00:00Z --valid-until 2036-12-26T00:00:00Z --sign-key ../my-keys/signing-key.pem --verification-method did:web:example.org#key-1 > dte.json
+node scripts/epcis.cjs contracts signArtifact --file kits/full/examples/epcis/r7.json --sign-key ../my-keys/signing-key.pem --verification-method did:web:example.org#key-1 > r7-signed.json
+node scripts/epcis.cjs contracts validationReceipt --file kits/full/examples/epcis/r7.json --sign-key ../my-keys/signing-key.pem --verification-method did:web:example.org#key-1 > receipt-signed.json
+node scripts/epcis.cjs contracts judgmentProfile --file kits/full/examples/epcis/r7.json --root https://id.gs1.org/01/09520123456795/10/R7 --profile strict --sign-key ../my-keys/signing-key.pem --verification-method did:web:example.org#key-1 > judgment-signed.json
+```
+
+| 명령 | 서명하는 것 |
+|---|---|
+| `dte wrap` | 사건 문서를 UNTP DTE(W3C 검증 가능한 증명서) 봉투에 담아 서명합니다. 발행자와 유효 기간이 함께 들어갑니다. 거래처에 보낼 때 씁니다. |
+| `contracts signArtifact` | 임의의 JSON 파일 하나에 서명을 붙입니다. |
+| `contracts validationReceipt` | [검증 기록(receipt)](cbv.md#receipt)에 서명합니다. `cbv validate --receipt`는 서명 옵션을 받지 않습니다. |
+| `contracts judgmentProfile` | [영향 범위 판정](cbv.md#weighted-lineage)에 서명합니다. |
+
+서명 시각은 기본으로 지금이며 `--created`로 바꿀 수 있습니다. 용도는 `--proof-purpose`로 적고 기본은 `assertionMethod`입니다. 서명 시각은 서명한 사람이 적은 값입니다. 제3자가 확인한 시각이 아닙니다.
+
+<a id="verify"></a>
+## 3. 서명 확인하기
+
+받은 쪽은 공개키를 `--verify-key`로 줍니다. 주지 않으면 서명을 확인하지 않습니다.
+
+```sh
+node scripts/epcis.cjs dte verify --file dte.json --source kits/full/examples/epcis/r7.json --verify-key ../my-keys/signing-key.pub.pem
+node scripts/epcis.cjs contracts verifyArtifact --file r7-signed.json --verify-key ../my-keys/signing-key.pub.pem
+node scripts/epcis.cjs contracts verifyReceipt --receipt receipt-signed.json --file kits/full/examples/epcis/r7.json --verify-key ../my-keys/signing-key.pub.pem
+node scripts/epcis.cjs contracts judgmentStaleness --judgment judgment-signed.json --file kits/full/examples/epcis/r7.json --verify-key ../my-keys/signing-key.pub.pem
+```
+
+<!-- check: x -->
+**누구의 키인지는 여러분이 말해야 합니다.** 서명이 맞다는 것은 그 공개키의 짝으로 서명했다는 뜻일 뿐입니다. `--key-owner`에 그 키의 주인을 적으면 봉투의 발행자와 같은지까지 확인합니다. 자동화에서는 `--require-authenticated`를 함께 쓰세요. 하나라도 부족하면 종료 코드 2로 끝납니다.
+
+<!-- check: x -->
+```sh
+node scripts/epcis.cjs dte verify --file dte.json --source kits/full/examples/epcis/r7.json --verify-key ../my-keys/signing-key.pub.pem --key-owner did:web:example.org --require-authenticated
+node scripts/epcis.cjs dte verify --file dte.json --verify-key ../my-keys/signing-key.pub.pem --key-owner did:web:example.org --at 2040-01-01T00:00:00Z  # 종료 코드 2
+```
+
+둘째 명령은 유효 기간이 지난 시각을 기준으로 확인한 예입니다. `--at`을 빼면 지금 시각을 씁니다.
+
+<!-- check: x -->
+| 결과 필드 | 값 | 뜻 |
+|---|---|---|
+| `signature` | `verified` / `invalid` / `not-checked` / `absent` | 준 공개키와 맞음 / 맞지 않음 / 키를 주지 않아 확인 안 함 / 서명이 없음 |
+| `validity` | `current` / `expired` / `not-yet-valid` / `not-stated` | 유효 기간 안 / 지남 / 아직 시작 전 / 기간이 적혀 있지 않음 |
+| `signer` | `matches-issuer` / `differs-from-issuer` / `not-stated-by-caller` | 키의 주인이 발행자와 같음 / 다름 / `--key-owner`를 주지 않음 |
+| `content` | 원본과의 대조 결과 | `--source`나 `--file`로 원본을 줬을 때 확인합니다. |
+| `authenticated` | `true` / `false` | 서명이 맞고, 유효 기간 안이고(기간이 없으면 알림을 남김), 키의 주인이 발행자와 같을 때만 `true`입니다. |
+
+<!-- check: x -->
+| 상황 | `reason` | 종료 코드 |
+|---|---|---:|
+| 서명은 맞는데 `--key-owner`를 주지 않음 | `KEY_OWNER_NOT_STATED` | 0, 검토 필요 |
+| 키의 주인과 발행자가 다름 | `SIGNER_NOT_ISSUER` | 2 |
+| 서명이 맞지 않거나 기간이 지남 | `errors`에 표시 | 2 |
+| 서명은 있는데 키를 주지 않음 | 확인하지 않았다고 표시 | 0, 검토 필요 |
+
+<a id="proves-not"></a>
+### 서명이 증명하지 않는 것
+
+- 기록된 이동이 실제로 일어났는지. 거짓 기록에도 서명할 수 있습니다.
+- 그 키가 정말 그 회사 것인지. 이 도구는 DID 문서나 폐지 목록을 인터넷에서 찾지 않습니다.
+- 적힌 시각에 서명했는지, 규정에서 말하는 전자서명에 해당하는지, GS1 표준에 맞는지.
+
+<a id="log"></a>
+## 4. 투명성 로그
+
+파일을 차례로 쌓아 두면 나중에 하나를 바꾸거나 빼거나 끼워 넣었을 때 드러나는 목록입니다. 목록 전체를 대표하는 값(`rootHash`)이 하나 나옵니다. IETF의 SCITT에서 쓰는 머클 트리 방식을 로컬 파일로 만들었고, 외부 서비스에 등록하지 않습니다.
+
+```sh
+node scripts/epcis.cjs contracts transparencyLog --file receipt-signed.json --file judgment-signed.json --sign-key ../my-keys/signing-key.pem --verification-method did:web:example.org#key-1 > log-1.json
+node scripts/epcis.cjs contracts transparencyLog --existing-log log-1.json --file dte.json --sign-key ../my-keys/signing-key.pem --verification-method did:web:example.org#key-1 > log-2.json
+node scripts/epcis.cjs contracts transparencyReceipt --log log-2.json --index 2 > inclusion.json
+node scripts/epcis.cjs contracts transparencyConsistency --log log-2.json --old-size 2 > consistency.json
+node scripts/epcis.cjs contracts verifyTransparency --entry dte.json --receipt inclusion.json --verify-key ../my-keys/signing-key.pub.pem
+```
+
+| 줄 | 하는 일 |
+|---|---|
+| 1 | 파일 두 개로 로그를 시작합니다. |
+| 2 | 기존 로그에 하나를 더해 새 파일로 저장합니다. 옛 파일은 그대로 둡니다. |
+| 3 | 번호가 2인 항목(0부터 세므로 세 번째)이 로그에 들어 있다는 증명을 만듭니다. |
+| 4 | 항목이 2개였을 때의 로그가 지금 로그의 앞부분 그대로라는 증명을 만듭니다. |
+| 5 | 받은 쪽이 파일과 증명, 여러분의 공개키로 확인합니다. |
+
+옛 로그가 이어졌는지 확인할 때는 전에 따로 적어 둔 `rootHash`를 씁니다. 증명 파일 안의 값을 다시 옮겨 적으면 아무것도 확인하지 못합니다.
+
+```text
+node scripts/epcis.cjs contracts verifyTransparency --consistency consistency.json --old-size 2 --old-root <전에 적어 둔 값> --new-size 3 --new-root <지금 받은 값>
+```
+
+<!-- check: x -->
+**대표값을 어디서 얻었는지가 중요합니다.** 로그를 만든 사람은 다른 내용으로 로그를 통째로 새로 만들 수 있습니다. 그래서 결과는 둘을 나눠 보여 줍니다. `inclusion`은 계산이 맞는지, `trusted`는 대표값 자체를 믿을 근거가 있는지입니다. 근거는 여러분이 준 공개키로 확인한 서명, 또는 따로 받아 둔 값입니다. 둘 다 없으면 `valid: false`, `UNANCHORED_ROOT`, 종료 코드 3입니다.
+
+<!-- check: x -->
+```text
+node scripts/epcis.cjs contracts verifyTransparency --entry dte.json --receipt inclusion.json --root <따로 받아 둔 rootHash> --tree-size 3
+```
+
+<!-- check: x -->
+거래처와 `rootHash`를 정해진 날마다 주고받아 두면 한쪽이 몰래 로그를 바꿀 수 없습니다. 로그의 시각 가운데 서명으로 보호되는 것은 `treeHeadTimestamp`입니다.
+
+<a id="mask"></a>
+## 5. 식별자를 가려서 넘기기
+
+<!-- check: x -->
+`dte mask`는 로트, 일련번호, 장소, 거래 번호, 확장 필드처럼 회사 정보가 될 수 있는 값을 해시로 바꾸거나 지웁니다. 사건 종류, 표준 업무 단계와 상태, 시각, 수량과 단위, 센서 측정 종류와 값은 남습니다. 결과의 `masking`에 남긴 것, 바꾼 것, 지운 것의 경로와 건수가 나옵니다. **시각과 수량도 회사 정보라면 이 기능만으로는 부족합니다.**
+
+일련번호는 규칙이 뻔해서 그냥 해시하면 번호를 하나씩 넣어 보는 방법으로 알아낼 수 있습니다. 그래서 비밀값을 섞습니다.
+
+<!-- check: x -->
+```sh
+node scripts/epcis.cjs dte secret --out ../my-keys/mask-secret.txt
+node scripts/epcis.cjs dte mask --file kits/full/examples/epcis/r7.json --secret-file ../my-keys/mask-secret.txt > masked.json
+node scripts/epcis.cjs dte prove --masked masked.json --original kits/full/examples/epcis/r7.json --secret-file ../my-keys/mask-secret.txt
+```
+
+<!-- check: x -->
+| 가진 것 | 할 수 있는 일 | 할 수 없는 일 |
+|---|---|---|
+| 가린 파일만 | 사건의 순서, 종류, 시각, 수량을 봅니다. 같은 물건이 여러 사건에 나오는 것은 압니다. | 어느 로트인지 알아내거나 짐작한 번호가 맞는지 시험하기 |
+| 가린 파일과 비밀값 | 자기가 아는 번호가 들어 있는지 `dte prove`로 확인합니다. | 모르는 번호를 되돌려 읽기. 다만 짐작한 번호는 하나씩 시험할 수 있습니다. |
+
+- 비밀값은 개인키처럼 보관합니다. 잃어버리면 새 원본으로 다시 가려야 합니다.
+- 비밀값을 받은 사람은 가린 번호를 시험할 수 있으므로 **거래처마다 다른 비밀값**을 만드세요. 같은 비밀값으로 가린 파일끼리는 같은 물건을 서로 이어 볼 수 있습니다.
+- 당사자를 해시 대신 공개해도 되는 식별자로 바꾸려면 `--party-map 내-대응표.json`을 줍니다. `{"<장소나 회사 주소>": "did:web:example.com"}` 형식입니다.
+
+<!-- check: x -->
+`--allow-guessable`을 주면 비밀값 없이 옛 방식으로 가립니다. 짐작으로 알아낼 수 있다는 경고가 결과에 남습니다. `cbv validate --receipt --mask`와 `contracts validationReceipt --mask`에도 같은 규칙이 적용됩니다.
+
+쓰는 표준과 구현 근거는 [참고문헌](references.md#evidence-v0140)에 있습니다.
