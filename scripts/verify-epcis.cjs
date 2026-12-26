@@ -226,7 +226,8 @@ async function verifyHttp(config, checks) {
     assert.match(proceed.errors[1].detail, /eventList\[2\]/);
     assert.equal((await submit(mixed, 'proceed')).counts.replayed, 1);
     const view = trace(history([await store.query({})]), root);
-    assert.deepEqual(view.counts, { produced: 2, shipped: 1, received: 1, nonConformant: 1 });
+    assert.deepEqual(view.counts, { produced: 2, producedLots: 0, shipped: 1, shippedLots: 0,
+      received: 1, receivedLots: 0, nonConformant: 1 });
     assert.deepEqual(view.packaging, [{ parent: p, members: [] }]);
     checks.push('full.34_epcis_http_rollback_proceed_and_recall');
   } finally {
