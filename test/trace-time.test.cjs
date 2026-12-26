@@ -44,7 +44,7 @@ const unpack = (at, parentID, children = []) => event('AggregationEvent', at,
 const scan = (at, bizStep, things, more = {}) => event('ObjectEvent', at,
   { action: 'OBSERVE', bizStep, ...split(things, 'epcList', 'quantityList'), ...more });
 
-const doc = events => ({ '@context': 'https://ref.gs1.org/standards/epcis/epcis-context.jsonld', type: 'EPCISDocument',
+const doc = events => ({ '@context': ['https://ref.gs1.org/standards/epcis/epcis-context.jsonld', { ext: 'https://example.com/epcis#' }], type: 'EPCISDocument',
   schemaVersion: '2.0', creationDate: '2026-12-20T00:00:00Z', epcisBody: { eventList: events } });
 const run = (events, root = RAW) => trace(history([doc(events)]), root);
 const blast = (events, root = RAW) => blastRadius([doc(events)], { root });
@@ -267,6 +267,49 @@ test('a container with unknown contents matters only while affected goods can be
   const drum = [scan('3', 'receiving', [PALLET]), make('4', [PALLET], [unit(30)])];
   assert.equal(alerts(run([...drum, made, gone])).includes('UNKNOWN_INPUT_CONTENTS'), false);
   assert.equal(alerts(run([made, make('7', [PALLET], [unit(30)])])).includes('UNKNOWN_INPUT_CONTENTS'), true);
+});
+
+test('goods that arrived can go on from that place, unless a later scan shows where they went', () => {
+  const at = (n, door = '') => ({ readPoint: { id: 'https://id.gs1.org/414/' + ['', '9521234000013', '9521234000020', '9521234000037'][n] + door } });
+  const hall = n => ({ bizLocation: at(n).readPoint });
+  // The raw lot came in full and was used in full, so only its products can be anywhere.
+  const all = [scan('1', 'receiving', [amount(RAW, 5, 'KGM')], at(1)), make('2', [some(RAW)], [unit(1)], at(1)),
+    scan('3', 'shipping', [unit(1)], at(1)), scan('4', 'receiving', [unit(1)], at(2, '/254/A'))];
+  const asks = (...rest) => alerts(run([...all, ...rest]));
+  const pallet = (where, step = 'shipping') => scan('6', step, [PALLET], where);
+  // A pallet of unknown contents leaves the warehouse where the product arrived, by any of its doors.
+  assert.deepEqual(asks(pallet(at(2, '/254/B'))), ['NO_KNOWN_CONTENTS']);
+  assert.deepEqual(asks(pallet(at(2), OWN)), ['NO_KNOWN_CONTENTS']);
+  assert.deepEqual(asks(pallet({})), ['NO_KNOWN_CONTENTS']); // nobody says from where
+  // Another door with a number of its own, which some event names together with the hall.
+  const linked = [scan('4', 'receiving', [unit(8)], { ...at(2), ...hall(2) }), scan('5', 'storing', [unit(8)], { ...at(3), ...hall(2) })];
+  assert.deepEqual(asks(...linked, pallet(at(3))), ['NO_KNOWN_CONTENTS']);
+  // Quiet: it leaves another site, it arrives, or the product is seen going on, used or ended.
+  for (const quiet of [[pallet(at(1))], [pallet(at(3))], [pallet(at(2), 'receiving')], [pallet(at(2)), scan('7', 'shipping', [unit(1)], at(2))],
+    [pallet(at(2)), scan('7', 'receiving', [unit(1)], at(3))], [pallet(at(2)), make('7', [unit(1)], [unit(2)], at(2)), scan('8', 'shipping', [unit(2)], at(2))],
+    [pallet(at(2)), scan('7', 'destroying', [unit(1)], { action: 'DELETE' })]]) {
+    const out = run([...all, ...quiet]);
+    assert.deepEqual([alerts(out), notices(out).includes('NO_KNOWN_CONTENTS')], [[], true]);
+  }
+
+  // It is loaded there or on its way again, and no scan says that it left or arrived.
+  assert.deepEqual(asks(scan('6', 'loading', [unit(1)], at(2))), ['PREPARED_NOT_SHIPPED']);
+  assert.deepEqual(asks(scan('6', 'transporting', [unit(1)], at(2))), ['POSSIBLE_SHIPMENT']);
+  for (const next of ['departing', 'receiving']) assert.deepEqual(asks(scan('6', 'loading', [unit(1)], at(2)), scan('7', next, [unit(1)], at(3))), []);
+  // A private step after the arrival is a notice: the list of arrivals says where the product is.
+  const own = run([...all, scan('6', OWN, [unit(1)], at(2))]);
+  assert.deepEqual([alerts(own), notices(own).includes('UNKNOWN_BUSINESS_STEP')], [[], true]);
+
+  // The warehouse sends goods on by lot and amount. The serial can be one of them only if it is there.
+  const lotOf1 = item(0) + '/10/B7', packed = scan('2:30', 'commissioning', [unit(1)], { action: 'ADD', ilmd: { 'ext:lotNumber': 'B7' } });
+  const some2 = where => run([...all.slice(0, 2), packed, ...all.slice(2), scan('6', 'shipping', [amount(lotOf1, 2)], where)]);
+  assert.deepEqual(alerts(some2(at(2))), ['LOT_SHIPMENT_MAY_INCLUDE_SERIAL']);
+  assert.deepEqual([alerts(some2(at(1))), alerts(some2({}))], [[], []]);
+
+  // The same for amounts: 100 arrived and 60 of them went on, or all of them.
+  const lots = [all[0], make('2', [some(RAW)], [amount(LOT, 100)], at(1)), scan('3', 'shipping', [amount(LOT, 100)], at(1)), scan('4', 'receiving', [amount(LOT, 100)], at(2))];
+  const onward = (n, where) => alerts(run([...lots, scan('5', 'shipping', [amount(LOT, n)], at(2)), pallet(where)]));
+  assert.deepEqual([onward(60, at(2)), onward(60, at(1)), onward(100, at(2))], [['NO_KNOWN_CONTENTS'], [], []]);
 });
 
 test('a lot on two lines of one list is one amount, and the database asks for one line', async () => {
