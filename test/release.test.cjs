@@ -19,7 +19,7 @@ const quiet = { log() {}, wait: 0, pause: 0 };
 // 'after' (the change is made, the answer is lost) or nothing. compare is how COMMIT stands to the last change
 // of package.json on main, and onMain is the version there.
 function fake({ fault = () => {}, conclusion = 'success', jobs = ['success', 'success'], status = 'completed', compare = 'ahead', onMain = release.version } = {}) {
-  const hub = { fault, releases: [], refs: {}, tags: {}, files: {}, writes: [], next: 1,
+  const hub = { fault, compare, onMain, releases: [], refs: {}, tags: {}, files: {}, writes: [], next: 1,
     runs: [{ id: 5, run_number: 5, head_sha: COMMIT, event: 'push', head_branch: 'main', status, conclusion }] };
   const reply = (code, body) => ({ code, body });
   const byId = id => hub.releases.find(r => r.id === Number(id));
@@ -50,9 +50,9 @@ function fake({ fault = () => {}, conclusion = 'success', jobs = ['success', 'su
       hub.releases = hub.releases.filter(r => r !== byId(id));
       return reply(204);
     }],
-    ['GET', /^\/contents\/package\.json\?ref=main$/, () => reply(200, { content: Buffer.from(JSON.stringify({ version: onMain })).toString('base64') })],
+    ['GET', /^\/contents\/package\.json\?ref=main$/, () => reply(200, { content: Buffer.from(JSON.stringify({ version: hub.onMain })).toString('base64') })],
     ['GET', /^\/commits\?sha=main&path=package\.json&per_page=1$/, () => reply(200, [{ sha: 'e'.repeat(40) }])],
-    ['GET', /^\/compare\/e{40}\.\.\.[0-9a-f]{40}$/, () => reply(200, { status: compare })],
+    ['GET', /^\/compare\/e{40}\.\.\.[0-9a-f]{40}$/, () => reply(200, { status: hub.compare })],
     ['GET', /^\/git\/ref\/tags\/(.+)$/, ([tag]) => reply(hub.refs[tag] ? 200 : 404, { object: hub.refs[tag] })],
     ['GET', /^\/git\/tags\/(.+)$/, ([sha]) => reply(200, hub.tags[sha])],
     ['POST', /^\/git\/tags$/, (_, { message, tagger, object }) => {
@@ -329,6 +329,22 @@ test('a draft that changed while it was being signed is not published', async ()
   assert.deepEqual(alone.writes, []);
 });
 
+test('a version that is reverted on main while its files are being signed is not published', async () => {
+  for (const change of [{ onMain: '9.8.6' }, { onMain: '9.9.0' }, { compare: 'behind' }, { compare: 'diverged' }]) {
+    const hub = fake();
+    let drafted;
+    hub.attested = async () => { drafted = hub.writes.length; Object.assign(hub, change); };
+    await assert.rejects(hub.publish(), /package\.json on main .* has moved on/);
+    assert.deepEqual([hub.refs, hub.tags, hub.writes.length], [{}, {}, drafted], 'nothing is written after signing');
+    assert.deepEqual(hub.releases.map(r => [r.draft, r.assets.length]), [[true, files.length]]);
+  }
+  // main moves on without touching package.json: published as before.
+  const other = fake({ compare: 'identical' });
+  other.attested = async () => { other.compare = 'ahead'; };
+  await other.publish();
+  assertPublished(other);
+});
+
 test('every file is checked with the documented command, and a refusal is final after a few tries', async () => {
   const seen = [];
   await requireAttestations('out', '9.8.7', COMMIT, 'o/r', { run: (...call) => { seen.push(call); }, pause: 0 });
@@ -432,6 +448,42 @@ test('the trial notices a step that is switched off, whichever way it is written
   for (const fine of [text.replace(/\n/g, '\r\n'), change(sign, '      # why\n\n      - name: Sign the files\n'),
     change('4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2', 'a'.repeat(40) + ' # v5.0.0'),
     change('      id-token: write', '      # a comment\n      id-token: write')]) assert.match(signingStep(fine), /^attest-build-provenance@/);
+});
+
+test('the trial notices any other action, checkout or order in the job that publishes', () => {
+  const text = fs.readFileSync(path.join(__dirname, '../.github/workflows/release.yml'), 'utf8').replace(/\r\n/g, '\n');
+  const [head, job] = text.split(/(?<=\n)(?=  publish:\n)/);
+  const [front, ...steps] = job.replace(/^\s*(?:#.*)?\n/gm, '').trimEnd().split(/\n(?=      - )/);
+  assert.equal(steps.length, 6);
+  const build = list => [head + front, ...list].join('\n') + '\n';
+  assert.match(signingStep(build(steps)), /^attest-build-provenance@/);
+  const [checkout, node, , , sign] = steps;
+  const hash = 'a'.repeat(40);
+  const script = `      - uses: actions/github-script@${hash} # v8.0.0\n        with:\n          script: github.rest.repos.updateRelease({ draft: false })`;
+  const without = index => steps.filter((_, i) => i !== index);
+  const put = (index, ...more) => steps.toSpliced(index, 0, ...more);
+  const instead = (index, from, to) => { assert.ok(steps[index].includes(from), from); return steps.with(index, steps[index].replace(from, () => to)); };
+  const refused = {
+    'a second checkout': put(4, checkout), 'a second signature': put(5, sign), 'no checkout': without(0), 'no setup-node': without(1),
+    'an action of somebody else': put(2, `      - uses: someone/tool@${hash} # v1.0.0`), 'an action without a hash': put(2, '      - uses: actions/cache@v4'),
+    'an action of this repository': put(2, '      - uses: ./.github/actions/sign'), 'a container': put(2, '      - uses: docker://alpine:3'),
+    'setup-node before the checkout': [node, checkout, ...steps.slice(2)],
+    'the draft before the build': [checkout, node, steps[3], steps[2], ...steps.slice(4)],
+    'published before the signature': [...steps.slice(0, 4), steps[5], sign],
+    'a checkout of another ref': instead(0, 'persist-credentials: false', 'persist-credentials: false\n          ref: topic'),
+    'a checkout of another repository': instead(0, 'persist-credentials: false', 'repository: someone/copy\n          persist-credentials: false'),
+    'a checkout that keeps its token': instead(0, 'persist-credentials: false', 'persist-credentials: true'),
+    'a checkout with settings in braces': instead(0, 'with:\n          persist-credentials: false', 'with: { ref: topic }'),
+    'setup-node with another server': instead(1, 'node-version: "22"', 'node-version: "22"\n          mirror: https://example.org/node'),
+    'a tag in place of a hash': steps.with(0, checkout.replace(/@.*/, '@v7')),
+    'another action in place of the signature': instead(4, 'actions/attest-build-provenance', 'actions/attest-nothing'),
+    'a command with the name of the action': steps.with(4, '      - run: uses attest-build-provenance'),
+  };
+  for (let index = 0; index <= steps.length; index++) refused[`github-script at place ${index}`] = put(index, script);
+  for (const [name, list] of Object.entries(refused)) assert.throws(() => signingStep(build(list)), /^Error: release\.yml must .* in that order: ./, name);
+  const newer = build(steps).replace(/@[0-9a-f]{40} # v[\d.]+/g, `@${hash} # v9.0.0`);
+  assert.equal(signingStep(newer), `attest-build-provenance@${hash} # v9.0.0`);
+  for (const list of [instead(1, '"22"', "'24.x' # the newest LTS"), instead(0, 'with:', 'with: # nothing else'), steps.with(0, checkout + '\n          # why\n')]) signingStep(build(list));
 });
 
 test('a draft that differs from what was sent is not published', async () => {
