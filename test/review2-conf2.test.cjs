@@ -159,3 +159,101 @@ test('T03: sound settings and settings of other programs stay quiet', () => {
     assert.deepEqual([report.verdict, report.summary.notChecked], ['pass', 0], `${label}: ${told(report)}`);
   }
 });
+
+const quiet = (rows) => {
+  for (const [label, files] of Object.entries(rows)) {
+    const report = add(files);
+    assert.equal(report.verdict, 'pass', `${label}: ${told(report)}`);
+  }
+};
+
+test('sound test files, encrypted secrets, CI services and SQLite buffers do not fail the check', () => {
+  const plant = 'CREATE TABLE expected (plant_id int, n int);\n';
+  quiet({
+    pgTAP: { 'tests/sql/rls_test.sql': `BEGIN;\nSELECT plan(1);\n${plant}ROLLBACK;\n` },
+    'session lock': { 'tests/seed.sql': 'SELECT pg_advisory_lock(7);\n' },
+    'fixture that switches the protection off': { 'test/fixtures/open.sql': 'ALTER TABLE mes.serialized_units DISABLE ROW LEVEL SECURITY;\n' },
+    SealedSecret: { 'k8s/sealed.yaml': 'kind: SealedSecret\nmetadata:\n  name: postgres-auth\nspec:\n  encryptedData:\n    password: AgBy3i4OJSWK+PiTySYZZA9rO43cGDEq0Xv8e\n' },
+    'GitLab service': { '.gitlab-ci.yml': 'test:\n  services:\n    - postgres:17\n  variables:\n    POSTGRES_PASSWORD: runner\n' },
+    'Compose for tests': { 'docker-compose.test.yml': 'services:\n  db:\n    image: postgres:17\n    environment:\n      POSTGRES_PASSWORD: test\n' },
+    'SQLite buffer': { 'edge/buffer_schema.sql': 'CREATE TABLE IF NOT EXISTS outbox (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  plant_id INTEGER NOT NULL\n);\n' },
+  });
+  assert.ok(add({ 'tests/sql/a.sql': plant }).notJudged.includes('tests/sql/a.sql'));
+  assert.match(control(add({ '.gitlab-ci.yml': 'variables:\n  POSTGRES_PASSWORD: runner\n' }), 'T15').evidence.join(), /1 password\(s\) in test or example files not reported: \.gitlab-ci\.yml/);
+});
+
+test('the same words outside of these files are still reported', () => {
+  const plant = 'CREATE TABLE mes.expected (plant_id int, n int);\n';
+  for (const [id, label, files] of [
+    ['T11', 'an install script includes the test folder', { 'tests/seed.sql': 'SELECT pg_advisory_lock(7);\n', 'db/install.sql': '\\ir ../tests/seed.sql\n' }],
+    ['T16', 'SQL outside of the test folder', { 'sql/rls_test.sql': plant }],
+    ['T16', 'AUTOINCREMENT in a comment', { 'sql/99_a.sql': `-- id INTEGER PRIMARY KEY AUTOINCREMENT\n${plant}` }],
+    ['T16', 'AUTOINCREMENT next to a table of PostgreSQL', { 'sql/99_a.sql': `CREATE TABLE x (id INTEGER PRIMARY KEY AUTOINCREMENT);\n${plant}` }],
+    ['T15', 'readable text below encryptedData', { 'k8s/s.yaml': `metadata:\n  name: postgres\nencryptedData:\n  password: ${PW}\n` }],
+    ['T15', 'a plain Secret', { 'k8s/s.yaml': `kind: Secret\nmetadata:\n  name: postgres\nstringData:\n  password: ${PW}\n` }],
+    ['T15', 'Compose of a leak test station', { 'docker-compose.leak-test.yml': `services:\n  db:\n    image: postgres:17\n    environment:\n      POSTGRES_PASSWORD: ${PW}\n` }],
+  ]) {
+    const report = add(files);
+    assert.equal(control(report, id).status, 'fail', `${label}: ${told(report)}`);
+  }
+});
+
+test('hidden characters: quiet where a script or an emoji needs them, reported elsewhere', () => {
+  for (const [label, text] of Object.entries({
+    'woman mechanic': '"\u{1F469}\u200d\u{1F527}"',
+    'with a skin colour': '"\u{1F469}\u{1F3FD}\u200d\u{1F527}"',
+    'heart on fire': '"\u2764\ufe0f\u200d\u{1F525}"',
+    Thai: '"\u0e01\u0e32\u0e23\u200b\u0e15\u0e34\u0e14"',
+    Arabic: '"\u200f\u062a\u062a\u0628\u0639\u200f"',
+    Hebrew: '"\u05d0\u05d1\u200e 12"',
+    Persian: '"\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645"',
+    Hindi: '"\u0915\u094d\u200d\u0937"',
+  })) assert.deepEqual(scanHiddenUnicode(text, 'a.ts'), [], label);
+  for (const [label, text, point] of [
+    ['override', 'SELECT \u202e1;', 'U+202E'],
+    ['override in Arabic', '"\u062a\u202e\u062a"', 'U+202E'],
+    ['isolate', '/* \u2066 */', 'U+2066'],
+    ['inside a name', 'plant\u200bid', 'U+200B'],
+    ['inside a name, Thai behind it', 'plant\u200bid -- \u0e01\u0e32\u0e23', 'U+200B'],
+    ['inside a name, Arabic behind it', 'plant\u200eid -- \u062a', 'U+200E'],
+    ['joiner without an emoji', 'user\u200d = 1', 'U+200D'],
+    ['between Korean words', '\uacf5\uc7a5\u200b\ucf54\ub4dc', 'U+200B'],
+    ['byte order mark inside', 'a\ufeffb', 'U+FEFF'],
+  ]) {
+    const found = scanHiddenUnicode(text, 'a.sql');
+    assert.deepEqual(found.map((f) => f.codePoint), [point], label);
+    assert.match(found[0].message, /delete it/);
+  }
+});
+
+test('tables that other frameworks create make the result incomplete', () => {
+  const rails = (call) => ({ 'db/migrate/20261201_scrap.rb': `class Scrap < ActiveRecord::Migration[7.1]\n  def change\n    ${call} do |t|\n      t.integer :plant_id\n    end\n  end\nend\n` });
+  const models = (name) => ({ 'app/models.py': `class Scrap(Base):\n    __tablename__ = "${name}"\n    plant_id: Mapped[int]\nBase.metadata.create_all(engine)\n` });
+  const entity = (options) => ({ 'src/scrap.entity.ts': `import { Entity } from 'typeorm';\n@Entity(${options})\nexport class Scrap { plant_id: number; }\n` });
+  const drizzle = (name) => ({ 'src/schema.ts': `export const x = pgTable('${name}', { plantId: integer('plant_id') });\n` });
+  for (const [label, files] of Object.entries({
+    Rails: rails('create_table "mes.scrap"'),
+    'Rails, symbol': rails('create_table :scrap'),
+    'Rails, name from a variable': rails('create_table name'),
+    SQLAlchemy: models('scrap'),
+    'SQLAlchemy, models elsewhere': { 'app/init.py': 'await conn.run_sync(Base.metadata.create_all)\n' },
+    Laravel: { 'database/migrations/1.php': "<?php\nSchema::create('scrap', function (Blueprint $t) { $t->integer('plant_id'); });\n" },
+    GORM: { 'cmd/main.go': 'package main\nfunc f(db *gorm.DB) { db.AutoMigrate(&Scrap{}) }\n' },
+    TypeORM: entity(''),
+    'TypeORM, same name in another schema': entity("{ name: 'serialized_units', schema: 'hr' }"),
+    Drizzle: drizzle('scrap'),
+    JPA: { 'src/Scrap.java': 'import jakarta.persistence.*;\n@Entity\n@Table(name = "scrap")\npublic class Scrap {}\n' },
+  })) {
+    const report = add(files);
+    assert.equal(report.verdict, 'incomplete', label);
+    assert.ok(report.incompleteReasons.some((r) => r.startsWith('tables defined in program code') && r.includes(Object.keys(files)[0])), label);
+  }
+  quiet({
+    'classes for tables of the kit': models('serialized_units'),
+    'TypeORM for a table of the kit': entity("{ name: 'serialized_units', schema: 'mes' }"),
+    'Drizzle for a table of the kit': drizzle('serialized_units'),
+    'JPA for a table of the kit': { 'src/Unit.java': 'import jakarta.persistence.*;\n@Entity\n@Table(name = "serialized_units", schema = "mes")\npublic class Unit {}\n' },
+    'Rails, only in a comment': { 'db/x.rb': '# create_table "scrap"\n' },
+    'another Entity': { 'src/a.ts': '@Entity()\nexport class Scrap {}\n' },
+  });
+});

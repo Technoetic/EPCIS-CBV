@@ -101,7 +101,7 @@ function formatCheckReport(report) {
     if (report.notOpenedCount > 20) lines.push(`  and ${report.notOpenedCount - 20} more`);
   }
   if (report.notJudged.length) {
-    lines.push('Program files taken for tests or examples, so not judged:');
+    lines.push('Files taken for tests, examples or SQLite, so not judged:');
     for (const f of report.notJudged.slice(0, 50)) lines.push(`  ${f}`);
     if (report.notJudged.length > 50) lines.push(`  and ${report.notJudged.length - 50} more (--json lists all)`);
   }
