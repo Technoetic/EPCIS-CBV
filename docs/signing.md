@@ -75,8 +75,8 @@ node scripts/epcis.cjs dte verify --file dte.json --verify-key ../my-keys/signin
 | `signer` | `matches-issuer` / `differs-from-issuer` | 키의 주인이 발행자와 같음 / 다름 |
 | | `matches-key-owner` / `differs-from-key-owner` | 발행자가 적혀 있지 않은 파일에서, 서명에 적힌 키가 말한 주인의 것임 / 아님 |
 | | `not-stated-by-caller` / `not-established` | `--key-owner`를 주지 않음 / 서명이 맞지 않아 말할 수 없음 |
-| `content` | `matches` / `differs` / `partial` / `not-checked` | `--source`나 `--file`로 준 원본과 같음 / 다름 / 일부만 확인함(v0.10.0 검증 기록) / 원본을 주지 않음 |
-| `authenticated` | `true` / `false` | 서명이 맞고, 유효 기간 안이고(기간이 없으면 알림을 남김), 키의 주인이 발행자와 같을 때만 `true`입니다. |
+| `content` | `matches` / `differs` / `partial` / `not-checked` | `--source`나 `--file`로 준 원본과 같음 / 다름 / 일부만 확인함(원본 사건이 봉투에 다 들어 있지 않거나 v0.10.0 검증 기록) / 원본을 주지 않음. 확장 필드의 이름이 같아도 접두사(`ext` 등)가 가리키는 주소가 다르면 `differs`입니다. |
+| `authenticated` | `true` / `false` | 서명이 맞고, 유효 기간 안이고(기간이 없으면 알림을 남김), 키의 주인이 발행자와 같을 때만 `true`입니다. 아래 표의 `CONTEXT_ADDED_AFTER_SIGNING`이나 `CREDENTIAL_STATUS_NOT_CHECKED`가 있으면 `false`입니다. |
 
 | 상황 | `reason` | 종료 코드 |
 |---|---|---:|
@@ -84,9 +84,19 @@ node scripts/epcis.cjs dte verify --file dte.json --verify-key ../my-keys/signin
 | 키의 주인과 발행자가 다름 | `SIGNER_NOT_ISSUER` | 2 |
 | 서명이 맞지 않거나 기간이 지남 | `errors`에 표시 | 2 |
 | 서명은 있는데 키를 주지 않음 | `SIGNATURE_NOT_CHECKED` | 0, 검토 필요 |
+| 서명한 뒤에 누군가 `@context`를 덧붙임 | `CONTEXT_ADDED_AFTER_SIGNING` | 0, 검토 필요 |
+| 폐지 목록 주소(`credentialStatus`)가 있는데 확인하지 않음 | `CREDENTIAL_STATUS_NOT_CHECKED` | 0, 검토 필요 |
 | 검증 기록에 적힌 판정이 불합격 | `RECORDED_VERDICT_FAILED` | 0, 검토 필요 |
 | 판정에 적힌 숫자가 원본으로 다시 계산한 값과 다름 | `JUDGMENT_CONTENTS_DIFFER` | 2 |
 | 서명을 확인하지 못한 판정을 다시 계산하지도 못함 | `JUDGMENT_NOT_RECALCULATED` | 검토 필요, 코드는 `status`를 따름 |
+
+`KEY_OWNER_NOT_STATED`, `SIGNATURE_NOT_CHECKED`, `CONTEXT_ADDED_AFTER_SIGNING`, `CREDENTIAL_STATUS_NOT_CHECKED`가 나오면 `authenticated`가 `false`이므로 `--require-authenticated`를 주면 종료 코드 2입니다. `RECORDED_VERDICT_FAILED`는 서명이 아니라 기록에 적힌 판정을 말하므로 `authenticated`를 바꾸지 않습니다.
+
+**덧붙은 `@context`.** `@context`는 필드 이름이 무엇을 뜻하는지 정합니다. W3C 규칙은 서명한 목록 뒤에 다른 것이 붙어도 서명을 맞는 것으로 봅니다. 그래서 `signature`는 `verified`이지만, 덧붙은 부분은 서명한 사람의 말이 아니므로 파일 전체를 믿지 않습니다. 보낸 쪽에서 원래 파일을 다시 받으세요.
+
+**폐지된 증명서.** 발행자는 이미 보낸 증명서를 `credentialStatus`에 적힌 목록에서 취소합니다. 이 도구는 인터넷에 연결하지 않으므로 그 목록을 보지 않고, 주소(`address`), 번호(`index`), 용도(`purpose`)만 알려 줍니다. 목록에서 폐지되지 않았음을 직접 확인했다면 `dte verify`나 `contracts verifyArtifact`에 `--status-checked`를 붙입니다. 확인했다는 말은 `notices`의 `CREDENTIAL_STATUS_STATED_BY_CALLER`로 남습니다.
+
+증명서에 이 도구가 뜻을 살피지 않은 항목이 더 있으면 `notices`의 `FIELDS_NOT_EVALUATED`에 이름이 나옵니다. 예를 들어 `termsOfUse`나 발행자가 직접 만든 `revoked`입니다. 이 알림은 `authenticated`를 바꾸지 않으니 내용을 직접 읽으세요.
 
 `verifyReceipt`의 `valid`는 기록이 고쳐지지 않았고 준 자료와 맞는다는 뜻입니다. **문서가 검사에 합격했다는 뜻이 아닙니다.** 합격 여부는 `verdict.valid`에 있습니다.
 
@@ -96,7 +106,8 @@ node scripts/epcis.cjs dte verify --file dte.json --verify-key ../my-keys/signin
 ### 서명이 증명하지 않는 것
 
 - 기록된 이동이 실제로 일어났는지. 거짓 기록에도 서명할 수 있습니다.
-- 그 키가 정말 그 회사 것인지. 이 도구는 DID 문서나 폐지 목록을 인터넷에서 찾지 않습니다.
+- 그 키가 정말 그 회사 것인지. 이 도구는 DID 문서를 인터넷에서 찾지 않습니다.
+- 증명서가 그 뒤에 폐지되지 않았는지. 폐지 목록 주소가 있으면 알려 주기만 합니다.
 - 적힌 시각에 서명했는지, 규정에서 말하는 전자서명에 해당하는지, GS1 표준에 맞는지.
 
 <a id="log"></a>
@@ -151,7 +162,7 @@ node scripts/epcis.cjs contracts verifyTransparency --entry dte.json --receipt i
 <a id="mask"></a>
 ## 5. 식별자를 가려서 넘기기
 
-`dte mask`는 로트, 일련번호, 장소, 거래 번호, 확장 필드처럼 회사 정보가 될 수 있는 값을 해시로 바꾸거나 지웁니다. 사건 종류, 표준 업무 단계와 상태, 시각, 수량과 단위, 센서 측정 종류와 값은 남습니다. 위도·경도처럼 위치를 알려 주는 측정값은 지웁니다. 결과의 `masking`에 남긴 것, 바꾼 것, 지운 것의 경로와 건수가 나옵니다. **시각과 수량도 회사 정보라면 이 기능만으로는 부족합니다.**
+`dte mask`는 로트, 일련번호, 장소, 거래 번호, 확장 필드처럼 회사 정보가 될 수 있는 값을 해시로 바꾸거나 지웁니다. 사건 종류, 표준 업무 단계와 상태, 시각, 수량과 단위는 남습니다. 센서값은 온도나 무게처럼 표준 목록에 있는 측정 종류일 때만 남습니다. 직접 정한 측정 종류의 값과 단위, 위도·경도·고도처럼 위치를 알려 주는 값, 어느 축인지 적지 않은 각도(`Angle`)는 지웁니다. 결과의 `masking`에 남긴 것, 바꾼 것, 지운 것의 경로와 건수가 나옵니다. **시각과 수량도 회사 정보라면 이 기능만으로는 부족합니다.**
 
 일련번호는 규칙이 뻔해서 그냥 해시하면 번호를 하나씩 넣어 보는 방법으로 알아낼 수 있습니다. 그래서 비밀값을 섞습니다.
 

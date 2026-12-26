@@ -34,6 +34,11 @@ function output(value) {
   console.log(JSON.stringify(value, null, 2));
 }
 
+// A file that somebody has to read back with this tool later.
+function outputFile(value, what) {
+  console.log(receiptText(value, what, 'use fewer documents at a time'));
+}
+
 // A report that can miss something: one line on stderr, and exit 2 if asked.
 function outputReview(report, opts) {
   output(report);
@@ -54,12 +59,25 @@ function outputLog(make) {
   reviewLine(report);
 }
 
-function readFiles(files, min = 1, max = 16) {
+function readFiles(files, min = 1, max = 16, read = readJSON) {
   check(!Array.isArray(files) || max === 1 || files.length <= max, 'file', files?.length + ' documents, this tool reads up to ' + max +
     ' at once. Merge small ones (up to 1,000 events each) or leave out what is outside the time window or the lot in question', 'TooLarge');
   check(Array.isArray(files) && files.length >= min && files.length <= max, 'file',
     min === max ? `supply exactly ${min} document` : `supply ${min}..${max} documents`, 'InvalidInput');
-  return files.map(file => ({ file, doc: readJSON(file) }));
+  return files.map(file => ({ file, doc: read(file) }));
+}
+
+// dte wrap repeats its documents with more around them, so an envelope can be
+// larger than a document may be.
+function readDocumentOrEnvelope(file) {
+  try { return readJSON(file); }
+  catch (e) {
+    if (e.code !== 'TooLarge') throw e;
+    let doc = null;
+    try { doc = readReceipt(file); } catch { /* the first answer is the right one */ }
+    if (doc?.credentialSubject === undefined) throw e;
+    return doc;
+  }
 }
 
 function parseArgs(args, { values = [], bools = [], repeat = [] } = {}) {
@@ -233,17 +251,18 @@ function runDte(args) {
       ...(opts['budget-milestones'] ? { budgetMilestones: true } : {}),
       ...signingOptions(opts),
     });
-    output(credential);
+    outputFile(credential, 'envelope');
     return;
   }
   if (sub === 'verify') {
     const { opts, reps } = parseArgs(rest, accepted('dte', sub));
     check(opts.file, 'file', 'supply --file <credential.json>', 'InvalidInput');
-    const credential = readJSON(opts.file);
+    const credential = readReceipt(opts.file);
     const sourceDocs = reps.source && reps.source.length ? readFiles(reps.source).map(x => x.doc) : undefined;
     const report = verifyDte(credential, { ...(sourceDocs ? { documents: sourceDocs } : {}),
       ...(opts.envelope ? { envelope: 'source-advisory' } : {}),
       ...(opts['budget-milestones'] ? { budgetMilestones: true } : {}),
+      ...(opts['status-checked'] ? { statusChecked: true } : {}),
       ...verifyKeyOptions(opts) });
     output(report);
     reviewLine(report.advisory || report);
@@ -260,25 +279,24 @@ function runDte(args) {
   }
   if (sub === 'mask') {
     const { opts, reps } = parseArgs(rest, accepted('dte', sub));
-    const files = reps.file || [];
-    const docs = readFiles(files).map(x => x.doc);
+    const docs = readFiles(reps.file || [], 1, 16, readDocumentOrEnvelope).map(x => x.doc);
     const partyMap = opts['party-map'] ? readJSON(opts['party-map']) : {};
     check(partyMap && typeof partyMap === 'object' && !Array.isArray(partyMap), 'party-map',
       'expected a JSON object mapping identifier URI to DID', 'InvalidInput');
     const masked = maskEvents(docs, { partyMap, ...maskOptions(opts),
       ...(opts.envelope ? { envelope: 'source-advisory' } : {}),
       ...(opts['budget-milestones'] ? { budgetMilestones: true } : {}) });
-    output(masked);
+    outputFile(masked, 'masked file');
     reviewLine(masked.advisory || masked);
     return;
   }
   if (sub === 'prove') {
     const { opts, reps } = parseArgs(rest, accepted('dte', sub));
     check(opts.masked, 'masked', 'supply --masked <masked.json>', 'InvalidInput');
-    const masked = readJSON(opts.masked);
+    const masked = readReceipt(opts.masked);
     const candidates = reps.uri && reps.uri.length
       ? reps.uri
-      : readFiles(reps.original || []).map(x => x.doc);
+      : readFiles(reps.original || [], 1, 16, readDocumentOrEnvelope).map(x => x.doc);
     const result = verifyConnectivity(masked, candidates, maskOptions(opts));
     output(result);
     if (!result.linked) process.exitCode = 2;
@@ -346,7 +364,7 @@ function runContracts(args) {
     check(opts.file, 'file', 'supply --file <artifact.json>', 'InvalidInput');
     check(opts['sign-key'], 'sign-key', 'supply --sign-key <key.pem|jwk>', 'InvalidInput');
     const artifact = readReceipt(opts.file);
-    output(signDataIntegrity(artifact, signingOptions(opts)));
+    outputFile(signDataIntegrity(artifact, signingOptions(opts)), 'signed file');
     return;
   }
   if (name === 'verifyArtifact') {
@@ -354,7 +372,7 @@ function runContracts(args) {
     check(opts.file, 'file', 'supply --file <signed.json>', 'InvalidInput');
     check(opts['verify-key'], 'verify-key', 'supply --verify-key <pub.pem|jwk>', 'InvalidInput');
     const artifact = readReceipt(opts.file);
-    const result = verifyArtifact(artifact, verifyKeyOptions(opts));
+    const result = verifyArtifact(artifact, { ...verifyKeyOptions(opts), ...(opts['status-checked'] ? { statusChecked: true } : {}) });
     output(result);
     reviewLine(result);
     process.exitCode = trustExitCode(result, opts['require-authenticated']);
@@ -541,7 +559,7 @@ function runContracts(args) {
     const { opts, reps } = parseArgs(rest, accepted('contracts', name));
     check(opts.judgment, 'judgment', 'supply --judgment <judgment.json>', 'InvalidInput');
     const documents = reps.file ? readFiles(reps.file).map(x => x.doc) : undefined;
-    const result = checkJudgment(readJSON(opts.judgment),
+    const result = checkJudgment(readReceipt(opts.judgment),
       { ...(documents ? { documents } : {}), maskOptions: maskOptions(opts), ...verifyKeyOptions(opts) });
     output(result);
     reviewLine(result);

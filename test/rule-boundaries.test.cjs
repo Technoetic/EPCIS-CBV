@@ -7,7 +7,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { review } = require('../kits/full/epcis/cbv/review.cjs');
 const { normalize } = require('../kits/full/epcis/cbv/fields.cjs');
-const { byTime, uri } = require('../kits/full/epcis/profile.cjs');
+const { byTime, sameContent, uri } = require('../kits/full/epcis/profile.cjs');
 const { validateDocument, validateEvent, envelope } = require('../kits/full/epcis/validate.cjs');
 const { history } = require('../kits/full/epcis/history.cjs');
 
@@ -168,6 +168,18 @@ test('a declaration follows its event and never names that event as the replacem
   assert.throws(() => validateEvent(declare(WHEN, ID)), /self correction/);
   assert.throws(() => history([document(event(), declare(WHEN, OTHER)), document(declare(WHEN))]),
     e => e.code === 'Conflict' && /declaration/.test(e.reason));
+});
+
+test('a repeated event may write zero with or without a sign and nothing else may differ', () => {
+  const at = value => document(measured({ type: 'Temperature', value, uom: 'CEL' }));
+  assert.equal(history([at(-0), at(0)]).replayed, 1);
+  assert.equal(history([at(4), at(4)]).replayed, 1);
+  for (const other of [4, '0', false]) {
+    const changed = at(0);
+    changed.epcisBody.eventList[0].sensorElementList[0].sensorReport[0].value = other;
+    assert.equal(sameContent(at(-0), changed), false);
+  }
+  assert.throws(() => history([at(-0), at(4)]), e => e.code === 'Conflict');
 });
 
 test('events at one instant sort by ID with the original before its declaration', () => {

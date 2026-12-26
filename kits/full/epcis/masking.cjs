@@ -12,7 +12,7 @@
 const { createHash, createHmac, randomBytes } = require('node:crypto');
 const fs = require('node:fs');
 const { TYPES, OFFSET, ProfileError, check, instant } = require('./profile.cjs');
-const { lookup } = require('./cbv/catalog.cjs');
+const { CBV, VOC, lookup } = require('./cbv/catalog.cjs');
 const { keyOf } = require('./identity.cjs');
 
 const HASH_PREFIX = 'urn:gs1:vc:sha256:';
@@ -110,6 +110,8 @@ const stay = ok => ({ ok });
 const term = group => ({ group });
 const each = item => ({ item });
 const members = fields => ({ fields });
+// The standard context fixes these two prefixes, and only ext and x_ can be added.
+const known = value => (typeof value === 'string' ? lookup(value.replace(/^gs1:/, VOC).replace(/^cbv:/, CBV))?.entry : undefined);
 const ID = { id: true }, PLACE_OR_PARTY = { id: true, party: true }, REMOVE = {};
 
 const TIME = stay(value => {
@@ -125,14 +127,19 @@ const READING = Object.fromEntries(['value', 'minValue', 'maxValue', 'meanValue'
 const REPORT = { ...LINKS, ...READING, type: term('MeasurementType'), exception: term('SensorAlertType'), component: term('Comp'),
   time: TIME, uom: UNIT, booleanValue: stay(value => typeof value === 'boolean'), uriValue: ID,
   microorganism: ID, chemicalSubstance: ID, coordinateReferenceSystem: ID, stringValue: REMOVE, hexBinaryValue: REMOVE };
+// A reading stays only when the standard says what it measures. Any other type
+// can be a position or a price, and a hidden name does not hide the number.
+const NO_READING = { ...REPORT, ...Object.fromEntries([...Object.keys(READING), 'uom', 'booleanValue'].map(k => [k, REMOVE])) };
 // A coordinate names the place that readPoint hides. Any reading that refers
 // to a coordinate system can be one, and so can an axis this file cannot read.
-const POSITION_REPORT = { ...REPORT, ...Object.fromEntries(Object.keys(READING).map(k => [k, REMOVE])) };
-const POSITION = ['latitude', 'longitude', 'easting', 'northing'];
-function tellsPlace(report) {
-  if (report?.coordinateReferenceSystem !== undefined) return true;
-  if (report?.component === undefined) return false;
-  const axis = lookup(report.component)?.entry;
+const POSITION = ['latitude', 'longitude', 'easting', 'northing', 'altitude'];
+function hidesReading(report) {
+  const type = known(report?.type);
+  if (type?.group !== 'MeasurementType' || type.term === 'Altitude') return true;
+  if (report.coordinateReferenceSystem !== undefined) return true;
+  // An angle without an axis can be one half of a position.
+  if (report.component === undefined) return type.term === 'Angle';
+  const axis = known(report.component);
   return axis?.group !== 'Comp' || POSITION.includes(axis.term);
 }
 
@@ -154,7 +161,7 @@ const EVENT = members({
   certificationInfo: { item: ID, orOne: true },
   sensorElementList: each(members({
     sensorMetadata: members({ ...LINKS, time: TIME, startTime: TIME, endTime: TIME }),
-    sensorReport: each({ choose: report => members(tellsPlace(report) ? POSITION_REPORT : REPORT) }),
+    sensorReport: each({ choose: report => members(hidesReading(report) ? NO_READING : REPORT) }),
   })),
   ilmd: REMOVE,
 });
@@ -179,7 +186,7 @@ function project(rule, value, path, sink) {
     }
     return out;
   }
-  if (rule.ok?.(value) || (rule.group && lookup(value)?.entry.group === rule.group)) {
+  if (rule.ok?.(value) || (rule.group && known(value)?.group === rule.group)) {
     sink.count('kept', path);
     return value;
   }

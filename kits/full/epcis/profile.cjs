@@ -1,5 +1,7 @@
 'use strict';
 
+const { isDeepStrictEqual } = require('node:util');
+
 // Compact names in the EPCIS 2.0.1 context. verify-standards.py checks
 // every set against the digest-pinned public context. Never dereference input.
 const PINNED = 'https://ref.gs1.org/standards/epcis/2.0.1/epcis-context.jsonld';
@@ -19,6 +21,13 @@ class ProfileError extends Error {
 
 function check(ok, path, reason, code) {
   if (!ok) throw new ProfileError(path, reason, code);
+}
+
+// Whether two parsed files say the same. JSON has one zero: a copy of -0.0
+// that passed through another program says 0, and RFC 8785 signs both as 0.
+function sameContent(a, b) {
+  const written = value => JSON.parse(JSON.stringify(value) ?? null);
+  return isDeepStrictEqual(a, b) || isDeepStrictEqual(written(a), written(b));
 }
 
 function object(value, path) {
@@ -112,5 +121,5 @@ function context(value) {
   return ext;
 }
 
-module.exports = { PINNED, CANONICAL, CBV, OFFSET, TYPES, TERMS, ProfileError, check, object, list, distinct,
+module.exports = { PINNED, CANONICAL, CBV, OFFSET, TYPES, TERMS, ProfileError, check, sameContent, object, list, distinct,
   instant, byTime, uri, term, context };

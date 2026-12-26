@@ -90,10 +90,10 @@ function readReceipt(file) {
 }
 
 // Refuse to issue what readReceipt could not read back.
-function receiptText(value) {
+function receiptText(value, what = 'receipt', advice = 'issue receipts for fewer documents at a time or without the masked events') {
   const text = JSON.stringify(value, null, 2);
-  check(Buffer.byteLength(text) < MAX_RECEIPT_BYTES, 'receipt',
-    'larger than ' + MAX_RECEIPT_BYTES / 1024 / 1024 + ' MiB, issue receipts for fewer documents at a time or without the masked events', 'TooLarge');
+  check(Buffer.byteLength(text) < MAX_RECEIPT_BYTES, what,
+    'larger than ' + MAX_RECEIPT_BYTES / 1024 / 1024 + ' MiB, ' + advice, 'TooLarge');
   return text;
 }
 
