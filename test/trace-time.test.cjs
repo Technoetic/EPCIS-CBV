@@ -230,6 +230,23 @@ test('a product that came back is affected from the repair on, not before', () =
   assert.deepEqual([run(late, PART).shipped, alerts(run(late, PART))], [[unit(1)], ['LATE_TRANSFORMATION_INPUT']]);
 });
 
+test('a part that was taken off before the product went into the batch is not affected', () => {
+  const more = { transformationID: 'https://example.com/process/9' };
+  const events = off => [make('1', [some(PART)], [unit(5), unit(6)]), pack('2', unit(5), [unit(6)]), make('3', [some(RAW)], [], more), unpack(off, unit(5), [unit(6)]), make('5', [unit(5)], [unit(5)], more)];
+  assert.deepEqual(blast(events('4')).affected.map(x => [x.id, x.relation]), [[unit(5), 'material']]);
+  assert.deepEqual(blast(events('6')).affected.map(x => [x.id, x.relation]), [[unit(5), 'material'], [unit(6), 'contents']]);
+});
+
+test('a drum that was used up can be emptied on paper and filled again at one instant', () => {
+  const start = [make('1', [some(RAW)], [unit(1)]), make('1', [some(PART)], [unit(3)]), pack('2', CRATE, [unit(1)]), make('3', [CRATE], [unit(2)])];
+  for (const [name, events, found] of [
+    ['emptied by name and filled', [unpack('4', CRATE, [unit(1)]), pack('4', CRATE, [unit(3)])], []],
+    ['filled before it was emptied', [pack('3:30', CRATE, [unit(3)]), unpack('4', CRATE, [unit(1)])], ['PACKING_NOT_RECORDED']],
+  ]) {
+    for (const list of [[...start, ...events], swapped([...start, ...events], 4, 5)]) assert.deepEqual([alerts(blast(list)), reached(blast(list), 'co-packed')], [found, []], name);
+  }
+});
+
 test('the critical path runs through the root, with one more bought-in part at every step', () => {
   // Finished on day 1, 5, 6 and 11 at 08:00. Between them: 4, 1 and 5 days.
   const days = [1, 5, 6, 11], minutes = [0, 5760, 1440, 7200];

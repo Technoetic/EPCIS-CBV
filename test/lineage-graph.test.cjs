@@ -151,6 +151,25 @@ test('a serial path through a container without a serial number is not exact', (
   assert.equal(row(blast(nested, S(1)), S(9)).through, CRATE);
 });
 
+test('a way through a lot is not exact, even if serials lead to the same product later', () => {
+  const [part, tested, sample, next] = [S(1), S(2), S(3), S(9)];
+  const born = event('ObjectEvent', { action: 'ADD', bizStep: 'commissioning', epcList: [tested], ilmd: { 'ext:lotNumber': 'L' } });
+  // The product belongs to a lot that was made from the part. Serials alone lead
+  // to it from the repair on, and the sample was cut before that.
+  const b = blast(doc(make([part], [next, [LOT('L'), 10, null]]), born, make([tested], [sample, tested]), make([next, tested], [tested])), part);
+  assert.deepEqual(view(b), { [next]: 'material exact', [tested]: 'material exact', [LOT('L')]: 'material estimated', [sample]: 'material estimated' });
+});
+
+test('an amount of an item without a number may turn contents into a product', () => {
+  const ITEM = 'https://id.gs1.org/01/09521234543213';
+  const history = input => doc(make([[RAW, 5]], [S(2), S(4)]), make([input], [S(3)]), fit('ADD', S(4), S(3)));
+  const asked = blast(history([ITEM, 1, null]), RAW), known = blast(history(S(2)), RAW);
+  assert.equal(row(asked, S(3)).relation, 'contents');
+  assert.deepEqual(reasons(asked.alerts), ['CLASS_WITHOUT_LOT']);
+  assert.equal(row(known, S(3)).relation, 'material');
+  assert.deepEqual(known.alerts, []);
+});
+
 test('parts travel with the product that they are fitted to', () => {
   const d = doc(fit('ADD', S(50), S(1)), pack('ADD', PALLET, S(50)));
   assert.deepEqual(view(blast(d, S(1))), { [S(50)]: 'container estimated', [PALLET]: 'container estimated' });

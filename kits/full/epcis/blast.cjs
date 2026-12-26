@@ -125,17 +125,23 @@ function reach(documents, options, report) {
   // container carries it only while it was where it was reached.
   const open = label => (reusable(label.key) ? label.stay : { from: label.stay.from, to: null });
 
-  const start = p => p.events[0].time;
+  // From when on a product of a process counts: from the start of the process, or
+  // from the moment at which the product itself went into it and came out again.
+  const wentIn = new Map(), start = (p, key) => wentIn.get(p).get(key) ?? p.events[0].time;
   const serial = key => identifierKind(key) === 'serial';
   // Thing -> where it went into a process, itself or inside a container. The
   // path is serial only if every container around it has a serial identifier.
-  const uses = new Map();
+  const uses = new Map(), serialUses = new Set();
   for (const p of J.processes.values()) {
-    for (const x of p.inputs) push(uses, x.key, { p, eventID: x.eventID, time: x.time, container: null, serial: true });
+    const first = new Map();
+    for (const x of [...p.inputs, ...p.contents]) if (!(first.get(x.key) <= x.time)) first.set(x.key, x.time);
+    wentIn.set(p, first);
+    for (const x of p.inputs) { serialUses.add(x); push(uses, x.key, { p, eventID: x.eventID, time: x.time, container: null, serial: true }); }
     const around = new Map(p.contents.map(x => [x.eventID + ' ' + x.key, x.membership.container]));
     for (const x of p.contents) {
       let c = x.membership.container, all = serial(c);
       while (all && c !== x.container) { c = around.get(x.eventID + ' ' + c); all = serial(c); }
+      if (all && !x.again) serialUses.add(x);
       push(uses, x.key, { p, eventID: x.eventID, time: x.time, container: x.container, serial: all && !x.again, again: x.again });
     }
   }
@@ -148,8 +154,8 @@ function reach(documents, options, report) {
   // have contributed to any of its outputs, and trace reads it the same way.
   // Only a product that came back for rework was not affected before that; the
   // rule is in reaches(). strict follows serial identifiers only.
-  const { from: affectedFrom } = reaches(J, root);
   function material(strict) {
+    const { from: affectedFrom } = reaches(J, root, strict ? (key, x) => serial(key) && (!x || serialUses.has(x)) : undefined);
     const rows = new Map(), queue = [], opened = new Set(), since = new Map([[root, EVER]]);
     const put = (key, depth, link) => {
       if (rows.has(key) || excluded(key) || (strict && !serial(key))) return;
@@ -168,7 +174,7 @@ function reach(documents, options, report) {
     }
     // What was inside a product before it was made, or came back, was not affected.
     const lower = (key, time) => { if (rows.has(key) && (!since.has(key) || time < since.get(key))) since.set(key, time); };
-    for (const p of opened) for (const out of p.outputs) lower(out.key, start(p));
+    for (const p of opened) for (const out of p.outputs) lower(out.key, start(p, out.key));
     for (const [key, members] of J.lots) if (rows.has(key)) for (const member of members.keys()) lower(member, since.get(key));
     return { rows, opened, since };
   }
@@ -190,7 +196,7 @@ function reach(documents, options, report) {
       for (const [member, eventID] of J.lots.get(label.key) || []) put(member, label.stay, { via: 'lot', eventID, from: label.key });
       for (const use of uses.get(label.key) || []) {
         if (!during(stay, use.time) || (strict && !use.serial)) continue;
-        for (const out of use.p.outputs) put(out.key, { from: start(use.p), to: null }, made(label.key, use, out));
+        for (const out of use.p.outputs) put(out.key, { from: start(use.p, out.key), to: null }, made(label.key, use, out));
       }
     });
   }
@@ -228,7 +234,7 @@ function reach(documents, options, report) {
       const stay = open(label);
       for (const use of uses.get(label.key) || []) {
         if (!during(stay, use.time)) continue;
-        for (const out of use.p.outputs) put(out.key, { from: start(use.p), to: null }, made(label.key, use, out));
+        for (const out of use.p.outputs) put(out.key, { from: start(use.p, out.key), to: null }, made(label.key, use, out));
       }
     });
   }
@@ -349,10 +355,18 @@ function review(r) {
   for (const x of r.inner) push(stays, x.key, r.open(x));
   for (const x of r.holders) push(stays, x.key, x.stay);
   const near = (key, time) => (stays.get(key) || []).some(stay => during(stay, time));
-  // Was it used in a way that could carry affected goods to something unlisted?
-  const misses = p => p.outputs.some(x => !affected.has(x.key) && !excluded(x.key));
-  const leaks = key => (uses.get(key) || []).some(use => misses(use.p)) ||
-    (J.holding.get(key) || []).some(m => !listed.has(m.container) && !excluded(m.container));
+  // If this key stood for the affected thing x, would something be missing from
+  // the list? What is made of a product of the root is listed as material, so
+  // it is not enough there that the output is listed as contents.
+  const answers = new Map();
+  const leaks = (key, x) => {
+    const reached = r.material.has(x) || x === root ? r.material : affected, asked = key + (reached === affected ? ' contents' : ' material');
+    if (!answers.has(asked)) {
+      answers.set(asked, (uses.get(key) || []).some(use => use.p.outputs.some(o => !reached.has(o.key) && o.key !== root && !excluded(o.key))) ||
+        (J.holding.get(key) || []).some(m => !listed.has(m.container) && !excluded(m.container)));
+    }
+    return answers.get(asked);
+  };
 
   if (!observed) {
     const withdrawn = h.raw.filter(ev => ev.errorDeclaration && ((ev.parentID && keyOf(ev.parentID) === root) ||
@@ -420,7 +434,7 @@ function review(r) {
     if (excluded(id) || !(near(id, time) || children.some(key => near(key, time)))) continue;
     // What a process used may still be scanned in the drum, or taken out on paper.
     const all = (J.inside.get(id) || []).filter(m => m.from <= time);
-    const here = all.filter(m => during(m, time) || (m.used !== undefined && !all.some(x => x.from > m.used)));
+    const here = all.filter(m => during(m, time) || (m.used !== undefined && !all.some(x => x.from > m.used && x.from < time)));
     const missing = children.filter(key => !here.some(m => same(key, m.member)));
     if (missing.length && (near(id, time) || missing.some(key => near(key, time)))) {
       unrecorded.push({ eventID: ev.eventID, id, things: missing.slice(0, 3) });
@@ -432,7 +446,7 @@ function review(r) {
   const lotsOf = serials => {
     const lots = new Map();
     for (const serial of serials) for (const id of J.lotOf.get(serial) || []) {
-      if (!affected.has(id) && !serials.has(id) && !lots.has(id) && leaks(id)) lots.set(id, { id, serial });
+      if (!affected.has(id) && !serials.has(id) && !lots.has(id) && leaks(id, serial)) lots.set(id, { id, serial });
     }
     return [...lots.values()];
   };
@@ -457,11 +471,11 @@ function review(r) {
     if (level === 'class') {
       const other = (items.get(item) || []).find(x => !affected.has(x) && !ownOrigin(x));
       if (other) classes.set(item, { id: item, other });
-    } else if (J.seen.has(item) && !affected.has(item) && (leaks(item) || (key === root && !observed))) classes.set(item, { id: item, other: key });
+    } else if (J.seen.has(item) && !affected.has(item) && (leaks(item, key) || (key === root && !observed))) classes.set(item, { id: item, other: key });
   }
   alert('CLASS_WITHOUT_LOT', 'The same item is recorded with a lot or serial number in one place and without one in another. Nobody can tell whether those are the affected goods.', [...classes.values()]);
   notice('CLASS_WITHOUT_LOT', 'The item of goods that only shared a container with affected goods was also used or packed without a lot or serial number.',
-    each([...beside].map(key => describe(key).item).filter(item => item && J.seen.has(item) && !classes.has(item) && !affected.has(item) && !beside.has(item) && leaks(item))));
+    each([...beside].filter(key => { const { item } = describe(key); return item && J.seen.has(item) && !classes.has(item) && !affected.has(item) && !beside.has(item) && leaks(item, key); }).map(key => describe(key).item)));
 
   const broken = J.problems.map(x => ({ id: x.id, problem: x.reason }));
   if (describe(root).problem && !J.seen.has(root)) broken.push({ id: root, problem: describe(root).problem });

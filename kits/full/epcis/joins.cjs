@@ -190,7 +190,7 @@ function read(events, options = {}) {
         place.set(ev, -1);
         // Nothing was known inside. Was the new load put in, or taken out again?
         if (!old.length && !poured.get(container)?.size) tie(ev.eventID, load);
-      } else if (ev.action === 'DELETE' && children.every(x => old.some(m => m.member === x.key &&
+      } else if (ev.action === 'DELETE' && children.every(x => poured.get(container)?.has(kind + ' ' + x.key) || old.some(m => m.member === x.key &&
         (x.serial || (x.quantity !== null && x.uom === m.uom && x.quantity <= m.quantity))))) place.set(ev, -1);
     }
     return group.map(x => [place.get(x.ev) ?? rank(x.ev), x]).sort(([a], [b]) => a - b).map(([, x]) => x);
@@ -327,17 +327,19 @@ function read(events, options = {}) {
  * a process together with the root and came out of it again was not affected
  * before that process: neither its earlier scans nor what was made from it
  * earlier. Everything else counts from the start (EVER), because an input that
- * was written down late may have gone in before.
+ * was written down late may have gone in before. follow(key) says whether to go
+ * on from a thing, and follow(key, x) whether to count one of its uses.
  * from       Map key -> time; processes: Set of the processes that it went into
  */
 const EVER = -(10n ** 30n);
-function reaches(reading, root) {
+function reaches(reading, root, follow = () => true) {
   const uses = new Map(), from = new Map([[root, EVER]]), processes = new Set(), queue = [root];
   for (const p of reading.processes.values()) {
-    for (const x of [...p.inputs, ...p.contents]) { if (!uses.has(x.key)) uses.set(x.key, []); uses.get(x.key).push([p, x.time]); }
+    for (const x of [...p.inputs, ...p.contents]) if (follow(x.key, x)) { if (!uses.has(x.key)) uses.set(x.key, []); uses.get(x.key).push([p, x.time]); }
   }
   const lower = (key, time) => { if (!from.has(key) || time < from.get(key)) { from.set(key, time); queue.push(key); } };
   for (const key of queue) {
+    if (!follow(key)) continue;
     const since = from.get(key);
     for (const serial of reading.lots.get(key)?.keys() || []) lower(serial, since);
     for (const [p, time] of uses.get(key) || []) {
