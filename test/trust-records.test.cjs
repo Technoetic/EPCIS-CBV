@@ -141,6 +141,30 @@ test('authenticated is about the tree head, and an entry with claims of its own 
   for (const plain of [{ n: 1 }, [1, 2], { type: 'EPCISDocument' }, { receipt: 'text' }]) assert.equal(reasons(ask(plain).notices).includes('ENTRY_NOT_CHECKED'), false, JSON.stringify(plain));
 });
 
+test('an artifact written like a leaf is not logged, and a root alone does not vouch for the time', () => {
+  const hidden = { n: 'never logged' };
+  const lookalike = { artifactDigest: named(sha(jcs(hidden))), artifactSchema: null, recordedAt: '1999-01-01T00:00:00Z', schema: 'epcis/transparency-leaf/2.0' };
+  for (const existingLog of [undefined, written([{ n: 'one' }], undefined, '1.0'), honest]) {
+    assert.throws(() => createTransparencyLog([lookalike], { existingLog, timestamp: LATER }), e => e.code === 'InvalidInput' && /like a leaf/.test(e.reason));
+  }
+  // Another tool can still have written such a log, and the root cannot tell.
+  const old = written([{ n: 'one' }, lookalike], undefined, '1.0');
+  const receipt = { ...transparencyReceipt(old, 1), schema: 'epcis/transparency-receipt/2.0', recordedAt: lookalike.recordedAt, artifactSchema: null, artifactDigest: named(sha(jcs(hidden))) };
+  const tricked = verifyTransparencyReceipt(hidden, receipt, { rootHash: old.rootHash, treeSize: 2 });
+  assert.deepEqual([tricked.valid, tricked.recordedAt, reasons(tricked.notices)], [true, '1999-01-01T00:00:00Z', ['RECORDED_TIME_RESTS_ON_ROOT']]);
+  // Ordinary checks by root get the note and no alert; a verified head needs no note.
+  const byRoot = verifyTransparencyReceipt({ n: 'two' }, transparencyReceipt(honest, 1), { rootHash: honest.rootHash, treeSize: 2 });
+  assert.ok(reasons(byRoot.notices).includes('RECORDED_TIME_RESTS_ON_ROOT'));
+  const plain = written([{ n: 'one' }]);
+  assert.equal(verifyTransparencyReceipt({ n: 'one' }, transparencyReceipt(plain, 0), { rootHash: plain.rootHash, treeSize: 1 }).reviewRequired, false);
+  for (const anchor of [mine, { ...mine, rootHash: honest.rootHash, treeSize: 2 }]) {
+    const byKey = verifyTransparencyReceipt({ n: 'two' }, transparencyReceipt(honest, 1), anchor);
+    assert.deepEqual([byKey.valid, byKey.reviewRequired, reasons(byKey.notices).includes('RECORDED_TIME_RESTS_ON_ROOT')], [true, false, false]);
+  }
+  const v1 = written([{ n: 'one' }], undefined, '1.0');
+  assert.deepEqual(reasons(verifyTransparencyReceipt({ n: 'one' }, transparencyReceipt(v1, 0), { rootHash: v1.rootHash, treeSize: 1 }).notices), ['RECORDED_TIME_NOT_PROTECTED']);
+});
+
 test('the command line ends with 2 and writes no log, receipt or proof', t => {
   const put = withDir(t), forged = put('forged.json', written([{ n: 'FORGED' }, { n: 'two' }], head)), good = put('good.json', honest);
   const item = put('three.json', { n: 'three' }), key = put('key.pem', pair.privateKeyPem), pub = put('pub.pem', pair.publicKeyPem);

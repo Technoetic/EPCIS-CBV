@@ -199,8 +199,9 @@ const RECEIPT_V1 = 'epcis/transparency-receipt/1.0', RECEIPT_V2 = 'epcis/transpa
 // that is written like a version 2.0 leaf could be shown with a made-up time.
 const headSchemaOf = version => 'epcis/transparency-tree-head/' + (version === LOG_V1 || version === RECEIPT_V1 ? '1.0' : '2.0');
 
+const LEAF = 'epcis/transparency-leaf/';
 const leafOfEntry = (version, { recordedAt, artifactSchema }, statement) => hashLeaf(version === LOG_V1 ? statement
-  : { schema: 'epcis/transparency-leaf/2.0', recordedAt, artifactSchema, artifactDigest: artifactDigestOf(statement) });
+  : { schema: LEAF + '2.0', recordedAt,artifactSchema, artifactDigest: artifactDigestOf(statement) });
 
 const limitsOf = version => [...(version === LOG_V1 || version === RECEIPT_V1 ? TRANSPARENCY_LIMITS_V1 : TRANSPARENCY_LIMITS)];
 
@@ -278,6 +279,8 @@ function createTransparencyLog(artifacts = [], options = {}) {
   const entries = [...baseEntries];
   for (const artifact of artifacts) {
     const statement = normalizeStatement(artifact);
+    check(!String(statement.schema).startsWith(LEAF), 'artifact.schema',
+      'this is written like a leaf of a log. In an older log it could pass for another file with a made-up time, so it is not added', 'InvalidInput');
     const said = { recordedAt: timestamp, artifactSchema: artifactSchemaOf(statement) };
     entries.push({
       index: entries.length,
@@ -494,6 +497,11 @@ function verifyTransparencyReceipt(artifact, receipt, options = {}) {
     const about = x => ({ ...x, about: 'tree-head' });
     alerts.push(...trust.alerts.map(about));
     notices.push(...trust.notices.map(about));
+  }
+  // A signed head names the format of its log. A root does not, and in format
+  // 1.0 an entry written like a leaf of 2.0 gives the same root.
+  if (v2 && anchors.length && !anchors.includes('signed-tree-head')) {
+    notices.push(entryOf('RECORDED_TIME_RESTS_ON_ROOT', 'a root does not say in which format its log is written, so recordedAt is only as good as the source that gave you the root; a signed tree head checked with --verify-key settles it'));
   }
   const trusted = anchors.length > 0 && errors.length === before;
   if (inclusion && !anchors.length && errors.length === before) {
