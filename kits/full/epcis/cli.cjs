@@ -104,7 +104,7 @@ function hashRow(event, ext, index) {
     const digest = eventHash(event, ext);
     const foreign = digest.matches === null && /^ni:/i.test(event.eventID);
     return { index, status: foreign ? 'unsupported' : digest.matches === null ? 'no-hash-id' : digest.matches ? 'match' : 'mismatch', ...digest,
-      ...(foreign && { path: 'eventID', reason: 'only SHA-256 IDs of CBV 2.0 can be compared' }) };
+      ...(foreign && { path: 'eventID', reason: 'only SHA-256 IDs of CBV 2.0 can be compared. Ask for an ID that ends in ?ver=CBV2.0' }) };
   } catch (e) {
     if (!(e instanceof ProfileError)) throw e;
     return { index, status: 'unsupported', code: e.code, path: e.path, reason: e.reason };

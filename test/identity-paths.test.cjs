@@ -194,7 +194,7 @@ test('an invisible character at the edge of a text is named, and ordinary white 
 });
 
 test('every refusal of the hash says what to write instead', () => {
-  const ADVICE = /(?:^|\. )(?:Write|Correct|Remove|Declare|Use|Give|Check|Leave|Escape) /i;
+  const ADVICE = /(?:^|\. )(?:Write|Correct|Remove|Declare|Use|Give|Check|Leave|Escape|Reuse) /i;
   const value = v => [plain({ 'ext:v': v }), EXT];
   for (const [input, part] of [
     [value('1e5'), /exponent/], [value('-0'), /negative zero/], [value('1234567890123456789012345678.5'), /28 significant/], [value(1e300), /number this large/],
@@ -203,7 +203,7 @@ test('every refusal of the hash says what to write instead', () => {
     [value(unit('a%28b')), /special character/], [value('urn:epc:id:sgtin:9521234.056789.A%2f1'), /escaped character/], [value('urn:epc:id:sgln:9521234.56789'), /last component/],
     [value(HOME + '/414/' + GLN + '/254/0'), /extension 0 means/], [value(SHOP + '/01/' + GTIN + '/414/' + GLN), /more than one number/], [value(HOME + '/foo/bar'), /Digital Link path/],
     [[plain({ 'ext:itemList': 1 }), EXT], /ends in List/], [[plain({ bizStep: 'ext:moving' }), EXT], /private term as its full URI/],
-    [[plain({ errorDeclaration: { declarationTime: '2026-12-01T00:00:00Z' } })], /declaration keeps/],
+    [[plain({ errorDeclaration: { declarationTime: '2026-12-01T00:00:00Z' } })], /original eventID/],
   ]) {
     const e = refusal(() => eventHash(...input));
     assert.equal(e?.code, 'Unsupported', String(part));

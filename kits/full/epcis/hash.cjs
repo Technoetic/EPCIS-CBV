@@ -345,7 +345,7 @@ function preHash(event, ext = {}, respelled = new Set()) {
 function eventHash(event, ext = {}) {
   // The eventID is not an input to the hash. A declaration reuses its
   // original's ID and must never be assigned a fresh Event Hash ID.
-  settle(!event?.errorDeclaration, 'errorDeclaration', 'a declaration keeps the ID of the event that it is about. Use the original eventID');
+  settle(!event?.errorDeclaration, 'errorDeclaration', 'reuse the original eventID for a declaration');
   validateEvent({ eventID: 'urn:example:pending', ...event }, ext);
   const respelled = new Set(), s = preHash(event, ext, respelled);
   const eventID = 'ni:///sha-256;' + createHash('sha256').update(s).digest('hex') + '?ver=CBV2.0';
