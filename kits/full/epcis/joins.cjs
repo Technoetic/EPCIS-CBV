@@ -1,0 +1,200 @@
+'use strict';
+
+// The reading that the reports share before they answer different questions.
+//
+// trace, blastRadius, weightedBlastRadius, lineageLeadTime and statusBasis all
+// need to know which identifiers name one thing, which transformation events
+// are parts of one process, what was inside a container at a given moment, and
+// which serials belong to a lot. Each used to decide this alone, and they
+// disagreed. They read it here instead.
+const { instant, term } = require('./profile.cjs');
+const { describe, keyOf } = require('./identity.cjs');
+
+const compareText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
+// CBV 2.0 section 7.1. "shipping" is the overall process; departing and
+// consigning are the points inside it at which goods leave. "receiving" is the
+// overall process; arriving and accepting are points inside it. loading and
+// staging_outbound come before the goods leave, so on their own they do not
+// show that anything was shipped.
+const LEAVES = new Set(['shipping', 'departing', 'consigning']);
+const ARRIVES = new Set(['receiving', 'arriving', 'accepting']);
+const BEFORE_LEAVING = new Set(['loading', 'staging_outbound']);
+
+// The GS1 context maps "cbv:" to the CBV web vocabulary, so the prefixed form
+// of a standard term means the same as its short form.
+function step(ev) {
+  if (!ev.bizStep) return null;
+  const value = ev.bizStep.replace(/^cbv:BizStep-/, '');
+  return term('BizStep', value);
+}
+
+// One entry per thing. A serial is one unit; a quantity entry keeps the amount
+// and unit that the document states, or null when it states none.
+const FIELDS = { epc: ['epcList', 'quantityList'], child: ['childEPCs', 'childQuantityList'],
+  input: ['inputEPCList', 'inputQuantityList'], output: ['outputEPCList', 'outputQuantityList'] };
+
+function things(ev, role) {
+  const [serials, quantities] = FIELDS[role];
+  const seen = new Set(), out = [];
+  for (const id of ev[serials] || []) {
+    const key = keyOf(id);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ key, id, serial: true, quantity: 1, uom: null });
+  }
+  for (const q of ev[quantities] || []) {
+    out.push({ key: keyOf(q.epcClass), id: q.epcClass, serial: false,
+      quantity: typeof q.quantity === 'number' ? q.quantity : null, uom: q.uom ?? null });
+  }
+  return out;
+}
+
+// Transformation events that carry one transformationID are parts of one
+// process: an input recorded in the first event contributes to an output
+// recorded in the last. Without an ID each event is its own process.
+const processID = ev => (ev.transformationID ? 'process:' + keyOf(ev.transformationID) : 'event:' + ev.eventID);
+
+// Lot numbers written as master data on the event that created the serials.
+function lotNumbers(ev) {
+  return Object.entries(ev.ilmd || {})
+    .filter(([k, v]) => /^[^:]+:(?:lotNumber|hasBatchLotNumber)$/.test(k) && typeof v === 'string' && v.trim())
+    .map(([, v]) => v.trim());
+}
+
+/**
+ * Read effective events once, in time order. At one instant, additions come
+ * first, then transformations, then removals: a container used as an input
+ * brings what was put into it at that same moment.
+ *
+ * processes   Map id -> { id, transformationID, events, inputs, outputs, contents }
+ *             contents: things that went in only because their container did
+ * memberships [{ container, member, kind, serial, quantity, uom, from, to, addedBy, removedBy }]
+ *             kind is packed (AggregationEvent) or attached (AssociationEvent);
+ *             the period is [from, to) in microseconds, to is null while open;
+ *             quantity is null once it can no longer be known
+ * inside      Map container -> memberships; holding: Map member -> memberships
+ * lots        Map lot key -> Map serial key -> eventID
+ * lotOf       Map serial key -> Set of lot keys
+ * seen        every key that any event names
+ * aliases     [{ from, to }] texts that differ from their key
+ * problems    [{ id, reason }] texts that look like GS1 identifiers but cannot be read
+ */
+function read(events, options = {}) {
+  const until = options.until ?? null;
+  const processes = new Map(), memberships = [], inside = new Map(), holding = new Map();
+  const lots = new Map(), lotOf = new Map(), seen = new Set(), named = new Set();
+  const live = new Map(); // container -> Map "kind member" -> membership
+  const rank = ev => (ev.type === 'TransformationEvent' ? 1 : ev.action === 'ADD' ? 0 : 2);
+  const list = events.map(ev => ({ ev, time: instant(ev.eventTime) }))
+    .filter(x => until === null || x.time <= until)
+    .sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : rank(a.ev) - rank(b.ev) || compareText(a.ev.eventID, b.ev.eventID)));
+
+  const note = id => { if (id) { named.add(id); seen.add(keyOf(id)); } };
+  const push = (map, key, value) => { if (!map.has(key)) map.set(key, []); map.get(key).push(value); };
+
+  // Everything inside a container right now, through any depth.
+  function contents(container) {
+    const found = new Map(), queue = [container];
+    for (const at of queue) {
+      for (const m of live.get(at)?.values() || []) {
+        if (found.has(m.member) || m.member === container) continue;
+        found.set(m.member, m);
+        queue.push(m.member);
+      }
+    }
+    return found;
+  }
+
+  function change(ev, time) {
+    const container = keyOf(ev.parentID), kind = ev.type === 'AssociationEvent' ? 'attached' : 'packed';
+    if (!live.has(container)) live.set(container, new Map());
+    const now = live.get(container), children = things(ev, 'child');
+    const close = (slot, m) => { m.to = time; m.removedBy = ev.eventID; now.delete(slot); };
+    if (ev.action === 'ADD') {
+      for (const child of children) {
+        const slot = kind + ' ' + child.key, present = now.get(slot);
+        if (present) {
+          // More of a lot joins what is already there.
+          if (!child.serial) {
+            present.quantity = present.quantity === null || child.quantity === null || present.uom !== child.uom
+              ? null : present.quantity + child.quantity;
+          }
+          continue;
+        }
+        const m = { container, member: child.key, kind, serial: child.serial, quantity: child.quantity, uom: child.uom,
+          from: time, to: null, addedBy: ev.eventID, removedBy: null };
+        now.set(slot, m);
+        memberships.push(m);
+        push(inside, container, m);
+        push(holding, child.key, m);
+      }
+    } else if (ev.action === 'DELETE') {
+      if (!children.length) for (const [slot, m] of [...now]) { if (m.kind === kind) close(slot, m); }
+      for (const child of children) {
+        const slot = kind + ' ' + child.key, m = now.get(slot);
+        if (!m) continue;
+        // Part of a lot leaves. Without both amounts nobody can say how much
+        // stays, so the lot stays and its amount becomes unknown.
+        if (!child.serial && (child.quantity === null || m.quantity === null || child.uom !== m.uom)) m.quantity = null;
+        else if (!child.serial && child.quantity < m.quantity) m.quantity -= child.quantity;
+        else close(slot, m);
+      }
+    }
+  }
+
+  function lot(key, serial, eventID) {
+    if (!lots.has(key)) lots.set(key, new Map());
+    if (!lots.get(key).has(serial)) lots.get(key).set(serial, eventID);
+    if (!lotOf.has(serial)) lotOf.set(serial, new Set());
+    lotOf.get(serial).add(key);
+  }
+
+  for (const { ev, time } of list) {
+    note(ev.parentID);
+    for (const role of Object.keys(FIELDS)) for (const x of things(ev, role)) note(x.id);
+    const made = ev.type === 'TransformationEvent' ? 'output' : ev.type === 'ObjectEvent' && ev.action === 'ADD' ? 'epc' : null;
+    for (const role of ['epc', 'child', 'input', 'output']) {
+      for (const x of things(ev, role)) {
+        if (!x.serial) continue;
+        const d = describe(x.id);
+        if (d.lot) lot(d.lot, x.key, ev.eventID);
+        if (role === made && d.item) {
+          for (const number of lotNumbers(ev)) lot(keyOf(d.item + '/10/' + encodeURIComponent(number)), x.key, ev.eventID);
+        }
+      }
+    }
+    if (ev.type === 'TransformationEvent') {
+      const id = processID(ev);
+      if (!processes.has(id)) {
+        processes.set(id, { id, transformationID: ev.transformationID ?? null, events: [], inputs: [], outputs: [], contents: [] });
+      }
+      const p = processes.get(id), stamp = x => ({ ...x, eventID: ev.eventID, time });
+      p.events.push({ eventID: ev.eventID, time });
+      const inputs = things(ev, 'input');
+      p.inputs.push(...inputs.map(stamp));
+      p.outputs.push(...things(ev, 'output').map(stamp));
+      for (const input of inputs) {
+        for (const m of contents(input.key).values()) {
+          p.contents.push({ key: m.member, id: m.member, serial: m.serial, quantity: m.quantity, uom: m.uom,
+            eventID: ev.eventID, time, container: input.key, addedBy: m.addedBy });
+        }
+      }
+    } else if ((ev.type === 'AggregationEvent' || ev.type === 'AssociationEvent') && ev.parentID && ev.action !== 'OBSERVE') {
+      change(ev, time);
+    }
+  }
+
+  const aliases = [], problems = [];
+  for (const id of [...named].sort(compareText)) {
+    const d = describe(id);
+    if (d.problem) problems.push({ id, reason: d.problem });
+    else if (d.key !== id) aliases.push({ from: id, to: d.key });
+  }
+  return { processes, memberships, inside, holding, lots, lotOf, seen, aliases, problems };
+}
+
+// Two memberships met if their periods share a moment.
+const met = (a, b) => (a.to === null || b.from < a.to) && (b.to === null || a.from < b.to);
+
+module.exports = { LEAVES, ARRIVES, BEFORE_LEAVING, step, things, processID, lotNumbers, read, met };
