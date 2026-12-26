@@ -129,6 +129,13 @@ test('a profile cannot take a built-in name for other decisions, and a limited d
   const old = checkJudgment(sealed({ ...body, profile: sealed(profile) }), { documents: chain });
   assert.deepEqual([old.status, old.checks.profile, old.checks.contents, reasons(old.alerts)], ['current', 'match', 'match', ['PROFILE_NAME_TAKEN']]);
   assert.deepEqual([old.alerts[0].decisions, old.alerts[0].builtIn], [loose, UNIVERSES.baseline]);
+  // Until v0.14.1 strict itself carried a sensor threshold of 3.
+  const strict = { name: 'strict', decisions: { ...UNIVERSES.strict, sensorThreshold: 3 } };
+  const former = checkJudgment(judge(chain, { root: LOT + 'A', profile: strict, maskOptions, ...signer }), { documents: chain, maskOptions, ...mine });
+  assert.deepEqual([former.status, former.alerts, reasons(former.notices).includes('SENSOR_THRESHOLD_NOT_EVALUATED')], ['current', [], true]);
+  for (const change of [{ sensorThreshold: 4 }, { sensorThreshold: 3, tolerance: 1 }]) {
+    assert.throws(() => judge(chain, { root: LOT + 'A', maskOptions, profile: { name: 'strict', decisions: { ...UNIVERSES.strict, ...change } } }), e => e.path === 'profile.name');
+  }
   for (const name of ['baseline', 'recall']) {
     const report = ask(judge(chain, { root: LOT + 'A', profile: name, ...signer }));
     assert.deepEqual([report.status, report.reviewRequired, reasons(report.notices)], ['current', false, ['VALIDITY_NOT_STATED', 'NO_ISSUER_STATED']], name);
@@ -146,6 +153,13 @@ test('a log that could not be read again is not made', t => {
   const refused = log('--existing-log', put('log.json', first.report), '--file', file);
   assert.deepEqual([refused.code, refused.printed, refused.failure.code], [1, 0, 'TooLarge']);
   assert.match(refused.failure.reason, /No log was made\. Keep the last log .* start a new one without --existing-log/);
+  // Many large files at once make more text than Node can hold.
+  const small = put('small.json', { n: 1 }), stringify = JSON.stringify;
+  const full = t.mock.method(JSON, 'stringify', (value, ...more) => { if (value?.entries) throw new RangeError('Invalid string length'); return stringify(value, ...more); });
+  const many = log('--file', small);
+  full.mock.restore();
+  assert.deepEqual([many.code, many.printed, many.failure.code, /start a new one/.test(many.failure.reason)], [1, 0, 'TooLarge', true]);
+  assert.equal(log('--file', small).code, 0);
   // A log that an earlier version made so large names the same way out.
   const large = put('large.json', '');
   fs.truncateSync(large, 64 * 1024 * 1024 + 1);
@@ -169,6 +183,17 @@ test('a document that only shares its place with a masked file needs a look', t 
     ['a place by its address', verifyConnectivity(masked, [place.readPoint.id], maskOptions), true, false]]) {
     assert.deepEqual([report.linked, report.goodsOrEventMatched, report.reviewRequired, report.alerts], [linked, goods, false, []], name);
   }
+  // A room as the parent of its devices is a place, and a product number
+  // without a lot is on every delivery of the product.
+  const { epcList, ...room } = event(1, { type: 'AssociationEvent', action: 'ADD', bizStep: 'assembling', parentID: place.readPoint.id, childEPCs: ['https://id.gs1.org/8004/9521234A1'] });
+  void epcList;
+  const kind = (n, epcClass) => event(n, { epcList: [], quantityList: [{ epcClass, quantity: 5 }] }), gtin = 'https://id.gs1.org/01/09521234543213', urn = 'urn:epc:idpat:sgtin:9521234.054321.*';
+  const against = (a, b) => { const r = verifyConnectivity(maskEvents([doc(a)], maskOptions), [doc(b)], maskOptions); return [r.linked, r.goodsOrEventMatched, reasons(r.alerts).join()]; };
+  for (const [name, a, b] of [['room', room, event(9, place)], ['room, no read point', room, { ...room, eventID: event(9).eventID, childEPCs: ['https://id.gs1.org/8004/9521234B2'] }],
+    ['product', kind(1, gtin), kind(9, gtin)], ['product as a URN', kind(1, urn), kind(9, urn)]]) assert.deepEqual(against(a, b), [true, false, 'NO_GOODS_OR_EVENT_MATCHED'], name);
+  for (const [name, a, b] of [['the room itself', room, room], ['the product itself', kind(1, gtin), kind(1, gtin)], ['the same device', room, { ...room, eventID: event(9).eventID }],
+    ['a container', event(1, { epcList: ['https://id.gs1.org/00/095201234567891235'] }), event(9, { epcList: ['https://id.gs1.org/00/095201234567891235'] })],
+    ['a private number', event(1, { epcList: ['https://example.com/box/7'] }), event(9, { epcList: ['https://example.com/box/7'] })]]) assert.deepEqual(against(a, b), [true, true, ''], name);
   const lot = maskEvents([doc(event(1, { epcList: [], quantityList: [{ epcClass: LOT + 'A', quantity: 2 }] }))], maskOptions);
   assert.equal(verifyConnectivity(lot, [doc(event(9, { epcList: [], quantityList: [{ epcClass: LOT + 'A', quantity: 5 }] }))], maskOptions).goodsOrEventMatched, true);
   const put = withDir(t), prove = d => cli(t, runDte, 'prove', '--masked', put('masked.json', masked), '--original', put('doc.json', d), '--secret-file', put('secret.txt', secret));

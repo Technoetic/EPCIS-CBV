@@ -12,7 +12,7 @@ const {
   PINNED, CANONICAL, TYPES, check, ProfileError, object, uri, context, sameContent,
 } = require('./profile.cjs');
 const { validateDocument, validateEvent } = require('./validate.cjs');
-const { keyOf } = require('./identity.cjs');
+const { describe, keyOf } = require('./identity.cjs');
 const { signDataIntegrity, assessTrust, alertsFrom, moment, entry, SIGNING_LIMITS } = require('./signing.cjs');
 const {
   HASH_PREFIX, HASH_TAG, KEYED_PREFIX, hashUri, createMasker, maskEvent, hiddenValues, secretIdOf,
@@ -522,13 +522,21 @@ function collectHashOccurrences(events) {
 // Where a masked file names goods or an event. Places, parties, devices and
 // orders are named elsewhere, and two unrelated deliveries can share them.
 const GOODS_OR_EVENT = /\.(?:epcList|childEPCs|inputEPCList|outputEPCList|correctiveEventIDs)\[\d+\]$|\.(?:parentID|epcClass|eventID|transformationID)$/;
+// A room can be the parent of the devices in it, and a product number without a
+// lot or a serial number stands on every delivery of that product.
+function namesGoodsOrEvent({ uri: value, fields: at }) {
+  const { scheme, level } = describe(value);
+  return at.some(f => GOODS_OR_EVENT.test(f)) && !at.some(f => /\.(?:readPoint|bizLocation)\.id$/.test(f)) &&
+    level !== 'class' && !['sgln', 'pgln', 'gsrn', 'gsrnp'].includes(scheme);
+}
 
 /**
  * Which of the candidates (URIs, or the documents that hold them) occur in a
  * masked file. A file that was masked with a secret can only be compared by
  * somebody who has it, and a wrong secret is an error, not "not linked".
- * goodsOrEventMatched says whether a match names goods or an event. A whole
- * document that only shares its places with the file needs a look.
+ * goodsOrEventMatched says whether a match names goods (an item, a lot or a
+ * container) or an event. A whole document that only shares its places or its
+ * product numbers with the file needs a look.
  */
 function verifyConnectivity(maskedInput, candidates, options = {}) {
   const holder = maskedInput?.advisory ?? maskedInput;
@@ -551,9 +559,9 @@ function verifyConnectivity(maskedInput, candidates, options = {}) {
     if (slot) matches.push({ uri: candidate, eventIDs: [...slot.eventIDs].sort(), fields: [...slot.fields].sort() });
     else unmatched.push(candidate);
   }
-  const goodsOrEventMatched = matches.some(m => m.fields.some(f => GOODS_OR_EVENT.test(f)));
+  const goodsOrEventMatched = matches.some(namesGoodsOrEvent);
   const alerts = single || goodsOrEventMatched || !matches.length ? []
-    : [entry('NO_GOODS_OR_EVENT_MATCHED', 'the document and the masked file share only places, parties or the like, and no goods and no event. That does not show that they are about the same delivery',
+    : [entry('NO_GOODS_OR_EVENT_MATCHED', 'the document and the masked file share only places, parties, product numbers without a lot or serial number or the like, and no goods and no event. That does not show that they are about the same delivery',
       { count: matches.length, fields: [...new Set(matches.flatMap(m => m.fields.map(f => f.replace(/^events\[\d+\]\./, '').replace(/\[\d+\]/g, '[]'))))].slice(0, 5) })];
   return { schema: 'epcis/dte-connectivity/1.1', scheme: masker.scheme, linked: matches.length > 0, ok: matches.length > 0, goodsOrEventMatched,
     reviewRequired: alerts.length > 0, alerts,

@@ -381,9 +381,11 @@ const UNIVERSES = {
 };
 
 // The built-in name that a profile carries although it decides something else.
+// A strict profile as v0.14.1 wrote it did not borrow its name.
 const takenName = ({ name, decisions }) => {
   const own = Object.keys(UNIVERSES).find(k => k === name.toLowerCase());
-  return own && canonicalJson(UNIVERSES[own]) !== canonicalJson(decisions) ? own : null;
+  const is = built => canonicalJson(built) === canonicalJson(decisions);
+  return own && !is(UNIVERSES[own]) && !(own === 'strict' && is({ ...UNIVERSES.strict, sensorThreshold: 3 })) ? own : null;
 };
 
 function declareProfile(input) {
