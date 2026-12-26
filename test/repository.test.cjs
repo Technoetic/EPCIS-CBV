@@ -25,14 +25,16 @@ function requiredCheck(written) {
   for (const line of text.split('\njobs:\n')[1].split('\n')) assert.ok(!/^ {0,2}[^ #]/.test(line) || /^ {2}[\w-]+:$/.test(line), line);
   const { 'all-passed': last, ...others } = jobsOf(text);
   assert.ok(last && Object.keys(others).length >= 3);
-  const { steps, needs, 'timeout-minutes': minutes, 'runs-on': system, ...rest } = readJob(text, 'all-passed');
-  const plain = value => value.replace(/\s+#.*$/, '');
+  // The values without the comments behind them.
+  const plain = keys => Object.fromEntries(Object.entries(keys).map(([key, value]) => [key, value.replace(/(?:^|[ \t]+)#.*$/gm, '')]));
+  const { steps, ...keys } = readJob(text, 'all-passed');
+  const { needs, 'timeout-minutes': minutes, 'runs-on': system, ...rest } = plain(keys);
   assert.deepEqual(rest, { name: 'all-passed', if: 'always()' });
-  assert.deepEqual(/^\[(.+)\]$/.exec(plain(needs))[1].split(', ').sort(), Object.keys(others).sort());
-  assert.match(plain(minutes), /^\d+$/);
-  assert.match(plain(system), /^ubuntu-[\w.-]+$/);
+  assert.deepEqual(/^\[(.+)\]$/.exec(needs)[1].split(', ').sort(), Object.keys(others).sort());
+  assert.match(minutes, /^\d+$/);
+  assert.match(system, /^ubuntu-[\w.-]+$/);
   assert.equal(steps.length, 1);
-  const [{ name, ...step }] = steps;
+  const { name, ...step } = plain(steps[0]);
   assert.ok(name);
   assert.deepEqual(step, { env: "\nRESULTS: ${{ join(needs.*.result, ' ') }}",
     run: '|\necho "Results: $RESULTS"\ntest -n "$RESULTS"\nfor result in $RESULTS; do test "$result" = success; done' });
@@ -51,8 +53,9 @@ test('the one required check waits for every other job and accepts only success'
 });
 
 test('a required check that is always green is noticed, and a comment or a newer runner is not', () => {
-  const text = read('.github/workflows/verify.yml');
-  const at = text.indexOf('\n  all-passed:\n');
+  const written = read('.github/workflows/verify.yml'), at = written.indexOf('\n  all-passed:\n');
+  // Without the comments of the last job, so that one more comment there does not hide the places below.
+  const text = written.slice(0, at) + written.slice(at).replace(/[ \t]+#.*$/gm, '');
   // In the last job only. A value that may change (runner, timeout, names) is not named here.
   const change = (from, to) => {
     assert.equal(text.slice(at).split(from).length, 2, from);
@@ -85,6 +88,12 @@ test('a required check that is always green is noticed, and a comment or a newer
     assert.notEqual(changed, text, why);
     assert.throws(() => requiredCheck(changed), { code: 'ERR_ASSERTION' }, why);
   }
+  // A line break that only YAML knows ends the comment before it.
+  for (const end of ['\r', '\x85', '\u2028', '\u2029']) {
+    assert.throws(() => requiredCheck(change(name, `${name}    # why${end}    continue-on-error: true\n`)), /a line ends with/);
+  }
+  const behind = part => change(part, part.trimEnd() + ' # why\n');
+  for (const part of [name, env, loop, '    if: always()\n', '        env:\n', '        run: |\n', step]) requiredCheck(behind(part));
   for (const fine of [text.replace(/\n/g, '\r\n'), change(env, '          # why\n\n' + env), change(loop, '# why\n          ' + loop),
     text.slice(0, at) + text.slice(at).replace(/runs-on: .*/, 'runs-on: ubuntu-28.04 # newer'), text.slice(0, at) + text.slice(at).replace(/timeout-minutes: .*/, 'timeout-minutes: 11 # slow'),
     change(step, '      - name: Look at every job\n')]) requiredCheck(fine);
@@ -93,6 +102,8 @@ test('a required check that is always green is noticed, and a comment or a newer
 test('CI runs the checks exactly as written, and no step can be skipped or ignored', () => {
   const text = read('.github/workflows/verify.yml');
   assert.doesNotMatch(text, /^(?:env|defaults):/m);
+  // Either of these would check the code of main in place of the change.
+  for (const other of [/^[^#\n]*pull_request_target/m, /^(?:[^#\n]*[\s{,])?["']?(?:ref|repository)["']? *:/m]) assert.doesNotMatch(text, other);
   const jobs = Object.fromEntries(Object.keys(jobsOf(text)).map(name => [name, readJob(text, name)]));
   for (const [name, { steps, ...job }] of Object.entries(jobs)) {
     assert.ok(steps.length, name);
