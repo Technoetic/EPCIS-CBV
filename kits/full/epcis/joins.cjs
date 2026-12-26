@@ -284,7 +284,7 @@ function read(events, options = {}) {
     if (ev.type === 'TransformationEvent') {
       const id = processID(ev);
       if (!processes.has(id)) {
-        processes.set(id, { id, transformationID: ev.transformationID ?? null, events: [], inputs: [], outputs: [], contents: [] });
+        processes.set(id, { id, transformationID: ev.transformationID ?? null, events: [], inputs: [], outputs: [], contents: [], back: new Map() });
       }
       const p = processes.get(id), stamp = x => ({ ...x, eventID: ev.eventID, time });
       p.events.push({ eventID: ev.eventID, time });
@@ -311,6 +311,14 @@ function read(events, options = {}) {
         }
       }
     } else if (packs(ev)) change(ev, time);
+  }
+  // What went into a process before it came out of it had been there before, for
+  // example a product that came back for a repair. It is not a repair when the
+  // process made it first and used some of it later.
+  for (const p of processes.values()) {
+    const first = list => { const at = new Map(); for (const x of list) if (!(at.get(x.key) <= x.time)) at.set(x.key, x.time); return at; };
+    const used = first([...p.inputs, ...p.contents]);
+    for (const [key, time] of first(p.outputs)) if (used.get(key) <= time) p.back.set(key, used.get(key));
   }
 
   const aliases = [], problems = [];
@@ -345,10 +353,7 @@ function reaches(reading, root, follow = () => true) {
     for (const [p, time] of uses.get(key) || []) {
       if (time < since || processes.has(p)) continue;
       processes.add(p);
-      for (const out of p.outputs) {
-        const back = (uses.get(out.key) || []).filter(([q]) => q === p).map(([, at]) => at);
-        lower(out.key, back.length ? back.reduce((a, b) => (a < b ? a : b)) : EVER);
-      }
+      for (const out of p.outputs) lower(out.key, p.back.get(out.key) ?? EVER);
     }
   }
   return { from, processes };

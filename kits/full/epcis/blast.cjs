@@ -126,16 +126,13 @@ function reach(documents, options, report) {
   const open = label => (reusable(label.key) ? label.stay : { from: label.stay.from, to: null });
 
   // From when on a product of a process counts: from the start of the process, or
-  // from the moment at which the product itself went into it and came out again.
-  const wentIn = new Map(), start = (p, key) => wentIn.get(p).get(key) ?? p.events[0].time;
+  // from the moment at which the product itself went into it to come out again.
+  const start = (p, key) => p.back.get(key) ?? p.events[0].time;
   const serial = key => identifierKind(key) === 'serial';
   // Thing -> where it went into a process, itself or inside a container. The
   // path is serial only if every container around it has a serial identifier.
   const uses = new Map(), serialUses = new Set();
   for (const p of J.processes.values()) {
-    const first = new Map();
-    for (const x of [...p.inputs, ...p.contents]) if (!(first.get(x.key) <= x.time)) first.set(x.key, x.time);
-    wentIn.set(p, first);
     for (const x of p.inputs) { serialUses.add(x); push(uses, x.key, { p, eventID: x.eventID, time: x.time, container: null, serial: true }); }
     const around = new Map(p.contents.map(x => [x.eventID + ' ' + x.key, x.membership.container]));
     for (const x of p.contents) {

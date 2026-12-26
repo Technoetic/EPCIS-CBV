@@ -230,6 +230,18 @@ test('a product that came back is affected from the repair on, not before', () =
   assert.deepEqual([run(late, PART).shipped, alerts(run(late, PART))], [[unit(1)], ['LATE_TRANSFORMATION_INPUT']]);
 });
 
+test('a lot that a process made first is affected from then on, also when some of it goes back in', () => {
+  const run1 = { transformationID: 'https://example.com/process/8' }, use = make('3', [amount(LOT, 5)], [unit(1)]);
+  // One process in two events: the lot comes out at 1, and two pieces of it go in again at 5.
+  const made = [make('1', [some(RAW)], [amount(LOT, 30)], run1), use, make('5', [amount(LOT, 2)], [unit(2)], run1)];
+  assert.deepEqual(reached(blast(made), 'material'), [LOT, unit(1), unit(2)].sort());
+  assert.deepEqual(run(made).produced, [unit(1), unit(2)]);
+  // The lot was there before, and two pieces of it are repaired with the root at 5.
+  const repaired = [make('1', [some(PART)], [amount(LOT, 30)]), use, make('5', [some(RAW), amount(LOT, 2)], [amount(LOT, 2)], run1)];
+  assert.deepEqual(reached(blast(repaired), 'material'), [LOT]);
+  assert.deepEqual(run(repaired).produced, []);
+});
+
 test('a part that was taken off before the product went into the batch is not affected', () => {
   const more = { transformationID: 'https://example.com/process/9' };
   const events = off => [make('1', [some(PART)], [unit(5), unit(6)]), pack('2', unit(5), [unit(6)]), make('3', [some(RAW)], [], more), unpack(off, unit(5), [unit(6)]), make('5', [unit(5)], [unit(5)], more)];
