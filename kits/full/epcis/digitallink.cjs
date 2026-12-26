@@ -242,14 +242,32 @@ function writeUrn(scheme, pairs, gcpLength) {
 }
 
 const PRIMARY = ['00', '01', '253', '255', '401', '402', '414', '417', '8003', '8004', '8006', '8010', '8017', '8018'];
+// Which key a qualifier belongs to: the "dlpkey" entries of the dictionary.
+const QUALIFIES = { 10: ['01', '8006'], 21: ['01', '8006'], 22: ['01', '8006'], 235: ['01'], 254: ['414'],
+  7040: ['414', '417', '8004'], 8011: ['8010'], 8019: ['8017', '8018'] };
+// Keys without a check digit. Any text can follow these numbers in an address.
+const LOOSE = ['401', '8004', '8010'];
+
+// An application identifier and its value behind a key, or why it cannot be
+// there. Two serials below a numbered company folder must never get one key,
+// so nothing that names something else is passed over. A number that names
+// nothing (17, 3103) may follow a key that has a check digit.
+function qualifierProblem(ai, k, v) {
+  if (!/^\d{2,4}$/.test(k) || !v) return bad('expected each application identifier once, with a value');
+  if (PRIMARY.includes(k)) return bad(`${k} starts another GS1 key and cannot qualify ${ai}`);
+  if (Object.hasOwn(QUALIFIES, k) ? !QUALIFIES[k].includes(ai) : LOOSE.includes(ai)) return bad(`${k} does not qualify ${ai}`);
+  return Object.hasOwn(RULES, k) ? problemOf(k, v) : null;
+}
 
 /**
  * Find the GS1 key in a web address. A company may use its own domain, put its
- * own path in front of the key, and add a query string.
+ * own path in front of the key, and add a query string. That path may contain
+ * numbers which look like a key, so the last one that is complete counts.
  *
- * { ai, value, qualifiers, home, before, url }, or { problem, home }.
- * On a private domain a value that breaks its rule may simply not be a GS1
- * identifier. On id.gs1.org it is a broken one.
+ * { ai, value, qualifiers, home, at, before, url }, or { problem, home }.
+ * at is the position of the key among the parts of the path. On a private
+ * domain a value that breaks its rule may simply not be a GS1 identifier. On
+ * id.gs1.org it is a broken one.
  */
 function readLink(address) {
   const url = new URL(address), home = /^id\.gs1\.org\.?$/i.test(url.hostname);
@@ -259,23 +277,27 @@ function readLink(address) {
   } catch {
     return { home, problem: bad('invalid percent-encoding') };
   }
-  if (!home && segments.length > 1 && segments.at(-1) === '') segments.pop();
+  if (segments.length > 1 && segments.at(-1) === '') {
+    if (home) return { home, problem: bad('a GS1 Digital Link does not end in a slash') };
+    segments.pop();
+  }
   let problem = null;
-  for (let i = 0; i + 1 < (home ? 2 : segments.length); i++) {
+  for (let i = home ? 0 : segments.length - 2; i >= 0 && i + 1 < segments.length; i--) {
     const ai = segments[i], rest = segments.slice(i + 2);
     if (!PRIMARY.includes(ai)) continue;
     const short = ai === '01' && /^(?:\d{8}|\d{12,13})$/.test(segments[i + 1]);
     const value = short ? segments[i + 1].padStart(14, '0') : segments[i + 1];
     const qualifiers = {};
     let wrong = problemOf(ai, value);
+    // Room 401 or an order number is no key. A company prefix has 6 digits or more.
+    if (!wrong && !home && LOOSE.includes(ai) && !/^\d{6}/.test(value)) wrong = bad('a GS1 Company Prefix has 6 to 12 digits');
     if (!wrong && rest.length % 2) wrong = bad('expected a value after each application identifier in the path');
     for (let j = 0; j < rest.length && !wrong; j += 2) {
       const [k, v] = [rest[j], rest[j + 1]];
-      if (!/^\d{2,4}$/.test(k) || k in qualifiers || !v) wrong = bad('expected each application identifier once, with a value');
-      else if (Object.hasOwn(RULES, k)) wrong = problemOf(k, v);
+      wrong = k in qualifiers ? bad('expected each application identifier once, with a value') : qualifierProblem(ai, k, v);
       qualifiers[k] = v;
     }
-    if (!wrong) return { ai, value, qualifiers, home, before: segments.slice(0, i).join('/'), url };
+    if (!wrong) return { ai, value, qualifiers, home, at: i, before: segments.slice(0, i).join('/'), url };
     problem ||= wrong;
   }
   return { home, problem: problem || bad(home ? 'unsupported or malformed GS1 Digital Link path' : 'no GS1 key in this web address', home ? 'UnsupportedScheme' : 'UnsupportedDomain') };
@@ -303,7 +325,7 @@ function parseDigitalLink(value) {
     ...(url.search ? [{ part: 'query', value: url.search.slice(1) }] : []),
     ...(url.hash ? [{ part: 'fragment', value: url.hash.slice(1) }] : []),
   ];
-  return { scheme, pairs, digitalLink: linkOf(pairs), dropped, checkDigit: ['401', '8004', '8010'].includes(ai) ? 'none-in-this-key' : 'valid' };
+  return { scheme, pairs, digitalLink: linkOf(pairs), dropped, checkDigit: LOOSE.includes(ai) ? 'none-in-this-key' : 'valid' };
 }
 
 const levelOf = urn => urn.startsWith('urn:epc:id:') ? 'id' : 'class';
@@ -380,6 +402,7 @@ module.exports = {
   ORIGIN,
   SCHEMES,
   RULES,
+  PRIMARY,
   problemOf,
   readLink,
   checkDigit,
