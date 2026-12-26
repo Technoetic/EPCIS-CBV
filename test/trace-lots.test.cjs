@@ -38,7 +38,7 @@ test('a lot that leaves by amount is in the summary, added up per unit without r
     scan(4, 'departing', some(amount('urn:epc:class:lgtin:9521234.054321.F1', 15))), scan(5, 'receiving', some(amount(lot('F1'), 60)))]);
   assert.deepEqual([out.counts.producedLots, out.counts.shippedLots, out.counts.receivedLots, out.counts.shipped], [1, 1, 1, 0]);
   assert.deepEqual(entry(out), { id: lot('F1'), produced: [{ quantity: 500, uom: null }], shipped: [{ quantity: 75, uom: null }],
-    received: [{ quantity: 60, uom: null }], unknownQuantity: false });
+    received: [{ quantity: 60, uom: null }], unknownQuantity: false, notLeft: [{ quantity: 425, uom: null }] });
   assert.equal(out.reviewRequired, false);
   const mixed = run([make(1, [amount(lot('F1'), 10, 'KGM')]), scan(3, 'shipping', some(amount(lot('F1'), 0.1, 'KGM'))),
     scan(4, 'shipping', some(amount(lot('F1'), 0.2, 'KGM'))), scan(5, 'shipping', some(amount(lot('F1'), 7)))]);
@@ -109,12 +109,12 @@ test('void_shipping takes back an amount of a lot', () => {
   }
 });
 
-test('a drum used for several batches, or sent away after use, still counts', () => {
+test('a drum used for several batches still counts, and one that was used up can leave', () => {
   const base = [make(1, [amount(lot('F1'), 100, 'KGM')]), pack(2, 'ADD', CRATE, inside(amount(lot('F1'), 40, 'KGM'))),
     make(3, null, { inputEPCList: [CRATE] }, { outputEPCList: [unit(1)] })];
   const out = run([...base, make(4, null, { inputEPCList: [CRATE] }, { outputEPCList: [unit(2)] })]);
   assert.deepEqual([out.produced, out.alerts], [[unit(1), unit(2)], []]);
-  assert.deepEqual(alerts(run([...base, scan(4, 'shipping', [CRATE])])), ['USED_LOT_MAY_REMAIN']);
+  assert.deepEqual(alerts(run([...base, scan(4, 'shipping', [CRATE])])), []);
   // The process gives the drum back, and says nothing about what is left in it.
   const back = [...base.slice(0, 2), make(3, null, { inputEPCList: [CRATE] }, { outputEPCList: [unit(1), CRATE] }), scan(4, 'shipping', [CRATE])];
   assert.deepEqual(alerts(run(back)), ['GONE_BEFORE_SCAN']);

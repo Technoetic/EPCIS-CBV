@@ -83,7 +83,7 @@ test('a step nobody can read, a scan without a step and other signs of transport
   const sold = run([made, scan(3, 'retail_selling', [unit(1)])]);
   assert.deepEqual([alerts(sold), notices(sold)], [[], ['LEFT_BY_OTHER_STEP', 'NOT_SEEN_LEAVING']]);
   // Every product is in one place only: the sold one is not looked for in the stock.
-  assert.deepEqual([sold.notLeft, sold.notices[0].examples.map(x => x.id)], [{ things: 1, lots: 0, used: 0, examples: [unit(2)] }, [unit(1)]]);
+  assert.deepEqual([sold.notLeft, sold.notices[0].examples.map(x => x.id)], [{ things: 1, lots: 0, used: 0, ended: 0, examples: [unit(2)] }, [unit(1)]]);
   const all = run([made, scan(2, null, [unit(1)]), scan(3, 'inspecting', [unit(1), unit(2)]), scan(4, 'shipping', [unit(1)])]);
   assert.deepEqual(all.steps, [{ bizStep: null, things: 1, lots: 0 }, { bizStep: 'commissioning', things: 2, lots: 1 },
     { bizStep: 'inspecting', things: 2, lots: 0 }, { bizStep: 'shipping', things: 1, lots: 0 }]);
@@ -237,7 +237,7 @@ test('ordinary work raises no alert, and what it leaves open is a notice', () =>
   assert.deepEqual([out.shipped, out.received, out.alerts, out.reviewRequired], [[unit(1), unit(2)], [unit(1), unit(2)], [], false]);
   assert.deepEqual(notices(out).sort(), ['DELETE_ALL', 'NOT_SEEN_LEAVING', 'OBSERVATION_ONLY']);
   assert.equal(out.notices.find(n => n.reason === 'DELETE_ALL').count, 2);
-  assert.deepEqual(out.notLeft, { things: 1, lots: 0, used: 0, examples: [unit(3)] });
+  assert.deepEqual(out.notLeft, { things: 1, lots: 0, used: 0, ended: 0, examples: [unit(3)] });
   // An emptying of a box with unknown contents matters when the box had moved.
   assert.deepEqual(alerts(run([make(1, [unit(1)]), pack(3, 'DELETE', BOX), scan(4, 'shipping', [unit(1)])])), []);
   assert.deepEqual(alerts(run([make(1, [unit(1)]), scan(2, 'receiving', [BOX]), pack(3, 'DELETE', BOX)])), ['NO_KNOWN_CONTENTS', 'UNMATCHED_DELETE_ALL']);

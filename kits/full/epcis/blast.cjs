@@ -18,7 +18,7 @@
 const { check, uri, instant } = require('./profile.cjs');
 const { history } = require('./history.cjs');
 const { describe, keyOf } = require('./identity.cjs');
-const { LEAVES, ARRIVES, EVER, step, destroys, read, reaches, things, met } = require('./joins.cjs');
+const { LEAVES, ARRIVES, EVER, step, destroys, read, reaches, carrier, things, met } = require('./joins.cjs');
 
 const RELATIONS = ['material', 'contents', 'container', 'co-packed'];
 const EXAMPLES = 5;
@@ -127,7 +127,8 @@ function reach(documents, options, report) {
 
   // From when on a product of a process counts: from the start of the process, or
   // from the moment at which the product itself went into it to come out again.
-  const start = (p, key) => p.back.get(key) ?? p.events[0].time;
+  // One that had left before was written down late and counts from the start.
+  const start = (p, key) => (p.late.has(key) ? EVER : p.back.get(key) ?? p.events[0].time);
   const serial = key => identifierKind(key) === 'serial';
   // Thing -> where it went into a process, itself or inside a container. The
   // path is serial only if every container around it has a serial identifier.
@@ -153,7 +154,7 @@ function reach(documents, options, report) {
   // rule is in reaches(). strict follows serial identifiers only.
   function material(strict) {
     const { from: affectedFrom } = reaches(J, root, strict ? (key, x) => serial(key) && (!x || serialUses.has(x)) : undefined);
-    const rows = new Map(), queue = [], opened = new Set(), since = new Map([[root, EVER]]);
+    const rows = new Map(), queue = [], opened = new Set(), since = new Map([[root, EVER]]), past = [];
     const put = (key, depth, link) => {
       if (rows.has(key) || excluded(key) || (strict && !serial(key))) return;
       rows.set(key, { key, depth, ...link });
@@ -164,7 +165,8 @@ function reach(documents, options, report) {
       const { depth } = rows.get(key);
       for (const [member, eventID] of J.lots.get(key) || []) put(member, depth + 1, { via: 'lot', eventID, from: key });
       for (const use of uses.get(key) || []) {
-        if (opened.has(use.p) || (strict && !use.serial) || use.time < affectedFrom.get(key)) continue;
+        if (opened.has(use.p) || (strict && !use.serial)) continue;
+        if (use.time < affectedFrom.get(key)) { if (!carrier(J, key)) past.push({ eventID: use.eventID, id: key, p: use.p }); continue; }
         opened.add(use.p);
         for (const out of use.p.outputs) put(out.key, depth + 1, made(key, use, out));
       }
@@ -173,7 +175,7 @@ function reach(documents, options, report) {
     const lower = (key, time) => { if (rows.has(key) && (!since.has(key) || time < since.get(key))) since.set(key, time); };
     for (const p of opened) for (const out of p.outputs) lower(out.key, start(p, out.key));
     for (const [key, members] of J.lots) if (rows.has(key)) for (const member of members.keys()) lower(member, since.get(key));
-    return { rows, opened, since };
+    return { rows, opened, since, past };
   }
 
   // Inside the root, or inside something made from it, at that time.
@@ -268,7 +270,7 @@ function reach(documents, options, report) {
 
   return { h, J, root, asked: options.root, observed: J.seen.has(root) || J.lots.has(root),
     budget, maxDepth, depthLimited, exclude, matched, excluded, censusExcluded: exclude.length ? [...taking].filter(excluded).length : 0,
-    reusable, open, uses, opened: M.opened, material: M.rows, inner, holders, beside, affected };
+    reusable, open, uses, opened: M.opened, past: M.past.filter(x => !M.opened.has(x.p)), material: M.rows, inner, holders, beside, affected };
 }
 
 // Names in the documents that the asker may have meant.
@@ -313,25 +315,31 @@ function unknownInputs({ J, reusable }) {
 // left, back (the last scan was an arrival), or used and ended for good. The
 // report does not follow shipments, but goods with a known way are not hidden
 // in an amount that is recorded somewhere else. `first` and `latest` are when a
-// key was named for the first and the last time.
+// key was named for the first and the last time, and `came` holds what has an
+// origin of its own on record: a first scan or an arrival.
 function fates({ h, J, uses }) {
-  const last = new Map(), first = new Map(), latest = new Map();
+  const last = new Map(), first = new Map(), latest = new Map(), came = new Set();
   const events = h.effective.map(ev => ({ ev, time: instant(ev.eventTime), kind: step(ev) })).sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0));
   for (const { ev, time, kind } of events) {
     const named = ['epc', 'child', 'input', 'output'].flatMap(role => things(ev, role)), leaves = LEAVES.has(kind), arrives = ARRIVES.has(kind);
     for (const x of named) { latest.set(x.key, time); if (!first.has(x.key)) first.set(x.key, time); }
     if (ev.type === 'ObjectEvent' && ev.action === 'DELETE' && !leaves && !arrives) for (const x of named) if (x.serial) last.set(x.key, 'ended');
+    if (ev.type === 'ObjectEvent' && (ev.action === 'ADD' || arrives)) for (const x of named) came.add(x.key);
     if (ev.type === 'TransformationEvent' || (ev.type === 'TransactionEvent' && ev.action === 'DELETE') || !(leaves || arrives || kind === 'void_shipping')) continue;
     const seen = new Set([...(ev.parentID ? [keyOf(ev.parentID)] : []), ...named.filter(x => x.serial).map(x => x.key)]);
     for (const at of seen) {
-      for (const m of J.inside.get(at) || []) if (m.serial && m.from <= time && (m.to === null || m.to > time)) seen.add(m.member);
+      for (const m of J.inside.get(at) || []) {
+        if (m.from > time || (m.to !== null && m.to <= time)) continue;
+        if (m.serial) seen.add(m.member);
+        if (arrives) came.add(m.member);
+      }
       if (leaves) last.set(at, 'left');
       else if (arrives) last.set(at, 'back');
       else last.delete(at);
     }
   }
   for (const [key, list] of uses) if (list.some(use => !use.p.outputs.some(x => x.key === key))) last.set(key, 'used');
-  return { last, first, latest };
+  return { last, first, latest, came };
 }
 
 // Many findings of one kind become one entry with a count and a few examples.
@@ -382,7 +390,7 @@ function review(r) {
   const grouping = key => unpacked(key) && !empty(key) && describe(key).item !== null && describe(key).holds === 'maybe';
   const made = new Set([...J.processes.values()].flatMap(p => p.outputs.map(x => x.key)));
   const ownOrigin = key => made.has(key) || [...(J.lotOf.get(key) || [])].some(lot => made.has(lot));
-  const { last, first, latest } = fates(r), from = new Map();
+  const { last, first, latest, came } = fates(r), from = new Map();
   for (const x of r.inner) if (!from.has(x.key) || x.stay.from < from.get(x.key)) from.set(x.key, x.stay.from);
   // Affected things that an amount of this key can stand for: not recorded only
   // before they were there, and not with a known way of their own. What came
@@ -400,11 +408,26 @@ function review(r) {
     if (!item || holds !== 'maybe' || level === 'instance' || affected.has(id) || excluded(id) || made.has(id) || J.inside.has(id)) continue;
     const same = number(id) === null ? [] : (units.get(inner(id)) || []).filter(x => number(x) === number(id));
     if (!same.length && twins.has(inner(id) + ' ' + number(id))) continue;
-    const found = (same.length ? same : units.get(inner(id)) || []).filter(x => mayBe(id, x)).sort();
+    // Other cases that were there before the goods hold something else.
+    const found = (same.length ? same : (units.get(inner(id)) || []).filter(x => first.get(id) >= (from.get(x) ?? EVER))).filter(x => mayBe(id, x)).sort();
     if (found.length) cases.push({ id, candidates: found.slice(0, 3).map(x => ({ id: x, why: same.length ? 'same item inside, same lot number' : 'same item inside' })) });
   }
+  // The other way round: an affected case, and the item in it by itself. With
+  // the lot number of the case it came out of it. Other units did not when they
+  // have an origin of their own or when nothing is known to be left of the case.
+  const sealed = new Map(), split = new Map(), numbersOf = key => (number(key) !== null ? [number(key)] : [...(J.lotOf.get(key) || [])].map(number).filter(x => x !== null));
+  for (const key of affected) if (describe(key).item && describe(key).holds === 'maybe' && !J.inside.has(key)) push(sealed, inner(key), key);
+  for (const id of sealed.size ? J.seen : []) {
+    const { holds, item } = describe(id);
+    if (!item || holds !== 'no' || affected.has(id) || excluded(id) || ownOrigin(id) || !sealed.has(inner(id))) continue;
+    const all = sealed.get(inner(id)), mine = numbersOf(id), twin = all.find(x => numbersOf(x).some(y => mine.includes(y)));
+    const key = twin ?? (came.has(id) ? undefined : all.find(x => mayBe(id, x)));
+    if (key !== undefined && !split.has(key)) split.set(key, { id: key, other: id, why: twin ? 'same item inside, same lot number' : 'same item inside' });
+  }
+  // Asked about a case itself, its contents matter unless it was used as a case.
+  const asked = key => key === root && grouping(key) && !uses.has(key) && !split.has(key);
   alert('NO_KNOWN_CONTENTS', 'The documents never say what was inside this container or case, so goods may be missing from the list.',
-    [...each(r.inner.map(x => x.key).filter(key => empty(key) || (key === root && grouping(key)))), ...cases]);
+    [...each(r.inner.map(x => x.key).filter(key => empty(key) || asked(key))), ...split.values(), ...cases]);
 
   // Even if every output is listed, its neighbours in that container are not.
   const unknown = new Map(unknownInputs(r).filter(x => !excluded(x.id) && !(x.p.outputs.length && x.p.outputs.every(o => excluded(o.key))))
@@ -500,7 +523,11 @@ function review(r) {
   notice('MISSING_ORIGINALS', 'These events were declared wrong, and the documents hold the declaration but not the original.', h.absentOriginals.map(eventID => ({ eventID })));
   notice('EXCLUDE_MATCHED_NOTHING', 'No identifier that took part in a process or a container starts with this prefix.', each(r.exclude.filter(x => !r.matched.has(x))));
   notice('NO_KNOWN_CONTENTS', 'The GTIN names a grouping of items, and the documents do not say which items were in it.',
-    each(r.inner.map(x => x.key).filter(key => key !== root && grouping(key))));
+    each(r.inner.map(x => x.key).filter(key => grouping(key) && !asked(key) && !split.has(key))));
+  notice('EARLIER_THAN_REWORK', 'The goods went into this process before they came back and went into one together with affected goods. What was made of them earlier is not listed.',
+    r.past.map(({ eventID, id }) => ({ eventID, id })));
+  notice('LATE_TRANSFORMATION_INPUT', 'These goods had left or were used up before this process, and nothing shows them back. It is read as written down late, so what was made of them earlier is listed.',
+    [...r.opened].flatMap(p => [...p.late].filter(key => !excluded(key)).map(id => ({ eventID: p.outputs.find(x => x.key === id).eventID, id }))));
   notice('CO_PACKED_CONTENTS_UNKNOWN', 'This container only shared a larger one with affected goods, and the documents do not say what was inside it.',
     each(r.beside.map(x => x.key).filter(key => !listed.has(key) && empty(key))));
   if (r.depthLimited) notices.push({ reason: 'DEPTH_LIMITED', maxDepth: r.maxDepth, detail: 'Paths go on beyond the graph depth that was asked for.' });

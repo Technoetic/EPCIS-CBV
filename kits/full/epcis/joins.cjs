@@ -20,6 +20,14 @@ const compareText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const LEAVES = new Set(['shipping', 'departing', 'consigning']);
 const ARRIVES = new Set(['receiving', 'arriving', 'accepting']);
 const BEFORE_LEAVING = new Set(['loading', 'staging_outbound']);
+// Goods also get away without a shipment: over the counter, or past a gate that
+// may be scanned on the way in as well.
+const SOLD = new Set(['retail_selling', 'dispensing']);
+const GATES = new Set(['entering_exiting', 'collecting']);
+// Somebody has the goods at hand. What is reworked had been finished before.
+const REWORK = new Set(['repairing', 'replacing', 'removing', 'disassembling', 'repackaging']);
+const AT_HAND = new Set([...REWORK, 'assembling', 'commissioning', 'creating_class_instance', 'cycle_counting', 'encoding', 'holding', 'inspecting',
+  'installing', 'packing', 'picking', 'sampling', 'stock_taking', 'stocking', 'storing', 'unloading', 'unpacking']);
 
 // The GS1 context maps "cbv:" to the CBV web vocabulary, so the prefixed form
 // of a standard term means the same as its short form.
@@ -86,6 +94,19 @@ function addUp(values) {
   return (s.slice(0, scale) + '.' + s.slice(scale)).replace(/0+$/, '').replace(/\.$/, '');
 }
 
+// One key for the parts of a site: everything below one location number, and
+// the door and the hall that an event names together.
+function sitesOf(events) {
+  const up = new Map(), one = new Map();
+  const top = x => { const path = []; while (up.has(x)) { path.push(x); x = up.get(x); } for (const y of path) up.set(y, x); return x; };
+  for (const ev of events) {
+    const [a, b] = [ev.readPoint?.id, ev.bizLocation?.id].filter(Boolean).map(x => keyOf(x).replace(/\/254\/.*$/, ''));
+    if (a !== undefined) one.set(ev.eventID, a);
+    if (b !== undefined && top(a) !== top(b)) up.set(top(a), top(b));
+  }
+  return new Map([...one].map(([id, a]) => [id, top(a)]));
+}
+
 /**
  * Read effective events once, in time order. At one instant, what was inside
  * before it comes out first, then additions, then transformations, then the
@@ -95,10 +116,12 @@ function addUp(values) {
  * and filled afterwards. options.tie orders events of the same kind at the
  * same instant; without it their IDs do.
  *
- * processes   Map id -> { id, transformationID, events, inputs, outputs, contents }
+ * processes   Map id -> { id, transformationID, events, inputs, outputs, contents, back, late }
  *             contents: things that went in only because their container did;
  *             container is the input, membership says where they were in it,
- *             again is true when the same contents had already been used once
+ *             again is true when the same contents had already been used once;
+ *             back: Map key -> time at which a thing went in that came out
+ *             again; late: such keys that had left before and were not seen back
  * memberships [{ container, member, kind, serial, quantity, uom, from, to, addedBy, removedBy, amounts }]
  *             kind is packed (AggregationEvent) or attached (AssociationEvent);
  *             the period is [from, to) in microseconds, to is null while open;
@@ -115,6 +138,7 @@ function addUp(values) {
  * seen        every key that any event names
  * aliases     [{ from, to }] texts that differ from their key
  * problems    [{ id, reason }] texts that look like GS1 identifiers but cannot be read
+ * siteOf      eventID -> one key for the site at which it happened, or null
  */
 function read(events, options = {}) {
   const until = options.until ?? null;
@@ -284,7 +308,7 @@ function read(events, options = {}) {
     if (ev.type === 'TransformationEvent') {
       const id = processID(ev);
       if (!processes.has(id)) {
-        processes.set(id, { id, transformationID: ev.transformationID ?? null, events: [], inputs: [], outputs: [], contents: [], back: new Map() });
+        processes.set(id, { id, transformationID: ev.transformationID ?? null, events: [], inputs: [], outputs: [], contents: [], back: new Map(), late: new Set() });
       }
       const p = processes.get(id), stamp = x => ({ ...x, eventID: ev.eventID, time });
       p.events.push({ eventID: ev.eventID, time });
@@ -314,11 +338,20 @@ function read(events, options = {}) {
   }
   // What went into a process before it came out of it had been there before, for
   // example a product that came back for a repair. It is not a repair when the
-  // process made it first and used some of it later.
+  // process made it first and used some of it later. Nor is it one when the
+  // goods had left and nothing shows them back: that process was written down
+  // late, often at the end of the shift, and what left had the input in it.
+  let sites = null, atHand = null;
+  const siteOf = eventID => (sites ||= sitesOf(list.map(x => x.ev))).get(eventID) ?? null;
   for (const p of processes.values()) {
-    const first = list => { const at = new Map(); for (const x of list) if (!(at.get(x.key) <= x.time)) at.set(x.key, x.time); return at; };
+    const first = all => { const at = new Map(); for (const x of all) if (!(at.get(x.key)?.time <= x.time)) at.set(x.key, x); return at; };
     const used = first([...p.inputs, ...p.contents]);
-    for (const [key, time] of first(p.outputs)) if (used.get(key) <= time) p.back.set(key, used.get(key));
+    for (const [key, out] of first(p.outputs)) {
+      const x = used.get(key);
+      if (!(x?.time <= out.time)) continue;
+      atHand ||= presence(list, { processes, holding, siteOf });
+      if (carrier({ inside }, key) || atHand(p, x, out.time)) p.back.set(key, x.time); else p.late.add(key);
+    }
   }
 
   const aliases = [], problems = [];
@@ -327,12 +360,98 @@ function read(events, options = {}) {
     if (d.problem) problems.push({ id, reason: d.problem });
     else if (d.key !== id) aliases.push({ from: id, to: d.key });
   }
-  return { processes, memberships, inside, holding, gaps, ties, lots, lotOf, seen, aliases, problems };
+  return { processes, memberships, inside, holding, gaps, ties, lots, lotOf, seen, aliases, problems, siteOf };
 }
 
-// What goes into a process at such a step is meant to end there.
-const destroys = ev => ['destroying', 'decommissioning'].includes(step(ev)) ||
+// Could this thing, or this much of a lot, have been at hand when it went into
+// the process? It could unless it had been used up or had left before. After a
+// departure something has to show it back: a void, an arrival for the process
+// or at its place, or another scan at that place. What goes in after the first
+// output may be the output, so only what went in up to then has to be there.
+function presence(list, { processes, holding, siteOf }) {
+  const trips = new Map(), taken = new Map(), made = new Map();
+  const push = (map, key, value) => { if (!map.has(key)) map.set(key, []); map.get(key).push(value); };
+  for (const p of processes.values()) {
+    for (const x of [...p.inputs, ...p.contents]) if (!x.again) push(taken, x.key, { ...x, p });
+    for (const x of p.outputs) push(made, x.key, { ...x, p });
+  }
+  const steps = new Map(list.map(({ ev }) => [ev.eventID, step(ev)]));
+  for (const { ev, time } of list) {
+    if (ev.type === 'TransformationEvent' || (ev.type === 'TransactionEvent' && ev.action === 'DELETE')) continue;
+    const kind = steps.get(ev.eventID), { eventID } = ev;
+    if (ev.type === 'ObjectEvent' && ev.action === 'ADD') for (const x of things(ev, 'epc')) push(made, x.key, { ...x, time, eventID, p: null });
+    const way = LEAVES.has(kind) || SOLD.has(kind) ? 'out' : ARRIVES.has(kind) ? 'in' : kind === 'void_shipping' ? 'void' : AT_HAND.has(kind) ? 'here' : null;
+    if (!way) continue;
+    const trip = { eventID, time, way, kind, returned: ev.disposition !== undefined && name('Disp', ev.disposition) === 'returned' };
+    for (const x of [...things(ev, 'epc'), ...things(ev, 'child')]) push(trips, x.key, { ...trip, quantity: x.quantity, uom: x.uom });
+    if (ev.parentID) push(trips, keyOf(ev.parentID), { ...trip, quantity: 1, uom: null });
+  }
+  // The trips of a thing itself, and of every container that it was in.
+  function tripsOf(key) {
+    const own = trips.get(key) || [], named = new Set(own.map(x => x.eventID)), out = [...own], seen = new Set();
+    const up = (m, from, to, line) => {
+      for (const x of trips.get(m.container) || []) {
+        if (named.has(x.eventID) || x.time < from || (to !== null && (x.way === 'in' ? x.time > to : x.time >= to))) continue;
+        out.push({ ...x, quantity: quantityAt(line, x.time, x.way === 'in'), uom: line.uom });
+      }
+      for (const above of holding.get(m.container) || []) climb(above, from, to, line);
+    };
+    const climb = (m, from, to, line) => {
+      const start = m.from > from ? m.from : from, end = m.to === null || (to !== null && to < m.to) ? to : m.to;
+      if (end !== null && end < start) return;
+      const slot = [m.container, m.member, m.addedBy, start, end, line.addedBy, line.container].join(' ');
+      if (seen.has(slot)) return;
+      seen.add(slot);
+      up(m, start, end, line);
+    };
+    for (const m of holding.get(key) || []) climb(m, m.from, m.to, m);
+    return out;
+  }
+  // Amounts of one unit, or null when one of them is not known in it.
+  const sum = (all, uom) => (all.some(x => x.quantity === null || x.uom !== uom) ? null : Number(addUp([0, ...all.map(x => x.quantity)])));
+  // Two steps can see the same goods, so the largest step counts.
+  const most = (all, uom) => {
+    const kinds = new Map();
+    for (const x of all) push(kinds, x.kind, x);
+    const sums = [...kinds.values()].map(one => sum(one, uom));
+    return sums.includes(null) ? null : Math.max(0, ...sums);
+  };
+  return (p, x, first) => {
+    const { key, time, serial, uom } = x, before = (taken.get(key) || []).filter(u => u.p !== p && u.time < time);
+    const way = tripsOf(key), left = way.filter(t => t.way === 'out' && t.time < time), place = siteOf(x.eventID), rework = REWORK.has(steps.get(x.eventID));
+    if (serial) {
+      if (before.some(u => !(made.get(key) || []).some(o => o.p !== p && o.time >= u.time && o.time <= time))) return false;
+      if (!left.length) return true;
+      const last = left.map(t => t.time).reduce((a, b) => (a > b ? a : b)), same = eventID => siteOf(eventID) === place;
+      return way.some(t => t.time > last && t.time <= time && (t.way === 'void' || (t.way === 'here' && place !== null && same(t.eventID)) ||
+        (t.way === 'in' && (t.returned || rework || place === null || siteOf(t.eventID) === null || same(t.eventID)))));
+    }
+    if (!left.length && !before.length) return true;
+    const start = left.length ? left.map(t => t.time).reduce((a, b) => (a < b ? a : b)) : time, came = way.filter(t => t.way === 'in' && t.time <= time);
+    const source = (made.get(key) || []).filter(o => o.p !== p && o.time <= time), voids = way.filter(t => t.way === 'void' && t.time <= time);
+    const got = source.length ? sum(source, uom) : most(came.filter(t => t.time <= start), uom);
+    const [sold, sent] = [true, false].map(shop => most(left.filter(t => SOLD.has(t.kind) === shop), uom));
+    const parts = [got, sold, sent, sum(voids, uom), most(came.filter(t => t.time > start), uom), sum(before, uom),
+      sum([...p.inputs, ...p.contents].filter(y => y.key === key && y.time <= first && !y.again), uom)];
+    if (parts.includes(null)) return false;
+    const [had, shop, truck, undone, back, spent, needed] = parts;
+    const out = Math.max(0, truck - undone);
+    return had - shop - out + Math.min(back, out) - spent >= needed;
+  };
+}
+
+// A pallet or a crate, as opposed to a product that parts were packed with. It
+// goes round, and few people record that it came back empty.
+function carrier({ inside }, key) {
+  const { holds, scheme, item } = describe(key);
+  return !item && holds !== 'no' && (holds === 'always' || scheme === 'grai' || (inside.get(key) || []).some(m => m.kind === 'packed'));
+}
+
+// What goes into a process at such a step is meant to end there. After
+// decommissioning only the number is gone; the goods may get another one.
+const scraps = ev => step(ev) === 'destroying' ||
   (ev.disposition !== undefined && ['destroyed', 'disposed'].includes(name('Disp', ev.disposition)));
+const destroys = ev => step(ev) === 'decommissioning' || scraps(ev);
 
 /**
  * What the root reaches, and from when on. A product that came back, went into
@@ -378,4 +497,4 @@ function quantityAt(m, time, arriving = false) {
   return before ? before.quantity : now;
 }
 
-module.exports = { LEAVES, ARRIVES, BEFORE_LEAVING, EVER, name, step, destroys, things, processID, lotNumbers, read, reaches, met, present, wasInside, quantityAt, addUp };
+module.exports = { LEAVES, ARRIVES, BEFORE_LEAVING, SOLD, GATES, AT_HAND, EVER, name, step, scraps, destroys, things, processID, lotNumbers, read, reaches, carrier, met, present, wasInside, quantityAt, addUp };

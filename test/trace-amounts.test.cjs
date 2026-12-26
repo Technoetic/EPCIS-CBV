@@ -109,7 +109,7 @@ test('cases by amount are asked about like a case with a serial number', () => {
     ['leave on a pallet', [parts, pack(2, P, ten), ship(3, P)], unknown, unknown],
     ['arrive', [parts, scan(3, 'receiving', ten)], unknown, unknown],
     ['are used', [parts, make(3, [ten], [NEXT]), ship(4, NEXT)], unknown, unknown],
-    ['hold something nobody named', [parts, ship(3, q(lot(20077, 'Z9', 1), 10))], unknown, []],
+    ['hold something nobody named', [parts, ship(3, q(lot(20077, 'Z9', 1), 10))], [], []],
     ['were packed by a recorded process', [parts, make(2, [q(PART, 500)], [ten]), ship(3, ten)], [], []],
     ['were made of something else', [parts, make(2, [kg(OTHER_RAW)], [ten]), ship(3, ten)], [], []],
     ['belong to parts that were made of something else', [parts, make(1.5, [kg(OTHER_RAW)], [q(lot(20002, 'L2'), 500)]), ship(3, q(lot(20002, 'L2', 1), 10))], [], []],
@@ -259,5 +259,5 @@ test('a load that was repacked on its way is counted at each scan, and that is s
   }
   // The same pallet, forwarded unopened, stays one load.
   const same = run([parts, pack(2, P, q(PART, 100)), ship(3, P), scan(5, 'receiving', P), ship(8, P), scan(9, 'receiving', P)]);
-  assert.deepEqual([left(same), same.alerts, same.notices], [[100], [], []]);
+  assert.deepEqual([left(same), same.alerts, same.notices.map(n => n.reason), same.lots.find(l => l.id === PART).notLeft], [[100], [], ['NOT_SEEN_LEAVING'], [{ quantity: 400, uom: null }]]);
 });

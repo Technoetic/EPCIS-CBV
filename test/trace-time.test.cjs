@@ -333,7 +333,8 @@ test('goods that arrived can go on from that place, unless a later scan shows wh
   const lotOf1 = item(0) + '/10/B7', packed = scan('2:30', 'commissioning', [unit(1)], { action: 'ADD', ilmd: { 'ext:lotNumber': 'B7' } });
   const some2 = where => run([...all.slice(0, 2), packed, ...all.slice(2), scan('6', 'shipping', [amount(lotOf1, 2)], where)]);
   assert.deepEqual(alerts(some2(at(2))), ['LOT_SHIPMENT_MAY_INCLUDE_SERIAL']);
-  assert.deepEqual([alerts(some2(at(1))), alerts(some2({}))], [[], []]);
+  // Without a place on record it may be the same warehouse.
+  assert.deepEqual([alerts(some2(at(1))), alerts(some2({}))], [[], ['LOT_SHIPMENT_MAY_INCLUDE_SERIAL']]);
 
   // The same for amounts: 100 arrived and 60 of them went on, or all of them.
   const lots = [all[0], make('2', [some(RAW)], [amount(LOT, 100)], at(1)), scan('3', 'shipping', [amount(LOT, 100)], at(1)), scan('4', 'receiving', [amount(LOT, 100)], at(2))];
