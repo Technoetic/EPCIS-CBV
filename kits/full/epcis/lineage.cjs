@@ -23,7 +23,7 @@ const { keyOf } = require('./identity.cjs');
 const { things } = require('./joins.cjs');
 const { digestOf, validationReceipt, rulesetCommitment } = require('./assurance.cjs');
 const { identifierKind, reach, review, unknownInputs, count, aliases, entry } = require('./blast.cjs');
-const { signDataIntegrity, assessTrust, SIGNING_LIMITS } = require('./signing.cjs');
+const { signDataIntegrity, assessTrust, alertsFrom, SIGNING_LIMITS } = require('./signing.cjs');
 const { canonicalJson } = require('./dte.cjs');
 const { createMasker, secretIdOf, KEYED } = require('./masking.cjs');
 const {
@@ -427,12 +427,13 @@ function judge(documents, options = {}) {
   const willSign = options.signKey !== undefined || options.privateKey !== undefined;
   const threshold = profile.decisions.sensorThreshold !== null;
   const shown = list => (masked ? list.map(withoutIdentifiers) : list);
+  const alerts = [...shown(lineage.alerts), ...names.alerts];
   const judgment = {
     schema: 'epcis/judgment/2.0',
     profile,
     root: names.hash(lineage.root),
     ...(masked ? { masking: { scheme: names.scheme, hashTag: names.tag, ...(names.secretId ? { secretId: names.secretId } : {}) } } : {}),
-    reviewRequired: lineage.reviewRequired,
+    reviewRequired: alerts.length > 0,
     inputs,
     inputDigest: digestOf(inputs),
     rulesetDigest: receipt.ruleset.digest,
@@ -443,7 +444,7 @@ function judge(documents, options = {}) {
       custody: lineage.custody,
       massBalance: lineage.massBalance.map(({ eventIDs, uom, status }) => ({ eventIDs: eventIDs.map(id => names.hash(id)), uom, status })) },
     notEvaluated: threshold ? ['sensorThreshold'] : [],
-    alerts: shown(lineage.alerts),
+    alerts,
     notices: shown([...lineage.notices, ...(threshold ? [SENSOR_NOTICE] : [])]),
     limits: [
       'A judgment records the profile, inputs and ruleset it was made under; it does not prove the recorded movement happened.',
@@ -451,7 +452,6 @@ function judge(documents, options = {}) {
       willSign
         ? SIGNING_LIMITS[0]
         : 'The judgment is not signed. Anyone who edits it can recompute its digest.',
-      ...names.alerts.map(a => a.detail),
     ],
   };
   const sealed = { ...judgment, digest: digestOf(judgment) };
@@ -507,24 +507,25 @@ function checkJudgment(judgment, options = {}) {
     checks.signature = trust.signature;
     if (withKey && proof === undefined) reasons.push('signature-missing');
     else if (trust.signature === 'invalid' || (withKey && trust.signature !== 'verified')) reasons.push('signature-invalid');
-    if (trust.errors.some(e => e.code === 'SIGNER_NOT_ISSUER')) reasons.push('signer-differs');
+    if (trust.errors.some(e => e.code === 'SIGNER_NOT_ISSUER')) reasons.push('signer-mismatch');
     if (trust.errors.some(e => ['PROOF_EXPIRED', 'PROOF_FROM_FUTURE', 'EXPIRED', 'NOT_YET_VALID'].includes(e.code))) reasons.push('signature-out-of-date');
   }
   // Current is not the same as complete: repeat what the judgment said about itself.
-  const alerts = [...trust.alerts], notices = [...trust.notices];
+  const looked = withKey || proof !== undefined;
+  const alerts = looked ? alertsFrom(trust.errors, trust.alerts) : [], notices = looked ? [...trust.notices] : [];
   if (Array.isArray(judgment.alerts) && judgment.alerts.length) {
     alerts.push({ reason: 'JUDGMENT_HAS_ALERTS', alerts: [...new Set(judgment.alerts.map(x => x?.reason))].sort(),
       detail: 'The judgment itself says that its lineage may be incomplete.' });
   }
   if ((profile?.decisions.sensorThreshold ?? null) !== null) notices.push(SENSOR_NOTICE);
   return {
-    schema: 'epcis/judgment-staleness/2.0',
+    schema: 'epcis/judgment-staleness/1.1',
     status: reasons.length ? 'stale' : 'current',
     authenticated: !reasons.length && trust.authenticated,
     reviewRequired: alerts.length > 0,
     reasons, checks,
     signature: trust.signature, validity: trust.validity, signer: trust.signer, keyOwner: trust.keyOwner,
-    errors: trust.errors, alerts, notices,
+    alerts, notices,
     judgmentDigest: digest ?? null,
     profile: profile ? { name: profile.name, digest: profile.digest } : null,
     claimedRulesetDigest: judgment.rulesetDigest ?? null,

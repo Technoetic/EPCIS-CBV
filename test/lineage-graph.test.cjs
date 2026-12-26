@@ -11,6 +11,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { randomBytes } = require('node:crypto');
 const { blastRadius, identifierKind } = require('../kits/full/epcis/assurance.cjs');
 const { weightedBlastRadius, declareProfile, judge, checkJudgment, UNIVERSES } = require('../kits/full/epcis/lineage.cjs');
 const { trace } = require('../kits/full/epcis/trace.cjs');
@@ -252,8 +253,10 @@ test('a judgment keeps what was cut off and says what it did not evaluate', () =
   assert.deepEqual(mine.notEvaluated, ['sensorThreshold']);
   assert.deepEqual(reasons(mine.notices), ['SENSOR_THRESHOLD_NOT_EVALUATED']);
   // A masked judgment names the gaps without the identifiers in them.
-  const strict = judge([doc(see([RAW, 5]), make([[RAW, 5]], [S(1)]), make([CRATE], [S(9)]))], { root: RAW, profile: 'strict' });
+  const gapped = [doc(see([RAW, 5]), make([[RAW, 5]], [S(1)]), make([CRATE], [S(9)]))];
+  const strict = judge(gapped, { root: RAW, profile: 'strict', maskOptions: { secret: randomBytes(32).toString('hex') } });
   assert.deepEqual(reasons(strict.alerts), ['UNKNOWN_INPUT_CONTENTS']);
+  assert.deepEqual(reasons(judge(gapped, { root: RAW, profile: 'strict', maskOptions: { allowGuessable: true } }).alerts), ['UNKNOWN_INPUT_CONTENTS', 'GUESSABLE_HASHES']);
   assert.equal(JSON.stringify(strict.alerts).includes('8003'), false);
 });
 
