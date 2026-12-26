@@ -11,16 +11,15 @@ RalphTro. The licence text is in `event-hash/LICENSE`.
 
 | File | What it is |
 |---|---|
-| `documents/*.jsonld` | 26 files copied from `tests/examples/documents`, only line ends normalised |
-| `expected.json` | the hashes published for them in `tests/examples/expected/CBV2.0/*.hashes`, 47 events |
+| `documents/*.jsonld` | 27 files copied from `tests/examples/documents`, only line ends normalised |
+| `expected.json` | the hashes published for them in `tests/examples/expected/CBV2.0/*.hashes`, 48 events |
 | `equal.json` | copied from `tests/expected_equal/ReferenceEventHashAlgorithm.json`: two events that must have one hash |
 | `generated.json` | 60 random synthetic events; the hash was computed by running the reference implementation |
 | `findings.json` | 16 synthetic events, one per kind of mistake that was fixed here; pre-hash string and hash come from running the reference implementation |
 
 Not copied: examples for which this repository gives no hash. They use a private
 prefix as a sensor type, a term of CBV 2.1, undeclared names inside an extension,
-a company prefix of 12 digits in a `pgln` URN, or several sensor reports whose
-extensions the reference orders by raw input.
+or several sensor reports whose extensions the reference orders by raw input.
 
 Where the text of CBV 2.0 is explicit and the reference implementation does
 something else, the expected value is written out in `test/event-hash.test.cjs`

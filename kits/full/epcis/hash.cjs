@@ -123,7 +123,7 @@ function identifier(value, path) {
   settle(!/^urn:epc:id:(?:sgln|grai|gdti|sgcn):[^.]*\.[^.]*$/i.test(value), path,
     'an EPC URN of this scheme needs its last component. Write .0 for a location without an extension, and urn:epc:idpat:...* for a class');
   settle(!/^https?:[^?]*#/i.test(value), path, 'a GS1 Digital Link with a fragment has no canonical form. Remove the part from # on');
-  settle(urn || !/\/254\/0(?:\/|$)/.test(written), path, 'write a location without an extension without AI 254');
+  settle(urn || !/\/254\/0(?:\/|$)/.test(written), path, 'extension 0 means that the location has none, and only one spelling is canonical. Leave /254/0 out');
   // The path of the company may contain a number that looks like a key. The
   // reference implementation takes the first of a fixed order, not the last.
   const parts = written.split('/').slice(1), at = read ? parts.length - brief[0].split('/').length + 1 : urn || readLink(host + written).at;
@@ -345,7 +345,7 @@ function preHash(event, ext = {}, respelled = new Set()) {
 function eventHash(event, ext = {}) {
   // The eventID is not an input to the hash. A declaration reuses its
   // original's ID and must never be assigned a fresh Event Hash ID.
-  settle(!event?.errorDeclaration, 'errorDeclaration', 'reuse the original eventID for a declaration');
+  settle(!event?.errorDeclaration, 'errorDeclaration', 'a declaration keeps the ID of the event that it is about. Use the original eventID');
   validateEvent({ eventID: 'urn:example:pending', ...event }, ext);
   const respelled = new Set(), s = preHash(event, ext, respelled);
   const eventID = 'ni:///sha-256;' + createHash('sha256').update(s).digest('hex') + '?ver=CBV2.0';
