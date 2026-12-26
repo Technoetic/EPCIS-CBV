@@ -82,6 +82,16 @@ test('amounts that cannot be right, and loading of an amount that never left, ar
   assert.deepEqual(alerts(run([...boxed, scan(4, 'shipping', [BOX])])), ['CLASS_MEMBERSHIP_NOT_SERIALIZED']);
   assert.deepEqual(alerts(run([made, ship(2, 'shipping', 60), scan(3, 'transporting', some(amount(lot('F1'), 60)))])), []);
   assert.deepEqual(alerts(run([made, ship(2, 'shipping', 60), scan(3, 'transporting', some(amount(lot('F1'), 30)))])), ['POSSIBLE_SHIPMENT']);
+  // On the road before the only departure of that much: that was another load.
+  assert.deepEqual(alerts(run([made, scan(2, 'transporting', some(amount(lot('F1'), 60))), ship(3, 'shipping', 60)])), ['POSSIBLE_SHIPMENT']);
+  // Seen in the crate, never recorded as put in. Another amount of the lot on
+  // the same pallet does not stand for it, and what was put in later does.
+  const seen = event('AggregationEvent', 2, { action: 'OBSERVE', parentID: CRATE, ...inside(amount(lot('F1'), 30)), bizStep: 'packing' });
+  const pallet = pack(4, 'ADD', PALLET, { childEPCs: [CRATE], ...inside(amount(lot('F1'), 5)) });
+  const hidden = run([made, seen, pallet, scan(5, 'shipping', [PALLET])]);
+  assert.deepEqual([entry(hidden).shipped, alerts(hidden).includes('OBSERVED_NOT_PACKED')], [[{ quantity: 5, uom: null }], true]);
+  const stated = run([made, seen, pack(3, 'ADD', CRATE, inside(amount(lot('F1'), 30))), pallet, scan(5, 'shipping', [PALLET])]);
+  assert.deepEqual([entry(stated).shipped, alerts(stated)], [[{ quantity: 35, uom: null }], []]);
 });
 
 test('void_shipping takes back an amount of a lot', () => {
