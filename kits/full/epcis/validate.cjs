@@ -43,7 +43,8 @@ function quantities(values, path) {
       (q.uom === undefined ? Number.isSafeInteger(q.quantity) : typeof q.uom === 'string' && UOM.test(q.uom)),
     p, 'expected a positive integer count or a positive amount with a unit');
   });
-  return distinct(keys, path);
+  // The same lot in two amounts, for example from two pallets, is normal.
+  return keys;
 }
 
 function sensors(values, path, ext, when) {

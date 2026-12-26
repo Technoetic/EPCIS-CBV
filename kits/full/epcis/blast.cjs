@@ -18,12 +18,10 @@
 const { check, uri, instant } = require('./profile.cjs');
 const { history } = require('./history.cjs');
 const { describe, keyOf } = require('./identity.cjs');
-const { read, things, met } = require('./joins.cjs');
+const { EVER, read, reaches, things, met } = require('./joins.cjs');
 
 const RELATIONS = ['material', 'contents', 'container', 'co-packed'];
 const EXAMPLES = 5;
-// Before every recorded time.
-const EVER = -(10n ** 30n);
 
 const compareText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const push = (map, key, value) => { if (!map.has(key)) map.set(key, []); map.get(key).push(value); };
@@ -148,7 +146,9 @@ function reach(documents, options, report) {
 
   // Made from the root. Time order is not used here: any input of a process may
   // have contributed to any of its outputs, and trace reads it the same way.
-  // strict follows serial identifiers only.
+  // Only a product that came back for rework was not affected before that; the
+  // rule is in reaches(). strict follows serial identifiers only.
+  const { from: affectedFrom } = reaches(J, root);
   function material(strict) {
     const rows = new Map(), queue = [], opened = new Set(), since = new Map([[root, EVER]]);
     const put = (key, depth, link) => {
@@ -161,12 +161,12 @@ function reach(documents, options, report) {
       const { depth } = rows.get(key);
       for (const [member, eventID] of J.lots.get(key) || []) put(member, depth + 1, { via: 'lot', eventID, from: key });
       for (const use of uses.get(key) || []) {
-        if (opened.has(use.p) || (strict && !use.serial)) continue;
+        if (opened.has(use.p) || (strict && !use.serial) || use.time < affectedFrom.get(key)) continue;
         opened.add(use.p);
         for (const out of use.p.outputs) put(out.key, depth + 1, made(key, use, out));
       }
     }
-    // A product that came back for rework was not affected before that process.
+    // What was inside a product before it was made, or came back, was not affected.
     const lower = (key, time) => { if (rows.has(key) && (!since.has(key) || time < since.get(key))) since.set(key, time); };
     for (const p of opened) for (const out of p.outputs) lower(out.key, start(p));
     for (const [key, members] of J.lots) if (rows.has(key)) for (const member of members.keys()) lower(member, since.get(key));
@@ -357,6 +357,9 @@ function review(r) {
     if (x.again && identifierKind(key) === 'serial') twice.push({ eventID: x.eventID, id: key, container: x.container });
   }
   alert('CONTENTS_USED_TWICE', 'This serial went into a process inside the container, and the container was used again without being filled in between. It can have been used only once.', twice);
+
+  alert('ORDER_AT_SAME_TIME_UNKNOWN', 'A container was emptied or used and filled at one and the same instant. The documents do not say which came first, so nobody can tell where these goods went.',
+    J.ties.filter(t => !excluded(t.container) && t.members.some(x => affected.has(x.key))).map(t => ({ eventID: t.eventID, id: t.container, things: t.members.map(x => x.key).filter(key => affected.has(key)).slice(0, 3) })));
 
   // Seen or removed together, although no event put them together. A lot and
   // its serials count as the same goods here.

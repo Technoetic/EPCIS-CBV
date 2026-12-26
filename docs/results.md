@@ -43,10 +43,13 @@ node scripts/epcis.cjs trace --file kits/full/examples/epcis/r7.json --root http
 | `reason` | 무슨 일인가 | 확인할 것 |
 |---|---|---|
 | `ROOT_NOT_OBSERVED` | 찾는 번호가 문서에 없습니다. 비슷한 번호가 있으면 세 개까지 함께 보여 줍니다. | 번호의 철자, 빠진 파일 |
-| `NO_KNOWN_CONTENTS` | 스캔한 팔레트나 상자에 무엇이 들었는지 기록이 없습니다. | 포장 기록 |
-| `UNKNOWN_INPUT_CONTENTS` | 용기째 공정에 넣었는데 용기의 내용물을 모릅니다. | 포장 기록, 투입 로트 |
+| `NO_KNOWN_CONTENTS` | 스캔한 팔레트나 상자에 무엇이 들었는지 기록이 없고, 그때 행방을 모르는 대상 물건이 있었습니다. 들어 있을 수 없었다면 `notices`에 나옵니다. | 포장 기록 |
+| `UNKNOWN_INPUT_CONTENTS` | 용기째 공정에 넣었는데 용기의 내용물을 모릅니다. 대상 물건이 들어 있을 수 없었다면 `notices`에 나옵니다. | 포장 기록, 투입 로트 |
+| `ORDER_AT_SAME_TIME_UNKNOWN` | 용기를 비우거나 쓴 시각이 채우거나 내보낸 시각과 똑같아 어느 것이 먼저인지 알 수 없습니다. | 실제 순서, 기록한 시계의 단위 |
+| `OLD_LOAD_MAY_REMAIN` | 나갔던 용기를 비운 기록 없이 다시 채워 보내거나 썼습니다. 전에 담은 물건(`ids`)도 들어 있는 것으로 셉니다. | 해체 기록 누락 |
+| `LEFT_BEFORE_USE` | 이미 나간 제품이 돌아온 기록 없이 용기에 든 채 공정에 들어간 것으로 적혀 있습니다. | 용기에서 꺼낸 기록, 반품 기록 |
 | `PREPARED_NOT_SHIPPED` | 상차나 출하 대기 기록은 있는데 출하 기록이 없습니다. | 출하 도크의 기록 |
-| `UNKNOWN_BUSINESS_STEP` | 표준에 없는 업무 단계가 대상 제품에 있습니다. 출하를 뜻할 수도 있습니다. | 그 값을 만든 시스템의 담당자 |
+| `UNKNOWN_BUSINESS_STEP` | 표준에 없는 업무 단계를 거친 뒤 행방을 모르는 대상 제품이 있습니다. 그 단계가 출하를 뜻할 수도 있습니다. 모두 나갔거나 쓰였으면, 또는 생산·포장 기록이면 `notices`에 나옵니다. | 그 값을 만든 시스템의 담당자 |
 | `OBSERVED_WITHOUT_STEP` | 업무 단계 없이 스캔했고 나간 기록이 없습니다. | 그 스캔이 출하인지 |
 | `POSSIBLE_SHIPMENT` | 운송 중이라는 표시는 있는데 출하 기록이 없습니다. | 출하 도크의 기록 |
 | `PACKED_AFTER_LEAVING` | 상자가 나간 뒤에 포장 기록이 적혔습니다. | 스캐너의 시계, 포장 순서 |
@@ -79,6 +82,7 @@ node scripts/epcis.cjs trace --file kits/full/examples/epcis/r7.json --root http
 | `NO_KNOWN_CONTENTS` | 대상이거나 영향받은 용기에 무엇이 들었는지 기록이 없습니다. | 포장 기록 |
 | `UNKNOWN_INPUT_CONTENTS` | 용기째 공정에 넣었는데 내용물을 모릅니다. 영향받은 물건이 함께 들어갔을 수 있습니다. | 포장 기록, 투입 로트 |
 | `CONTENTS_USED_TWICE` | 채운 기록 없이 용기를 다시 써서, 일련번호 하나가 두 번 투입된 것으로 나옵니다. | 두 번째 투입 전의 포장 기록 |
+| `ORDER_AT_SAME_TIME_UNKNOWN` | 용기를 비우거나 쓴 시각과 채운 시각이 똑같아 어느 것이 먼저인지 알 수 없습니다. | 실제 순서, 기록한 시계의 단위 |
 | `PACKING_NOT_RECORDED` | 용기에서 꺼냈거나 본 기록은 있는데 넣은 기록이 없습니다. | 빠진 포장 기록 |
 | `LOT_MAY_INCLUDE_SERIAL` | 영향받은 일련번호의 로트를 수량으로만 쓰거나 포장했습니다. | 그 수량에 든 일련번호 |
 | `CLASS_WITHOUT_LOT` | 같은 품목이 어디서는 로트 번호가 있고 어디서는 없습니다. | 빠진 로트 번호 |

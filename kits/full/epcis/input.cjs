@@ -103,6 +103,15 @@ function reviewLine(report) {
   if (report.reviewRequired) console.error('epcis: review required — ' + reasons.length + ' reason(s): ' + reasons.join(', '));
 }
 
+// The database keeps one row for each class in a list.
+function oneLinePerClass(event, path) {
+  for (const k of ['quantityList', 'childQuantityList', 'inputQuantityList', 'outputQuantityList']) {
+    const all = (event[k] || []).map(q => q.epcClass);
+    check(new Set(all).size === all.length, path + '.' + k, 'the same lot or class is on two lines. EPCIS allows it and the file commands ' +
+      'add the lines up, but the database keeps one line. Add the amounts up into one line', 'Unsupported');
+  }
+}
+
 async function capture(store, doc, policy = 'rollback', cbv) {
   if (cbv !== undefined) modeName(cbv);
   const { events, ext } = envelope(doc);
@@ -115,6 +124,7 @@ async function capture(store, doc, policy = 'rollback', cbv) {
       const path = 'eventList[' + index + ']';
       if (cbv) enforce(event, ext, path, cbv);
       else validateEvent(event, ext, path);
+      oneLinePerClass(event, path);
       indices.push(index);
       accepted.push(event);
     } catch (e) {
