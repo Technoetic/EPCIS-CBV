@@ -147,7 +147,7 @@ test('the way back of a migration ends where its own entry ends', () => {
     ['asks', 'go, two values at once', { 'cmd/w.go': `package main\nvar up, down = "${OFF}", "SELECT 1"\n` }],
     ['asks', 'java constants, down first', { 'src/W.java': `class W { static final String DOWN = "SELECT 1"; static final String UP = "${OFF}"; }\n` }],
     ['asks', 'download() is no down()', { 'src/w.ts': `export function download(q) { q("${OFF}"); }\n` }],
-    ['quiet', 'list, down',js(`module.exports = [\n  { id: 1, up: 'SELECT 1', down: '${OFF}' },\n  { id: 2, up: 'CREATE INDEX i ON mes.a (id)', down: '${OFF}; SELECT 1' },\n];\n`)],
+    ['quiet', 'list, down', js(`module.exports = [\n  { id: 1, up: 'SELECT 1', down: '${OFF}' },\n  { id: 2, up: 'CREATE INDEX i ON mes.a (id)', down: '${OFF}; SELECT 1' },\n];\n`)],
     ['quiet', 'one line, down first', js(`const m = { down: '${OFF}', up: 'SELECT 1' };\n`)],
     ['quiet', 'down with a semicolon', js(`module.exports = {\n  down: async (q) => {\n    await q('SELECT 1;');\n    await q(\`${OFF}\`);\n  },\n  up: async (q) => {\n    await q('SELECT 1');\n  },\n};\n`)],
     ['quiet', 'quoted key', js(`module.exports = { "up": "SELECT 1", "down": "${OFF}" };\n`)],
