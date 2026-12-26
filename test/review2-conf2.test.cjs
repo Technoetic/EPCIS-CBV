@@ -259,3 +259,83 @@ test('tables that other frameworks create make the result incomplete', () => {
     'another Entity': { 'src/a.ts': '@Entity()\nexport class Scrap {}\n' },
   });
 });
+
+test('T15: other ways to write a default, and calls that only name a setting', () => {
+  passwords(true, [
+    py(`password: str = Field(\n    description="database password",\n    default="${PW}",\n)`),
+    py(`password = cfg.get("db", "pw", fallback="${PW}")`),
+    py(`password = config.get("db_pw", "${PW}")`),
+    py('password = os.getenv("DB_SECRET", "password")'),
+    ts(`const password = this.configService.get<string>('DB_PASSWORD', '${PW}');`),
+    ts("const password = this.configService.get('DB_PASSWORD', 'password');"),
+    ts(`const env = z.object({\n  DB_PASSWORD: z\n    .string()\n    .default('${PW}'),\n});`),
+    ts(`const env = cleanEnv(process.env, { DB_PASSWORD: str({ default: '${PW}' }) });`),
+    F('config/database.php', `<?php return ['pgsql' => ['driver' => 'pgsql', 'password' => '${PW}']];\n`),
+    F('config/database.php', `<?php return ['pgsql' => ['driver' => 'pgsql', 'password' => env('DB_PASSWORD', '${PW}')]];\n`),
+    F('src/db.rs', `use sqlx::postgres::PgConnectOptions;\nlet o = PgConnectOptions::new().password("${PW}");\n`),
+    F('src/db.rs', `use tokio_postgres;\nlet p = env::var("DB_PASSWORD").unwrap_or_else(|_| "${PW}".to_string());\n`),
+    sh(`: "\${PGPASSWORD:=${PW}}"`),
+    sh(`export PW="\${DB_PASSWORD:-${PW}}"`),
+  ]);
+  passwords(false, [
+    py('password = cfg.get("postgresql", "password")'),
+    py('c = psycopg.connect(host=config.get("db", "host"), password=config.get("db", "pass"))'),
+    py('log.info("db", extra={"password": "set" if password else "missing"})'),
+    py('password: SecretStr = Field(alias="DB_PASSWORD")\nuser: str = Field(default="mes")'),
+    js("new Pool({ password: config.get('db', 'password') });"),
+    js("console.log({ password: cfg.password ? 'set' : 'missing', dbPassword: '[REDACTED]' });"),
+    js("const names = { password: '/mes/prod/db/password' };"),
+    ts("const env = z.object({ DB_PASSWORD: z.string().min(1), DB_USER: z.string().default('mes') });"),
+    F('config/database.php', "<?php return ['driver' => 'pgsql', 'password' => env('DB_PASSWORD', ''), 'x' => ['password' => 'required|min:8']];\n"),
+    sh(': "${PGPASSWORD:?set it}"\nexport PGPASSWORD="${PGPASSWORD:-$(cat /run/secrets/pg)}"'),
+    F('grafana/ds.yaml', 'type: postgres\npassword: $__file{/run/secrets/grafana}\n'),
+  ]);
+  // One long word must not take seconds.
+  const start = process.cpuUsage().user;
+  findPasswords(js(`x = '${'-3.4.25-.75'.repeat(20000)}';`));
+  assert.ok(process.cpuUsage().user - start < 3e6);
+});
+
+test('T03: access rules under any name, in a Compose file and in a script of a ConfigMap', () => {
+  const inline = (name, body) => ({ 'docker-compose.yml': `services:\n  db:\n    image: postgres:17\nconfigs:\n  ${name}:\n    content: |\n${body}` });
+  for (const [label, files, line] of [
+    ['Compose, content', inline('rules', `      # all\n      ${OPEN}\n`), 8],
+    ['Compose, settings', inline('postgresql.conf', '      jit = off\n      ssl = off\n'), 8],
+    ['ConfigMap, hba.conf', configMap(`  hba.conf: |\n    ${OPEN}\n`), 6],
+    ['ConfigMap, script', configMap(`  init.sh: |\n    echo "${OPEN}" >> "$PGDATA/pg_hba.conf"\n`), 6],
+    ['long option with dashes', command('command: postgres --password-encryption=md5'), 4],
+  ]) {
+    const c = control(add(files), 'T03');
+    assert.deepEqual([c.status, c.findings[0]?.line], ['fail', line], label);
+  }
+  quiet({
+    'a text that begins with host': configMap('  README: |\n    host the database in the plant\n'),
+    'content of another program': inline('prom', '      global:\n        scrape_interval: 15s\n'),
+    'a sound script': configMap('  init.sh: |\n    echo "hostssl all all 10.0.0.0/8 scram-sha-256" >> "$PGDATA/pg_hba.conf"\n'),
+  });
+});
+
+test('tables: names that JPA and SQLAlchemy write in other ways, SQLite buffers, a folded secret', () => {
+  const jpa = (text) => ({ 'src/Unit.java': `import jakarta.persistence.*;\n${text}\n` });
+  const table = '@Table(name = "serialized_units", schema = "mes")';
+  const sqlalchemy = (text) => ({ 'app/models.py': `class U(Base):\n    __tablename__ = "serialized_units"\n${text}\nBase.metadata.create_all(engine)\n` });
+  quiet({
+    'entity with a name of its own': jpa(`@Entity(name = "Unit")\n${table}\npublic class Unit {}`),
+    '@Table before @Entity': jpa(`${table}\n@Entity\npublic class Unit {}`),
+    'an index first': jpa('@Entity\n@Table(indexes = {@Index(name = "ix", columnList = "plant_id")}, name = "serialized_units")\npublic class Unit {}'),
+    'a subclass in the table of its parent': jpa(`@Entity\n${table}\npublic class Unit {}\n\n@Entity\n@DiscriminatorValue("S")\nclass Scrap extends Unit {}`),
+    'SQLAlchemy on SQLite': { 'edge/buffer.py': 'engine = create_engine("sqlite:///buffer.db")\nclass O(Base):\n    __tablename__ = "outbox"\nBase.metadata.create_all(engine)\n' },
+    'SQLite without AUTOINCREMENT': { 'edge/buffer.sql': 'PRAGMA journal_mode = WAL;\nCREATE TABLE outbox (id INTEGER PRIMARY KEY, plant_id INTEGER NOT NULL);\n' },
+    'SealedSecret, folded': { 'k8s/sealed.yaml': 'kind: SealedSecret\nmetadata:\n  name: postgres\nspec:\n  encryptedData:\n    POSTGRES_PASSWORD: >-\n      AgBy3i4OJSWK+PiTySYZZA9rO43cGDEq0Xv8e\n      AgBy3i4OJSWK+PiTySYZZA9rO43cGDEq0Xv8e\n' },
+  });
+  for (const [label, files] of Object.entries({
+    'a second entity': jpa(`@Entity\n${table}\npublic class Unit {\n}\n\n@Entity\nclass Scrap {}`),
+    'joined subclass': jpa(`@Entity\n${table}\n@Inheritance(strategy = InheritanceType.JOINED)\npublic class Unit {\n}\n\n@Entity\n@DiscriminatorValue("S")\nclass Scrap extends Unit {}`),
+    'sa.Table': sqlalchemy('scrap = sa.Table("scrap", Base.metadata, sa.Column("plant_id", sa.Integer))'),
+    'typed name': sqlalchemy('class S(Base):\n    __tablename__: str = "scrap"'),
+    'SQLite only as a default': { 'app/db.py': 'engine = create_engine(os.getenv("DATABASE_URL", "sqlite:///dev.db"))\nBase.metadata.create_all(engine)\n' },
+    'a word about SQLite, address from the settings': { 'app/db.py': 'args = {"check_same_thread": False} if settings.database_url.startswith("sqlite") else {}\nBase.metadata.create_all(engine)\n' },
+    Sequelize: { 'src/m.js': 'await sequelize.sync();\n' },
+    Peewee: { 'app/m.py': 'db.create_tables([Scrap])\n' },
+  })) assert.equal(add(files).verdict, 'incomplete', label);
+});
