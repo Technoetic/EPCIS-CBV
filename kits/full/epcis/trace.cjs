@@ -4,7 +4,7 @@ const { TERMS, check, uri, instant, byTime } = require('./profile.cjs');
 const { contentKey } = require('./hash.cjs');
 const { foldState, excludedAtCutoff } = require('./fold.cjs');
 const { describe, keyOf } = require('./identity.cjs');
-const { LEAVES, ARRIVES, BEFORE_LEAVING, name, step, things, processID, read, met, present, quantityAt, addUp } = require('./joins.cjs');
+const { LEAVES, ARRIVES, BEFORE_LEAVING, name, step, things, processID, read, reaches, met, present, wasInside, quantityAt, addUp } = require('./joins.cjs');
 
 // Ways in which goods get away without a shipment. They are stated, not counted.
 const OTHER_WAYS_OUT = new Set(['retail_selling', 'dispensing', 'entering_exiting', 'collecting']);
@@ -45,9 +45,11 @@ function perUnit(amounts) {
 // and a lot reaches the serials that the documents place in it. `since` keeps
 // the time at which the documents had shown each connection. One that was
 // recorded after a scan still counts, and that scan is reported for review.
+// `from` is the time before which a thing was not affected at all, see reaches().
 // `before` is the way back, to what the root was made from.
 function follow(reading, root) {
   const next = new Map(), previous = new Map(), since = new Map([[root, -Infinity]]), before = new Map();
+  const { from } = reaches(reading, root);
   function walk(edges, found, queue, mark) {
     for (const node of queue) {
       for (const dest of edges.get(node) || []) {
@@ -58,8 +60,9 @@ function follow(reading, root) {
     }
   }
   function link(src, dst, time) {
-    push(next, src, dst);
     push(previous, dst, src);
+    if (typeof dst !== 'string' && time < from.get(src)) return; // used before it was affected
+    push(next, src, dst);
     if (!since.has(src) || since.has(dst)) return;
     since.set(dst, time);
     walk(next, since, [dst], time);
@@ -74,7 +77,7 @@ function follow(reading, root) {
   links.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
   for (const [time, src, dst] of links) link(src, dst, time);
   walk(previous, before, [root, ...(reading.lots.get(root)?.keys() || [])], true);
-  return { since, before };
+  return { since, from, before };
 }
 
 // Work in equal decimal units without binary rounding. Never infer a share
@@ -112,30 +115,31 @@ function holders(reading, kind, scope) {
 // Business transactions link by explicit ADD and DELETE only.
 function ledger() {
   const map = new Map();
-  function apply(id, action, children) {
+  function apply(id, action, children, time) {
     const missing = [];
     if (action === 'OBSERVE') return missing;
-    if (!map.has(id)) map.set(id, { now: new Set(), ever: new Set() });
+    if (!map.has(id)) map.set(id, { now: new Map(), ever: new Set() });
     const { now, ever } = map.get(id);
-    if (action === 'DELETE' && !children.length) now.clear();
+    // Clears what was there before that instant, as for a container.
+    if (action === 'DELETE' && !children.length) for (const [child, since] of now) if (since < time) now.delete(child);
     for (const child of children) {
       ever.add(child);
-      if (action === 'ADD') now.add(child);
+      if (action === 'ADD') now.set(child, time);
       else if (!now.delete(child)) missing.push(child);
     }
     return missing;
   }
   const entries = scope => [...map].filter(([, { ever }]) => scope.some(id => ever.has(id)))
-    .sort(([a], [b]) => compareText(a, b)).map(([parent, { now }]) => ({ parent, members: [...now].sort() }));
+    .sort(([a], [b]) => compareText(a, b)).map(([parent, { now }]) => ({ parent, members: [...now.keys()].sort() }));
   return { apply, entries };
 }
 
 // Snapshot the ancestor graph once per scan. Parents can be unscanned.
 // Count paths over a DAG without materializing exponentially many routes.
-function explain(reading, items, observed, time) {
+function explain(reading, items, observed, time, arriving) {
   const nodes = new Set(items), edges = [], conflicts = [], pending = new Map(), below = new Map();
   for (const child of nodes) {
-    const live = (reading.holding.get(child) || []).filter(m => m.kind === 'packed' && present(m, time))
+    const live = (reading.holding.get(child) || []).filter(m => m.kind === 'packed' && (arriving ? wasInside(reading, m, time) : present(m, time)))
       .sort((a, b) => compareText(a.container, b.container));
     if (live.length > 1) conflicts.push({ child, parents: live.map(m => m.container) });
     pending.set(child, live.length);
@@ -244,8 +248,8 @@ function trace(h, root, at, options = {}) {
   const prints = new Map();
   const print = ev => { if (!prints.has(ev)) prints.set(ev, contentKey(ev)); return prints.get(ev); };
   const tie = (a, b) => (options.contentKeyOrder === true ? compareText(print(a), print(b)) : 0) || byTime(a, b);
-  // At a tie, apply adds, then transformations, then removals, then scans.
-  // This is the explicit [mounted, removed) rule of this recall exercise.
+  // At a tie, apply adds, then transformations, then removals, then scans. What
+  // is in a container at a tie is settled in joins.cjs, for all reports alike.
   const priority = ({ ev, kind }) => (kind === 'void_shipping' ? 4 : ev.type === 'TransformationEvent' ? 1
     : ev.action === 'ADD' ? 0 : ev.action === 'DELETE' ? 2 : 3);
   const events = h.effective.map(ev => ({ ev, time: instant(ev.eventTime), kind: step(ev) }))
@@ -255,8 +259,9 @@ function trace(h, root, at, options = {}) {
   const { processes, lots: lotSerials, lotOf } = reading;
   // An input in a later part of the same transformation can have contributed
   // to a previously recorded output. Report this as a candidate for review.
-  const { since, before } = follow(reading, root);
+  const { since, from: affectedFrom, before } = follow(reading, root);
   const affected = id => since.has(id);
+  const notYet = (id, time) => time < affectedFrom.get(id); // before it came back for rework
 
   const makes = new Map(), uses = new Map(), usedLoads = new Map(), otherUses = new Map();
   for (const p of processes.values()) {
@@ -265,7 +270,7 @@ function trace(h, root, at, options = {}) {
     for (const x of [...p.inputs, ...p.contents]) push(uses, x.key, x);
     for (const x of p.contents) usedLoads.set(x.membership, x.time);
   }
-  const exists = (id, time) => id === root || !makes.has(id) || makes.get(id).some(x => x.time <= time);
+  const exists = (id, time) => !notYet(id, time) && (id === root || !makes.has(id) || makes.get(id).some(x => x.time <= time));
   const ends = new Map(); // the document says that the thing ceased to exist
   for (const { ev, time, kind } of events) {
     if (ev.type === 'ObjectEvent' && ev.action === 'DELETE' && !LEAVES.has(kind) && !ARRIVES.has(kind)) {
@@ -315,7 +320,7 @@ function trace(h, root, at, options = {}) {
     const { holds, scheme, item } = describe(id);
     if (holds === 'no' || affected(id)) return null;
     const all = reading.inside.get(id) || [];
-    const now = all.filter(m => (input ? m.from <= time && (m.to === null || m.to >= time) : present(m, time)));
+    const now = all.filter(m => (input ? m.from <= time && (m.to === null || m.to >= time) : arriving ? wasInside(reading, m, time) : present(m, time)));
     if (now.some(m => m.kind === 'packed') || (holds !== 'always' && now.length)) return null;
     const used = all.length > 0 || gapped.has(id);
     if (!now.length && !gapped.has(id) && all.some(m => m.from <= time) && (holds !== 'always' || arriving)) return 'empty';
@@ -327,12 +332,13 @@ function trace(h, root, at, options = {}) {
   }
 
   // What is in sight when these things are scanned: themselves and, through any
-  // depth, what was packed in them or attached to them at that moment.
-  function look(items, amounts, time) {
+  // depth, what was packed in them or attached to them at that moment. An
+  // arriving container shows what was in it until then.
+  function look(items, amounts, time, arriving = false) {
     const observed = new Set(items), inferred = new Map(), lots = [], early = new Set(), counted = new Set(), loadOf = new Map();
     const nested = new Set(), vague = new Set();
     const hit = id => {
-      if (!affected(id)) return false;
+      if (!affected(id) || notYet(id, time)) return false;
       if (exists(id, time)) return true;
       early.add(id);
       return false;
@@ -346,14 +352,15 @@ function trace(h, root, at, options = {}) {
       const from = new Map([[container, null]]), queue = [container];
       const route = id => { const path = []; for (let m = from.get(id); m; m = from.get(m.container)) path.unshift(m); return path; };
       for (const holder of queue) {
-        const inside = (reading.inside.get(holder) || []).filter(m => present(m, time)).sort((a, b) => compareText(a.member, b.member));
+        const inside = (reading.inside.get(holder) || []).filter(m => (arriving ? wasInside(reading, m, time) : present(m, time)))
+          .sort((a, b) => compareText(a.member, b.member));
         for (const m of inside) {
           if (!m.serial) {
             if (counted.has(m)) continue;
             counted.add(m);
             if (!hit(m.member)) { if (!affected(m.member)) vague.add(m.member); continue; }
             const path = route(holder), adds = m.amounts.filter(x => x.time <= time).map(x => x.eventID);
-            lots.push({ ...amountOf(m.member, quantityAt(m, time), m.uom), inferred: true, container,
+            lots.push({ ...amountOf(m.member, quantityAt(m, time, arriving), m.uom), inferred: true, container,
               packingEvents: [...path.map(x => x.addedBy), ...new Set(adds)],
               ...([...path, m].some(x => x.kind === 'attached') ? { kind: 'attached' } : {}) });
             loadOf.set(lots.at(-1), m);
@@ -403,11 +410,13 @@ function trace(h, root, at, options = {}) {
   const outward = new Map(), arrivals = new Map(); // key -> scans that name it
   const steps = new Map(), foreign = new Map(), prepared = [], stepless = [], hints = [], others = [], withdrawn = [], passing = new Map();
   const touched = view => view.affected.length > 0 || view.lots.length > 0;
+  let openSince, firstSeen = null, accounts = null; // see hides()
+  const unsure = [], odd = [], taken = new Set(reading.memberships.filter(m => m.to !== null && !usedLoads.has(m)).map(m => m.to));
   const idsOf = view => [...view.affected, ...view.lots.map(q => q.epcClass)];
 
   function scanOf(s) {
     const { ev, view } = s;
-    const support = explain(reading, view.affected, new Set(s.items), s.time);
+    const support = explain(reading, view.affected, new Set(s.items), s.time, !s.leaving);
     return { support, scan: { eventID: ev.eventID, eventTime: ev.eventTime, bizStep: s.kind,
       ...(plain(ev) ? {} : { eventType: ev.type, action: ev.action }), readPoint: ev.readPoint?.id ?? null,
       scanned: s.items, direct: view.direct, inferred: view.inferred, affected: view.affected, lots: view.lots,
@@ -490,7 +499,9 @@ function trace(h, root, at, options = {}) {
   function sign(ev, kind) {
     if (kind === 'transporting') return kind;
     if (ev.disposition && name('Disp', ev.disposition) === 'in_transit') return 'in_transit';
-    if (kind !== null) return null;
+    return kind === null ? transfer(ev) : null;
+  }
+  function transfer(ev) {
     if (ev.sourceList || ev.destinationList) return 'source or destination';
     return ev.bizTransactionList?.some(x => x.type && name('BTT', x.type) === 'desadv') ? 'despatch advice' : null;
   }
@@ -500,7 +511,7 @@ function trace(h, root, at, options = {}) {
     if (type === 'TransactionEvent') {
       const children = [...new Set([...items, ...amounts.map(q => q.key)])];
       for (const { bizTransaction } of ev.bizTransactionList) {
-        for (const id of transactions.apply(bizTransaction, action, children)) {
+        for (const id of transactions.apply(bizTransaction, action, children, time)) {
           if (affected(id) || before.has(id)) alerts.push({ eventID, reason: 'UNMATCHED_DELETE', id, transaction: bizTransaction });
         }
       }
@@ -518,12 +529,14 @@ function trace(h, root, at, options = {}) {
     const whole = ['ObjectEvent', 'TransactionEvent', 'TransformationEvent'].includes(type) || leaving || arriving ||
       !standard || BEFORE_LEAVING.has(kind) || sign(ev, kind) !== null;
     // Packing one more thing says nothing new about what is already inside.
-    const view = look(whole || affected(items[0]) ? items : items.slice(ev.parentID ? 1 : 0), amounts, time);
+    const view = look(whole || affected(items[0]) ? items : items.slice(ev.parentID ? 1 : 0), amounts, time, arriving);
     if (touched(view)) {
       if (!steps.has(kind)) steps.set(kind, { things: new Set(), lots: new Set() });
       for (const id of view.affected) steps.get(kind).things.add(id);
       for (const q of view.lots) steps.get(kind).lots.add(q.epcClass);
       if (!standard) push(foreign, kind, eventID);
+      // A process or a first scan makes things, and packing on its own moves nothing.
+      const maybe = !standard && (type === 'TransactionEvent' || (type === 'ObjectEvent' ? action !== 'ADD' : type !== 'TransformationEvent' && (sign(ev, kind) || transfer(ev))));
       const mark = (list, more) => {
         for (const id of view.affected) list.push({ id, eventID, time, ...more });
         for (const q of view.lots) {
@@ -531,6 +544,7 @@ function trace(h, root, at, options = {}) {
         }
       };
       if (BEFORE_LEAVING.has(kind)) mark(prepared, { bizStep: kind });
+      if (maybe) mark(odd, { bizStep: kind });
       if (OTHER_WAYS_OUT.has(kind)) mark(others, { bizStep: kind });
       const why = !leaving && !arriving && !BEFORE_LEAVING.has(kind) && type !== 'TransformationEvent' && sign(ev, kind);
       if (why) mark(hints, { sign: why });
@@ -540,6 +554,9 @@ function trace(h, root, at, options = {}) {
       (kind === null || !standard || BEFORE_LEAVING.has(kind) || sign(ev, kind))) {
       for (const id of [...items, ...view.nested]) push(passing, id, { eventID, time, bizStep: kind, view, shown: new Set(idsOf(view)) });
     }
+    // Taken out at the very moment at which the container may have left.
+    if (!arriving && taken.has(time) && (leaving || (['ObjectEvent', 'TransactionEvent'].includes(type) &&
+      (kind === null || !standard || BEFORE_LEAVING.has(kind) || sign(ev, kind))))) unsure.push({ eventID, time, view, was: look(items, amounts, time, true) });
     if (!leaving && !arriving) continue;
     // A process has two sides, and taking goods out of an order says that they
     // did not go with it. Neither can be read as a movement of what it names.
@@ -575,10 +592,11 @@ function trace(h, root, at, options = {}) {
     s.shown = new Set(idsOf(view));
     for (const id of view.early) alerts.push({ eventID, id, reason: 'OUTPUT_AFTER_SCAN' });
     for (const id of s.shown) if (since.get(id) > time) alerts.push({ eventID, id, reason: 'LATE_TRANSFORMATION_INPUT' });
-    for (const x of view.inferred) if (gone(x.id, time)) alerts.push({ eventID, id: x.id, reason: 'GONE_BEFORE_SCAN', container: x.container });
+    const used = leaving ? time : time - 1n; // it arrives, then it is used
+    for (const x of view.inferred) if (gone(x.id, used)) alerts.push({ eventID, id: x.id, reason: 'GONE_BEFORE_SCAN', container: x.container });
     for (const id of view.direct) if (ends.has(id) && gone(id, time)) alerts.push({ eventID, id, reason: 'GONE_BEFORE_SCAN' });
     for (const m of view.counted) {
-      if (affected(m.member) && usedLoads.get(m) <= time) alerts.push({ eventID, id: m.member, reason: 'GONE_BEFORE_SCAN', container: m.container });
+      if (affected(m.member) && usedLoads.get(m) <= used) alerts.push({ eventID, id: m.member, reason: 'GONE_BEFORE_SCAN', container: m.container });
     }
     // A packing event lists what is in its parent.
     const told = ['AggregationEvent', 'AssociationEvent'].includes(s.ev.type) && s.ev.parentID ? keyOf(s.ev.parentID) : null;
@@ -586,7 +604,7 @@ function trace(h, root, at, options = {}) {
       for (const id of ids) {
         if (id === told) continue;
         const why = unseen(id, time, { nested, arriving: !leaving });
-        if (why === 'unknown') alerts.push({ eventID, reason: 'NO_KNOWN_CONTENTS', id });
+        if (why === 'unknown') (hides(time) ? alerts : notices).push({ eventID, reason: 'NO_KNOWN_CONTENTS', id });
         if (why === 'empty' && !nested) notices.push({ eventID, reason: 'EMPTY_CONTAINER_SCANNED', id });
         // A process took an amount of an affected lot from it, perhaps not all.
         const rest = why && leaving && (reading.inside.get(id) || []).findLast(m => m.from <= time);
@@ -632,6 +650,124 @@ function trace(h, root, at, options = {}) {
   const shippedLots = new Set(amountsOf.shipped.keys()), receivedLots = new Set(amountsOf.received.keys());
   const left = id => shipped.has(id) || shippedLots.has(id);
 
+  // Two events at one instant, and the answer depends on which came first.
+  for (const s of unsure) {
+    if (voided.some(v => v.prior.eventID === s.eventID && !v.partial)) continue;
+    const out = [...s.was.affected.filter(id => !s.view.affected.includes(id) && !left(id) && !gone(id)),
+      ...[...s.was.counted].filter(m => affected(m.member) && exists(m.member, s.time) && !s.view.counted.has(m) && !usedLoads.has(m) && remains(m.member)).map(m => m.member)];
+    if (out.length) alerts.push({ eventID: s.eventID, reason: 'ORDER_AT_SAME_TIME_UNKNOWN', ids: [...new Set(out)].slice(0, EXAMPLES) });
+  }
+  for (const t of reading.ties) {
+    const view = look(t.members.filter(x => x.serial).map(x => x.key), t.members.filter(x => !x.serial), t.time);
+    if (touched(view)) alerts.push({ eventID: t.eventID, reason: 'ORDER_AT_SAME_TIME_UNKNOWN', container: t.container, ids: idsOf(view).slice(0, EXAMPLES) });
+  }
+
+  // Packers scan what they put in and seldom what they take out, so goods that
+  // have left can still be written in an old crate. The documents cannot say
+  // whether they are in it. Ask when that crate goes on.
+  const carries = (s, id) => s.items.includes(id) || s.view.nested.has(id);
+  const holds = (m, time) => (m.serial ? touched(look([m.member], [], time)) : affected(m.member) && exists(m.member, time));
+  const doubted = new Set(), seenOn = new Map(); // affected serial -> scans that show it
+  for (const s of scans) for (const id of s.shown || []) if (!amounted.has(id)) push(seenOn, id, s);
+  // The last departure of a serial, unless it came back or was packed again since.
+  function lastLeft(id, time, route) {
+    const past = (seenOn.get(id) || []).filter(s => s.time < time), last = past.findLast(s => s.leaving);
+    if (!last || past.some(s => !s.leaving && s.time >= last.time) || route.some(m => m.from >= last.time)) return null;
+    return last;
+  }
+  for (const [id, all] of moves) {
+    // It left, was filled again, and nothing was taken out of it in between.
+    const packed = (reading.inside.get(id) || []).filter(m => m.kind === 'packed'), out = all.filter(s => s.leaving);
+    if (!packed.length || !out.length) continue;
+    const next = [...out.map(({ eventID, time }) => ({ eventID, time })), ...(uses.get(id) || []).map(({ eventID, time }) => ({ eventID, time, use: true }))];
+    for (const { eventID, time, use } of next) {
+      const first = out.findLast(s => s.time < time);
+      if (!first || doubted.has(id)) continue;
+      const old = packed.filter(m => m.from <= first.time && (m.to === null || m.to >= first.time)), during = x => x.time > first.time && x.time <= time;
+      const changes = old.flatMap(m => m.amounts.map((x, i) => ({ ...x, before: m.amounts[i - 1]?.quantity })).filter(x => x.before !== undefined && during(x)));
+      const filled = packed.some(m => m.from > first.time && m.from <= time) || changes.some(x => x.quantity > x.before);
+      const emptied = old.some(m => m.to !== null && (m.to < time || (m.to === time && !use))) || changes.some(x => x.quantity === null || x.quantity < x.before);
+      const rest = filled && !emptied ? old.filter(m => (m.to === null || m.to >= time) && holds(m, first.time)) : [];
+      if (!rest.length) continue;
+      doubted.add(id);
+      alerts.push({ eventID, reason: 'OLD_LOAD_MAY_REMAIN', id, left: first.eventID, ids: rest.map(m => m.member).slice(0, EXAMPLES) });
+    }
+  }
+  for (const s of scans) {
+    // It leaves in this container although it has left in another one.
+    if (!s.leaving || !s.shown) continue;
+    for (const x of s.view.inferred) {
+      const route = [], events = new Set(x.packingEvents);
+      for (let at = x.id, m; (m = (reading.holding.get(at) || []).find(m => events.has(m.addedBy) && present(m, s.time) && !route.includes(m)));) { route.push(m); at = m.container; }
+      const last = lastLeft(x.id, s.time, route);
+      if (!last || last.items.includes(x.id) || route.some(m => carries(last, m.container) || doubted.has(m.container))) continue;
+      doubted.add(route[0]?.container);
+      alerts.push({ eventID: s.eventID, reason: 'OLD_LOAD_MAY_REMAIN', id: route[0]?.container ?? x.container, left: last.eventID, ids: [x.id] });
+    }
+  }
+  for (const p of processes.values()) {
+    const above = new Map(p.contents.map(x => [x.eventID + ' ' + x.key, x.membership]));
+    for (const x of p.contents) {
+      if (!x.serial || !affected(x.key) || notYet(x.key, x.time)) continue;
+      const route = [x.membership];
+      while (route.at(-1).container !== x.container && above.has(x.eventID + ' ' + route.at(-1).container)) route.push(above.get(x.eventID + ' ' + route.at(-1).container));
+      const last = lastLeft(x.key, x.time, route);
+      if (!last || doubted.has(x.container) || (moves.get(x.container) || []).some(s => s.leaving && s.time <= x.time && s.time >= x.membership.from)) continue;
+      alerts.push({ eventID: x.eventID, id: x.key, reason: 'LEFT_BEFORE_USE', container: x.container, left: last.eventID });
+    }
+  }
+
+  // Could something affected be in a container that nobody can look into? Only
+  // from the time at which it existed, and only while the documents do not say
+  // what became of it.
+  function hides(time) {
+    if (openSince === undefined) {
+      const times = [...since.keys()].filter(id => typeof id === 'string' && remains(id)).map(bornAt).filter(t => t !== null);
+      openSince = times.length ? times.reduce((a, b) => (a < b ? a : b)) : null;
+    }
+    return openSince !== null && openSince <= time;
+  }
+  function bornAt(id) {
+    if (!firstSeen) {
+      firstSeen = new Map();
+      for (const { ev, time } of events) {
+        const { items, amounts } = named(ev);
+        for (const key of [...items, ...amounts.map(q => q.key)]) if (!firstSeen.has(key)) firstSeen.set(key, time);
+      }
+    }
+    const first = id !== root && makes.has(id) ? makes.get(id).map(x => x.time).reduce((a, b) => (a < b ? a : b)) : firstSeen.get(id) ?? null;
+    return first !== null && notYet(id, first) ? affectedFrom.get(id) : first;
+  }
+  // No departure, end or use is known, or for a lot not of all that was made
+  // of it. Where nobody recorded the making, what arrived stands for it.
+  function remains(id) {
+    if (!accounts) {
+      accounts = { left: new Set(scans.filter(s => s.leaving).flatMap(s => s.view.affected)), lots: new Map() };
+      const row = key => { if (!accounts.lots.has(key)) accounts.lots.set(key, { made: [], came: new Map(), out: [], loads: new Set() }); return accounts.lots.get(key); };
+      for (const p of processes.values()) {
+        for (const x of p.outputs) if (!x.serial) row(x.key).made.push(x);
+        for (const x of [...p.inputs, ...p.contents]) if (!x.serial && !x.again) row(x.key).out.push(x);
+      }
+      for (const { ev, kind } of events) {
+        if (ev.type !== 'ObjectEvent' || ev.action === 'OBSERVE' || LEAVES.has(kind) || ARRIVES.has(kind)) continue;
+        for (const x of things(ev, 'epc')) if (!x.serial && (ev.action === 'DELETE' || !makes.has(x.key))) row(x.key)[ev.action === 'DELETE' ? 'out' : 'made'].push(x);
+      }
+      for (const s of scans) for (const q of s.view.lots) {
+        const { out, came, loads } = row(q.epcClass), load = s.view.loadOf.get(q), amount = { quantity: q.quantity ?? null, uom: q.uom ?? null };
+        if (!s.leaving) push(came, s.kind, amount);
+        else if (!load || !loads.has(load)) { out.push(amount); loads.add(load); }
+      }
+    }
+    if (!amounted.has(id)) return !accounts.left.has(id) && !gone(id);
+    if (!reading.seen.has(id)) return false; // only its serials are in the documents
+    const { made, came, out } = accounts.lots.get(id) || { made: [], came: new Map(), out: [] };
+    // Arriving and accepting are two views of one delivery.
+    const all = made.length ? [made] : [...came.values()], had = all.map(perUnit);
+    if (!all.length || all.flat().some(q => q.quantity === null)) return true;
+    const away = new Map(perUnit(out).map(q => [q.uom, q.quantity])), serials = [...(lotSerials.get(id)?.keys() || [])].filter(x => !remains(x)).length;
+    return had.some(list => list.some(q => Math.max(away.get(q.uom) ?? 0, q.uom === null ? serials : 0) < q.quantity));
+  }
+
   // Amounts that may include affected things, and serials whose lot is not given.
   for (const s of scans) {
     const done = s.leaving ? left : id => received.has(id) || receivedLots.has(id);
@@ -658,15 +794,16 @@ function trace(h, root, at, options = {}) {
       if (x.serial && x.again && affected(x.key)) alerts.push({ eventID: x.eventID, id: x.key, reason: 'CONTENTS_USED_TWICE', container: x.container });
     }
     if (affected(p) && !before.has(p)) continue;
+    const list = x => (before.has(p) || hides(x.time) ? alerts : notices);
     for (const x of p.contents) {
       if (x.serial && !x.again && unseen(x.key, x.time, { nested: true, input: true }) === 'unknown') {
-        alerts.push({ eventID: x.eventID, id: x.key, reason: 'UNKNOWN_INPUT_CONTENTS' });
+        list(x).push({ eventID: x.eventID, id: x.key, reason: 'UNKNOWN_INPUT_CONTENTS' });
       }
     }
     const brought = new Set(p.contents.map(x => x.container));
     for (const x of p.inputs) {
       if (x.serial && !brought.has(x.key) && unseen(x.key, x.time, { input: true }) === 'unknown') {
-        alerts.push({ eventID: x.eventID, id: x.key, reason: 'UNKNOWN_INPUT_CONTENTS' });
+        list(x).push({ eventID: x.eventID, id: x.key, reason: 'UNKNOWN_INPUT_CONTENTS' });
       }
     }
   }
@@ -692,8 +829,8 @@ function trace(h, root, at, options = {}) {
   // loaded, may have left with something in it that is not recorded.
   for (const [id, all] of passing) {
     if (moves.has(id) || describe(id).holds !== 'always') continue;
-    const x = all.find(x => unseen(id, x.time) === 'unknown');
-    if (x) alerts.push({ eventID: x.eventID, reason: 'NO_KNOWN_CONTENTS', id, bizStep: x.bizStep });
+    const unknown = all.filter(x => unseen(id, x.time) === 'unknown'), x = unknown.find(x => hides(x.time)) || unknown[0];
+    if (x) (hides(x.time) ? alerts : notices).push({ eventID: x.eventID, reason: 'NO_KNOWN_CONTENTS', id, bizStep: x.bizStep });
   }
 
   // Events about packing. Only those that concern this root are mentioned.
@@ -708,7 +845,7 @@ function trace(h, root, at, options = {}) {
     if (!parent) continue;
     // Seen inside, but never recorded as put in: scans of the container miss
     // it, and so does a process that took the container with all that was in it.
-    const known = new Set((reading.inside.get(parent) || []).filter(m => present(m, time)).map(m => m.member));
+    const known = new Set((reading.inside.get(parent) || []).filter(m => m.from <= time && (m.to === null || m.to >= time)).map(m => m.member));
     const loose = list.filter(x => !known.has(x.key));
     const missed = idsOf(look(loose.filter(x => x.serial).map(x => x.key), loose.filter(x => !x.serial), time));
     // Another amount of the same lot in the same load does not stand for this one.
@@ -724,7 +861,7 @@ function trace(h, root, at, options = {}) {
       // It held something unknown. That matters if it had moved or been used
       // since it was last known to be empty.
       const empty = (reading.inside.get(container) || []).findLast(m => m.to !== null && m.to <= g.time)?.to ?? null;
-      if ([...(moves.get(container) || []), ...(uses.get(container) || [])].some(x => x.time <= g.time && (empty === null || x.time >= empty))) alerts.push({ eventID, reason: 'UNMATCHED_DELETE_ALL', id: container });
+      if ([...(moves.get(container) || []), ...(uses.get(container) || [])].some(x => x.time <= g.time && (empty === null || x.time >= empty) && hides(x.time))) alerts.push({ eventID, reason: 'UNMATCHED_DELETE_ALL', id: container });
     } else if (affected(member) || mayInclude(member).length || touched(look([member], [], g.time))) {
       alerts.push({ eventID, reason: 'UNMATCHED_DELETE', id: member, container });
     }
@@ -825,9 +962,18 @@ function trace(h, root, at, options = {}) {
   open(unanswered(hints, 'transport'), 'POSSIBLE_SHIPMENT', alerts);
   open(others.filter((x, i) => !left(x.id) && others.findIndex(y => y.id === x.id) === i), 'LEFT_BY_OTHER_STEP', notices);
   const finished = merge(alerts);
+  // A step outside the standard may mean that goods left. That is a question
+  // only about goods of which the documents do not say what became of them.
+  const usedLater = x => x.lot && x.lot.quantity !== null && (uses.get(x.id) || []).some(u => u.time >= x.time && u.quantity === x.lot.quantity && u.uom === x.lot.uom);
   for (const [bizStep, eventIDs] of foreign) {
-    finished.push({ reason: 'UNKNOWN_BUSINESS_STEP', bizStep, count: steps.get(bizStep).things.size + steps.get(bizStep).lots.size,
-      eventIDs: eventIDs.slice(0, EXAMPLES) });
+    const marks = odd.filter(x => x.bizStep === bizStep && !usedLater(x));
+    const ids = new Set(unanswered(marks, 'no step').map(x => x.id).filter(remains));
+    if (ids.size) {
+      finished.push({ reason: 'UNKNOWN_BUSINESS_STEP', bizStep, count: ids.size,
+        eventIDs: [...new Set(marks.filter(x => ids.has(x.id)).map(x => x.eventID))].slice(0, EXAMPLES), ids: [...ids].slice(0, EXAMPLES) });
+    } else {
+      notices.push({ reason: 'UNKNOWN_BUSINESS_STEP', bizStep, count: steps.get(bizStep).things.size + steps.get(bizStep).lots.size, eventIDs: eventIDs.slice(0, EXAMPLES) });
+    }
   }
 
   // Made, and no scan shows that it left. Goods that went into a later process
@@ -988,41 +1134,32 @@ function lineageLeadTime(input, root, options = {}) {
     for (const r of g.input) link(consumerOf, r, g.id);
     for (const r of g.output) link(producerOf, r, g.id);
   }
-  // Reachable transformation groups from the root resource.
-  const reachable = new Set();
-  const seenResources = new Set([root]);
-  const queue = [root];
-  for (let qi = 0; qi < queue.length; qi++) {
-    for (const gid of consumerOf.get(queue[qi]) || []) {
-      if (reachable.has(gid)) continue;
-      reachable.add(gid);
-      for (const out of groups.get(gid).output) {
-        if (!seenResources.has(out)) { seenResources.add(out); queue.push(out); }
-      }
-    }
-  }
+  // Transformation groups that the root reaches, by the same rule as in the trace.
+  const reachable = new Set([...reaches(reading, root).processes].map(p => p.id));
   if (!reachable.size) return incomplete([{ node: root, reason: 'NO_TRANSFORMATION_PATH' }]);
   const reachList = [...reachable].sort(compareText).map(id => groups.get(id));
   // Root availability: earliest start among reachable groups consuming it.
   const rootConsumers = reachList.filter(g => g.input.has(root));
   const rootReady = rootConsumers.reduce((t, g) => t === null || g.start < t ? g.start : t, null);
   if (rootReady === null) return incomplete([{ node: root, reason: 'NO_TRANSFORMATION_PATH' }]);
-  // A resource is ready when the last reachable producer finishes; raw inputs
-  // without a producer are available when the consuming group starts.
-  const readyOf = resource => {
-    if (resource === root) return rootReady;
-    const producers = [...(producerOf.get(resource) || [])].filter(id => reachable.has(id));
-    if (!producers.length) return null;
-    return producers.reduce((t, id) => t === null || groups.get(id).end > t ? groups.get(id).end : t, null);
+  // The reachable groups that made a resource for this group, latest first. A
+  // group that comes later than this one made another part of the same lot.
+  const makersOf = (resource, g) => {
+    const all = [...(producerOf.get(resource) || [])].filter(id => reachable.has(id) && id !== g.id).map(id => groups.get(id))
+      .sort((a, b) => (a.end > b.end ? -1 : a.end < b.end ? 1 : compareText(a.id, b.id)));
+    const earlier = all.filter(x => x.end <= g.end);
+    return earlier.length ? earlier : all;
   };
+  // The path runs through the root and what was made from it. A part that was
+  // bought in is there when the group starts, and says nothing about the time
+  // since the root. It counts only when there is nothing else.
   const criticalInput = g => {
     let best = null, bestT = null;
     for (const r of [...g.input].sort(compareText)) {
-      const t = readyOf(r);
-      const at = t === null ? g.start : t;
-      if (best === null || at > bestT) { best = r; bestT = at; }
+      const t = r === root ? rootReady : makersOf(r, g)[0]?.end;
+      if (t !== undefined && (bestT === null || t > bestT)) { best = r; bestT = t; }
     }
-    return { resource: best, ready: bestT === null ? g.start : bestT };
+    return { resource: best ?? [...g.input].sort(compareText)[0] ?? null, ready: bestT ?? g.start };
   };
   let terminal = null;
   for (const g of reachList) {
@@ -1032,20 +1169,18 @@ function lineageLeadTime(input, root, options = {}) {
   // Critical path chain: follow the slowest producing branch back to the root.
   const chain = [];
   const visited = new Set();
-  let current = terminal;
+  let current = terminal, wanted = null;
   while (current && !visited.has(current.id)) {
     visited.add(current.id);
     const crit = criticalInput(current);
     const from = crit.resource;
-    const to = [...current.output].sort(compareText)[0] ?? null;
+    const to = wanted ?? [...current.output].sort(compareText)[0] ?? null; // what the next step took
+    wanted = from;
     chain.push({ node: current.id, from, to,
       minutes: roundMinutes(current.end - crit.ready),
       durationMinutes: roundMinutes(current.end - current.start) });
-    if (from === null) break;
-    const producers = [...(producerOf.get(from) || [])].filter(id => reachable.has(id) && !visited.has(id));
-    if (!producers.length) break;
-    current = producers.map(id => groups.get(id))
-      .sort((a, b) => (a.end > b.end ? -1 : a.end < b.end ? 1 : compareText(a.id, b.id)))[0];
+    if (from === null || from === root) break;
+    current = makersOf(from, current).find(x => !visited.has(x.id));
   }
   chain.reverse();
   // Latest downstream finish for each reachable group (memo, cycle-safe).

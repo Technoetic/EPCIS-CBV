@@ -27,7 +27,8 @@ const name = (kind, value) => term(kind, value.startsWith('cbv:' + kind + '-') ?
 const step = ev => (ev.bizStep ? name('BizStep', ev.bizStep) : null);
 
 // One entry per thing. A serial is one unit; a quantity entry keeps the amount
-// and unit that the document states, or null when it states none.
+// and unit that the document states, or null when it states none. Two lines of
+// one lot in one unit, for example from two pallets, are one amount.
 const FIELDS = { epc: ['epcList', 'quantityList'], child: ['childEPCs', 'childQuantityList'],
   input: ['inputEPCList', 'inputQuantityList'], output: ['outputEPCList', 'outputQuantityList'] };
 
@@ -40,9 +41,17 @@ function things(ev, role) {
     seen.add(key);
     out.push({ key, id, serial: true, quantity: 1, uom: null });
   }
+  const lines = new Map();
   for (const q of ev[quantities] || []) {
-    out.push({ key: keyOf(q.epcClass), id: q.epcClass, serial: false,
-      quantity: typeof q.quantity === 'number' ? q.quantity : null, uom: q.uom ?? null });
+    const x = { key: keyOf(q.epcClass), id: q.epcClass, serial: false,
+      quantity: typeof q.quantity === 'number' ? q.quantity : null, uom: q.uom ?? null };
+    const line = x.key + ' ' + x.uom + (x.quantity === null ? ' unknown' : ''), same = lines.get(line);
+    if (same) {
+      if (x.quantity !== null) same.quantity = Number(addUp([same.quantity, x.quantity]));
+      continue;
+    }
+    lines.set(line, x);
+    out.push(x);
   }
   return out;
 }
@@ -78,10 +87,13 @@ function addUp(values) {
 }
 
 /**
- * Read effective events once, in time order. At one instant, additions come
- * first, then transformations, then removals: a container used as an input
- * brings what was put into it at that same moment. options.tie orders events
- * of the same kind at the same instant; without it their IDs do.
+ * Read effective events once, in time order. At one instant, what was inside
+ * before it comes out first, then additions, then transformations, then the
+ * other removals: a crate that is emptied and filled within one minute holds
+ * the new load, and a container used as an input brings what was put into it
+ * at that same moment. A container that already held something is used first
+ * and filled afterwards. options.tie orders events of the same kind at the
+ * same instant; without it their IDs do.
  *
  * processes   Map id -> { id, transformationID, events, inputs, outputs, contents }
  *             contents: things that went in only because their container did;
@@ -96,6 +108,8 @@ function addUp(values) {
  * inside      Map container -> memberships; holding: Map member -> memberships
  * gaps        [{ eventID, time, kind, container, member }] removals of something that
  *             was not known to be inside; member is null when everything was removed
+ * ties        [{ eventID, time, container, members }] things of which the order within
+ *             one instant decides whether they are still in the container
  * lots        Map lot key -> Map serial key -> eventID
  * lotOf       Map serial key -> Set of lot keys
  * seen        every key that any event names
@@ -105,7 +119,7 @@ function addUp(values) {
 function read(events, options = {}) {
   const until = options.until ?? null;
   const processes = new Map(), memberships = [], inside = new Map(), holding = new Map();
-  const lots = new Map(), lotOf = new Map(), seen = new Set(), named = new Set(), gaps = [];
+  const lots = new Map(), lotOf = new Map(), seen = new Set(), named = new Set(), gaps = [], ties = [];
   const live = new Map(); // container -> Map "kind member" -> membership
   const poured = new Map(); // container -> the same, for what a process used since it was last filled
   const returns = new Map(); // process -> keys that come out of it
@@ -140,8 +154,50 @@ function read(events, options = {}) {
     return found;
   }
 
+  const kindOf = ev => (ev.type === 'AssociationEvent' ? 'attached' : 'packed');
+  const packs = ev => (ev.type === 'AggregationEvent' || ev.type === 'AssociationEvent') && !!ev.parentID && ev.action !== 'OBSERVE';
+
+  // Many systems store times to the minute, so one container can be emptied,
+  // used and filled at the same instant. Put these events in the only order
+  // that makes sense, and note it when there is more than one.
+  function inOrder(group) {
+    const loads = new Map(), used = new Map();
+    for (const { ev } of group) {
+      if (packs(ev) && ev.action === 'ADD') for (const x of things(ev, 'child')) push(loads, kindOf(ev) + ' ' + keyOf(ev.parentID), x);
+    }
+    if (!loads.size || group.length < 2) return group;
+    for (const { ev } of group) {
+      if (ev.type !== 'TransformationEvent') continue;
+      for (const x of things(ev, 'input')) for (const key of [x.key, ...contents(x.key).map(m => m.member)]) used.set(key, ev.eventID);
+    }
+    const place = new Map(), tied = new Set();
+    for (const { ev, time } of group) {
+      if (!packs(ev)) continue;
+      const container = keyOf(ev.parentID), kind = kindOf(ev), load = loads.get(kind + ' ' + container), children = things(ev, 'child');
+      if (!load) continue;
+      const old = [...(live.get(container)?.values() || [])].filter(m => m.kind === kind), all = ev.action === 'DELETE' && !children.length;
+      const tie = (eventID, members) => {
+        if (tied.has(kind + ' ' + container)) return;
+        tied.add(kind + ' ' + container);
+        ties.push({ eventID, time, container, members: members.map(({ key, serial, quantity, uom }) => ({ key, serial, quantity, uom })) });
+      };
+      if (used.has(container)) {
+        if (!old.length) continue; // filled, used, and emptied on paper
+        place.set(ev, ev.action === 'ADD' ? 1.2 : 1.1);
+        const emptied = group.some(x => packs(x.ev) && x.ev.action === 'DELETE' && kindOf(x.ev) === kind && keyOf(x.ev.parentID) === container);
+        tie(used.get(container), [...load, ...(emptied ? old.map(m => ({ ...m, key: m.member })) : [])]);
+      } else if (all) {
+        place.set(ev, -1);
+        // Nothing was known inside. Was the new load put in, or taken out again?
+        if (!old.length && !poured.get(container)?.size) tie(ev.eventID, load);
+      } else if (ev.action === 'DELETE' && children.every(x => old.some(m => m.member === x.key &&
+        (x.serial || (x.quantity !== null && x.uom === m.uom && x.quantity <= m.quantity))))) place.set(ev, -1);
+    }
+    return group.map(x => [place.get(x.ev) ?? rank(x.ev), x]).sort(([a], [b]) => a - b).map(([, x]) => x);
+  }
+
   function change(ev, time) {
-    const container = keyOf(ev.parentID), kind = ev.type === 'AssociationEvent' ? 'attached' : 'packed';
+    const container = keyOf(ev.parentID), kind = kindOf(ev);
     if (!live.has(container)) live.set(container, new Map());
     const now = live.get(container), children = things(ev, 'child');
     const close = (slot, m) => { m.to = time; m.removedBy = ev.eventID; now.delete(slot); };
@@ -207,7 +263,11 @@ function read(events, options = {}) {
     lotOf.get(serial).add(key);
   }
 
-  for (const { ev, time } of list) {
+  const ordered = [];
+  for (const x of list) {
+    if (ordered.at(-1)?.[0].time === x.time) ordered.at(-1).push(x); else ordered.push([x]);
+  }
+  for (const group of ordered) for (const { ev, time } of inOrder(group)) {
     note(ev.parentID);
     for (const role of Object.keys(FIELDS)) for (const x of things(ev, role)) note(x.id);
     const made = ev.type === 'TransformationEvent' ? 'output' : ev.type === 'ObjectEvent' && ev.action === 'ADD' ? 'epc' : null;
@@ -250,9 +310,7 @@ function read(events, options = {}) {
           poured.get(m.container).set(slot, m);
         }
       }
-    } else if ((ev.type === 'AggregationEvent' || ev.type === 'AssociationEvent') && ev.parentID && ev.action !== 'OBSERVE') {
-      change(ev, time);
-    }
+    } else if (packs(ev)) change(ev, time);
   }
 
   const aliases = [], problems = [];
@@ -261,7 +319,37 @@ function read(events, options = {}) {
     if (d.problem) problems.push({ id, reason: d.problem });
     else if (d.key !== id) aliases.push({ from: id, to: d.key });
   }
-  return { processes, memberships, inside, holding, gaps, lots, lotOf, seen, aliases, problems };
+  return { processes, memberships, inside, holding, gaps, ties, lots, lotOf, seen, aliases, problems };
+}
+
+/**
+ * What the root reaches, and from when on. A product that came back, went into
+ * a process together with the root and came out of it again was not affected
+ * before that process: neither its earlier scans nor what was made from it
+ * earlier. Everything else counts from the start (EVER), because an input that
+ * was written down late may have gone in before.
+ * from       Map key -> time; processes: Set of the processes that it went into
+ */
+const EVER = -(10n ** 30n);
+function reaches(reading, root) {
+  const uses = new Map(), from = new Map([[root, EVER]]), processes = new Set(), queue = [root];
+  for (const p of reading.processes.values()) {
+    for (const x of [...p.inputs, ...p.contents]) { if (!uses.has(x.key)) uses.set(x.key, []); uses.get(x.key).push([p, x.time]); }
+  }
+  const lower = (key, time) => { if (!from.has(key) || time < from.get(key)) { from.set(key, time); queue.push(key); } };
+  for (const key of queue) {
+    const since = from.get(key);
+    for (const serial of reading.lots.get(key)?.keys() || []) lower(serial, since);
+    for (const [p, time] of uses.get(key) || []) {
+      if (time < since || processes.has(p)) continue;
+      processes.add(p);
+      for (const out of p.outputs) {
+        const back = (uses.get(out.key) || []).filter(([q]) => q === p).map(([, at]) => at);
+        lower(out.key, back.length ? back.reduce((a, b) => (a < b ? a : b)) : EVER);
+      }
+    }
+  }
+  return { from, processes };
 }
 
 // Two memberships met if their periods share a moment.
@@ -269,6 +357,14 @@ const met = (a, b) => (a.to === null || b.from < a.to) && (b.to === null || a.fr
 
 // A scan at the instant of a removal no longer finds the thing inside.
 const present = (m, time) => m.from <= time && (m.to === null || m.to > time);
-const quantityAt = (m, time) => m.amounts.findLast(x => x.time <= time)?.quantity ?? null;
 
-module.exports = { LEAVES, ARRIVES, BEFORE_LEAVING, name, step, things, processID, lotNumbers, read, met, present, quantityAt, addUp };
+// What was inside until that instant: goods arrive before they are unpacked. A
+// container that the documents knew before arrived before it was filled again.
+const wasInside = (reading, m, time) => (m.to === null || m.to >= time) &&
+  (reading.inside.get(m.container)[0].from < time ? m.from < time : m.from <= time);
+function quantityAt(m, time, arriving = false) {
+  const now = m.amounts.findLast(x => x.time <= time)?.quantity ?? null, before = arriving && m.amounts.findLast(x => x.time < time);
+  return before ? before.quantity : now;
+}
+
+module.exports = { LEAVES, ARRIVES, BEFORE_LEAVING, EVER, name, step, things, processID, lotNumbers, read, reaches, met, present, wasInside, quantityAt, addUp };
