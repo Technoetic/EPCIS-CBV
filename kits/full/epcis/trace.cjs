@@ -4,7 +4,7 @@ const { TERMS, check, uri, instant, byTime } = require('./profile.cjs');
 const { contentKey } = require('./hash.cjs');
 const { foldState, excludedAtCutoff } = require('./fold.cjs');
 const { describe, keyOf } = require('./identity.cjs');
-const { LEAVES, ARRIVES, BEFORE_LEAVING, name, step, things, processID, read, reaches, met, present, wasInside, quantityAt, addUp } = require('./joins.cjs');
+const { LEAVES, ARRIVES, BEFORE_LEAVING, name, step, destroys, things, processID, read, reaches, met, present, wasInside, quantityAt, addUp } = require('./joins.cjs');
 
 // Ways in which goods get away without a shipment. They are stated, not counted.
 const OTHER_WAYS_OUT = new Set(['retail_selling', 'dispensing', 'entering_exiting', 'collecting']);
@@ -1128,6 +1128,23 @@ function trace(h, root, at, options = {}) {
     }
   }
 
+  // Only one half of a process is on record. What went in became something that
+  // the documents do not connect with it, or they do not say what the product
+  // was made of. With an output after the moment asked about, it was running.
+  const eventOf = new Map(events.map(x => [x.ev.eventID, x.ev]));
+  const running = new Set(until === null ? [] : h.effective.filter(ev => ev.type === 'TransformationEvent' && instant(ev.eventTime) > until &&
+    things(ev, 'output').length).map(processID));
+  for (const p of processes.values()) {
+    const say = (list, reason, x, all) => list.push({ eventID: x.eventID, reason, transformationID: p.transformationID, ids: [...new Set(all.map(y => y.key))].slice(0, EXAMPLES) });
+    if (!p.outputs.length) {
+      const lost = [...p.inputs, ...p.contents].filter(x => affected(p) && affected(x.key) && !notYet(x.key, x.time) && !destroys(eventOf.get(x.eventID)));
+      if (lost.length) say(running.has(p.id) ? notices : alerts, 'PROCESS_WITHOUT_OUTPUT', lost[0], lost);
+    } else if (!p.inputs.length) {
+      const x = p.outputs.find(y => hides(y.time, y.eventID));
+      say(x || before.has(p) ? alerts : notices, 'PROCESS_WITHOUT_INPUT', x || p.outputs[0], p.outputs);
+    }
+  }
+
   // Goods that were written into a container only after it had gone.
   const lateFor = (m, id) => {
     const past = (moves.get(m.container) || []).filter(s => s.time < m.from), last = past.at(-1);
@@ -1312,14 +1329,43 @@ function trace(h, root, at, options = {}) {
   if (here.length + lotsHere.length) {
     notices.push({ reason: 'NOT_SEEN_LEAVING', count: here.length + lotsHere.length, examples: notLeft.examples });
   }
-  const arrived = [...received, ...receivedLots].filter(id => id !== root && !left(id));
-  if (arrived.length) notices.push({ reason: 'ARRIVED_WITHOUT_LEAVING', count: arrived.length, examples: arrived.slice(0, EXAMPLES) });
+  const still = new Set([...here, ...lotsHere]), arrived = [...received, ...receivedLots].filter(id => !left(id));
+  const strayed = movedAway(arrived.filter(id => still.has(id)));
+  for (const [list, ids] of [[finished, arrived.filter(id => strayed.has(id))], [notices, arrived.filter(id => id !== root && !strayed.has(id))]]) {
+    if (ids.length) list.push({ reason: 'ARRIVED_WITHOUT_LEAVING', count: ids.length, examples: ids.slice(0, EXAMPLES) });
+  }
+  // Those of these things that arrived at another place than the one at which
+  // the documents had them before, or in an arrival that names a sender: they
+  // have left, although no scan says so. What was bought in was nowhere before.
+  function movedAway(ids) {
+    const order = new Map(events.map((x, i) => [x.ev.eventID, i])), seen = new Map(ids.map(id => [id, new Map()])), found = new Set();
+    if (ids.length) events.forEach(({ ev }, i) => {
+      const { items, amounts } = named(ev);
+      for (const id of [...items, ...amounts.map(q => q.key)]) seen.get(id)?.set(i, false);
+    });
+    for (const [id, all] of seen) {
+      const scans = amounted.has(id) ? (flow.get(id) || []).map(q => q.scan) : trail.get(id) || [];
+      for (const s of scans) if (!s.leaving) all.set(order.get(s.eventID), true);
+      let known = false, last = null;
+      for (const i of [...all.keys()].sort((a, b) => a - b)) {
+        const { ev } = events[i], place = siteOf(ev.eventID);
+        if (all.get(i) && known && (transfer(ev) || (last !== null && place !== null && place !== last))) found.add(id);
+        known = true;
+        last = place ?? last;
+      }
+    }
+    return found;
+  }
   // What was asked about is counted when it moved itself. Next to its products
   // the number could be taken for one of them.
   const countedIn = Object.entries({ shipped, shippedLots, received, receivedLots }).filter(([, set]) => set.has(root)).map(([field]) => field);
   if (countedIn.length && produced.length + outputClasses.length) notices.push({ reason: 'ROOT_ITSELF_MOVED', id: root, countedIn });
 
   const observed = reading.seen.has(root) || lotSerials.has(root);
+  // The documents name it, and no process took it and no scan shows that it left.
+  if (observed && !produced.length && !outputClasses.length && !uses.has(root) && !left(root) && !still.has(root) && !gone(root) && !otherwise.has(root)) {
+    notices.push({ reason: 'NOT_SEEN_USED', id: root });
+  }
   if (!observed) finished.push({ reason: 'ROOT_NOT_OBSERVED', ...lookalikes(reading, root) });
   else if (describe(root).item === root && describe(root).level === 'class') {
     const finer = [...reading.seen].filter(id => id !== root && describe(id).item === root && !affected(id)).sort();
@@ -1454,6 +1500,12 @@ function lineageLeadTime(input, root, options = {}) {
     parallel: { branches: 0, slowestBranch: null }, missing: entries,
   });
   if (missing.length) return incomplete(missing);
+  const made = new Set(), ended = new Set();
+  for (const ev of h.effective || []) {
+    if (ev.type !== 'TransformationEvent') continue;
+    if (things(ev, 'output').length) made.add(processID(ev));
+    if (destroys(ev)) ended.add(processID(ev));
+  }
 
   // The same processes, keys and container contents as in the trace. A serial
   // that the documents place in a lot stands for that lot where it matters:
@@ -1483,6 +1535,9 @@ function lineageLeadTime(input, root, options = {}) {
   const reachable = new Set([...reaches(reading, root).processes].map(p => p.id));
   if (!reachable.size) return incomplete([{ node: root, reason: 'NO_TRANSFORMATION_PATH' }]);
   const reachList = [...reachable].sort(compareText).map(id => groups.get(id));
+  // Nobody knows when a process was over that has no product on record.
+  const open = reachList.filter(g => !made.has(g.id) && !ended.has(g.id));
+  if (open.length) return incomplete(open.map(g => ({ node: g.id, reason: 'PROCESS_WITHOUT_OUTPUT' })));
   // Root availability: earliest start among reachable groups consuming it.
   const rootConsumers = reachList.filter(g => g.input.has(root));
   const rootReady = rootConsumers.reduce((t, g) => t === null || g.start < t ? g.start : t, null);

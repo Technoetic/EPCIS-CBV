@@ -18,7 +18,7 @@
 const { check, uri, instant } = require('./profile.cjs');
 const { history } = require('./history.cjs');
 const { describe, keyOf } = require('./identity.cjs');
-const { LEAVES, ARRIVES, EVER, step, read, reaches, things, met } = require('./joins.cjs');
+const { LEAVES, ARRIVES, EVER, step, destroys, read, reaches, things, met } = require('./joins.cjs');
 
 const RELATIONS = ['material', 'contents', 'container', 'co-packed'];
 const EXAMPLES = 5;
@@ -312,14 +312,14 @@ function unknownInputs({ J, reusable }) {
 // What became of each serial, as far as its own number or its container tells:
 // left, back (the last scan was an arrival), or used and ended for good. The
 // report does not follow shipments, but goods with a known way are not hidden
-// in an amount that is recorded somewhere else. `latest` is when a key was
-// last named.
+// in an amount that is recorded somewhere else. `first` and `latest` are when a
+// key was named for the first and the last time.
 function fates({ h, J, uses }) {
-  const last = new Map(), latest = new Map();
+  const last = new Map(), first = new Map(), latest = new Map();
   const events = h.effective.map(ev => ({ ev, time: instant(ev.eventTime), kind: step(ev) })).sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0));
   for (const { ev, time, kind } of events) {
     const named = ['epc', 'child', 'input', 'output'].flatMap(role => things(ev, role)), leaves = LEAVES.has(kind), arrives = ARRIVES.has(kind);
-    for (const x of named) latest.set(x.key, time);
+    for (const x of named) { latest.set(x.key, time); if (!first.has(x.key)) first.set(x.key, time); }
     if (ev.type === 'ObjectEvent' && ev.action === 'DELETE' && !leaves && !arrives) for (const x of named) if (x.serial) last.set(x.key, 'ended');
     if (ev.type === 'TransformationEvent' || (ev.type === 'TransactionEvent' && ev.action === 'DELETE') || !(leaves || arrives || kind === 'void_shipping')) continue;
     const seen = new Set([...(ev.parentID ? [keyOf(ev.parentID)] : []), ...named.filter(x => x.serial).map(x => x.key)]);
@@ -331,7 +331,7 @@ function fates({ h, J, uses }) {
     }
   }
   for (const [key, list] of uses) if (list.some(use => !use.p.outputs.some(x => x.key === key))) last.set(key, 'used');
-  return { last, latest };
+  return { last, first, latest };
 }
 
 // Many findings of one kind become one entry with a count and a few examples.
@@ -382,7 +382,7 @@ function review(r) {
   const grouping = key => unpacked(key) && !empty(key) && describe(key).item !== null && describe(key).holds === 'maybe';
   const made = new Set([...J.processes.values()].flatMap(p => p.outputs.map(x => x.key)));
   const ownOrigin = key => made.has(key) || [...(J.lotOf.get(key) || [])].some(lot => made.has(lot));
-  const { last, latest } = fates(r), from = new Map();
+  const { last, first, latest } = fates(r), from = new Map();
   for (const x of r.inner) if (!from.has(x.key) || x.stay.from < from.get(x.key)) from.set(x.key, x.stay.from);
   // Affected things that an amount of this key can stand for: not recorded only
   // before they were there, and not with a known way of their own. What came
@@ -410,6 +410,23 @@ function review(r) {
   const unknown = new Map(unknownInputs(r).filter(x => !excluded(x.id) && !(x.p.outputs.length && x.p.outputs.every(o => excluded(o.key))))
     .map(({ eventID, id }) => [eventID + ' ' + id, { eventID, id }]));
   alert('UNKNOWN_INPUT_CONTENTS', 'A container went into a process and nothing is known to be packed in it. Affected goods may have gone in with it.', [...unknown.values()]);
+
+  // Only one half of a process is on record. The other one may be there under
+  // another number, or somebody has still to write it down.
+  const lost = new Map(), ends = new Set(h.effective.filter(destroys).map(ev => ev.eventID)), nowhere = new Map();
+  for (const x of [...r.inner, ...r.beside]) for (const use of uses.get(x.key) || []) {
+    if (!use.p.outputs.length && !lost.has(use.p) && !ends.has(use.eventID) && during(r.open(x), use.time)) lost.set(use.p, { eventID: use.eventID, id: x.key });
+  }
+  alert('PROCESS_WITHOUT_OUTPUT', 'These goods went into a process, and no event says what came out of it. What was made there is missing from the list.', [...lost.values()]);
+  // Affected goods that can have been at hand: of a lot there may always be a rest.
+  const starts = [...affected].filter(key => identifierKind(key) !== 'serial' || !['left', 'used', 'ended'].includes(last.get(key)))
+    .map(key => [first.get(key) ?? EVER, from.get(key) ?? EVER].reduce((a, b) => (a > b ? a : b)));
+  const since = starts.reduce((a, b) => (a !== null && a < b ? a : b), null);
+  for (const p of J.processes.values()) {
+    const x = p.inputs.length || since === null ? undefined : p.outputs.find(y => y.time >= since && !excluded(y.key));
+    if (x) nowhere.set(p, { eventID: x.eventID, id: x.key });
+  }
+  alert('PROCESS_WITHOUT_INPUT', 'No event says what this was made of. Affected goods may have gone into it.', [...nowhere.values()]);
 
   const twice = [];
   for (const key of affected) for (const x of uses.get(key) || []) {

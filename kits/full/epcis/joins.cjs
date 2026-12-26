@@ -330,6 +330,10 @@ function read(events, options = {}) {
   return { processes, memberships, inside, holding, gaps, ties, lots, lotOf, seen, aliases, problems };
 }
 
+// What goes into a process at such a step is meant to end there.
+const destroys = ev => ['destroying', 'decommissioning'].includes(step(ev)) ||
+  (ev.disposition !== undefined && ['destroyed', 'disposed'].includes(name('Disp', ev.disposition)));
+
 /**
  * What the root reaches, and from when on. A product that came back, went into
  * a process together with the root and came out of it again was not affected
@@ -374,4 +378,4 @@ function quantityAt(m, time, arriving = false) {
   return before ? before.quantity : now;
 }
 
-module.exports = { LEAVES, ARRIVES, BEFORE_LEAVING, EVER, name, step, things, processID, lotNumbers, read, reaches, met, present, wasInside, quantityAt, addUp };
+module.exports = { LEAVES, ARRIVES, BEFORE_LEAVING, EVER, name, step, destroys, things, processID, lotNumbers, read, reaches, met, present, wasInside, quantityAt, addUp };
