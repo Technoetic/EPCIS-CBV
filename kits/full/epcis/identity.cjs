@@ -115,8 +115,9 @@ const keyOf = value => describe(value).key;
 
 /**
  * Why an identifier is not the GS1 identifier that it looks like, or null.
- * { reason, sure }: sure is false for an address on a private domain, which
- * may only look like a GS1 Digital Link.
+ * { reason, sure, own }: sure is false for an address on a private domain, which
+ * may only look like a GS1 Digital Link. own is true for one with a valid key
+ * and names of the company behind it.
  */
 function flaw(value) {
   const { problem } = describe(value);
@@ -130,9 +131,9 @@ function flaw(value) {
   if (/^urn:epc:id:(?:sgln|grai|gdti|sgcn):[^.]*\.[^.]*$/i.test(value)) {
     return { reason: 'an EPC URN of this scheme ends in a serial number, or in the extension of a location. Write .0 for a location without extension', sure: true };
   }
-  if (!/^https?:.*\/(?:00|01|253|255|402|41[47]|800[346]|801[078])\/\d{12}/i.test(value) || describe(value).gs1) return null;
-  const { problem: near } = readLink(value);
-  return near && near.code !== 'UnsupportedDomain' ? { reason: near.reason, sure: false } : null;
+  if (!/^https?:/i.test(value) || !URL.canParse(value)) return null;
+  const { near } = readLink(value);
+  return near ? { reason: near.reason, sure: false, own: near.own } : null;
 }
 
 module.exports = { describe, keyOf, flaw, PRIMARY };

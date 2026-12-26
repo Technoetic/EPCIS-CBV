@@ -1685,7 +1685,10 @@ function trace(h, root, at, options = {}) {
   // An identifier that cannot be read may be another name of something here.
   const broken = new Map(reading.problems.map(x => [x.id, x.reason]));
   if (describe(asked).problem) broken.set(asked, describe(asked).problem);
-  const linked = new Set(broken.has(asked) || affected(asked) ? [asked] : []);
+  // A company may name its goods below a GTIN, such as /units/17. A record that
+  // does so throughout is complete, and only what is not seen leaving is asked about.
+  const own = new Set(reading.problems.filter(x => x.own).map(x => x.id));
+  const linked = new Set((broken.has(asked) || affected(asked)) && !own.has(asked) ? [asked] : []);
   if (broken.size) {
     const near = new Set([...relevant, ...associations.map(x => x.parent)]);
     // While something affected is not seen leaving, a name that nobody can read
@@ -1693,7 +1696,9 @@ function trace(h, root, at, options = {}) {
     // was used. Not when its item can be read and is none of those in question.
     const got = perUnit(amountsOf.received.get(root) || []), spent = perUnit(used.get(root) || []);
     const usedUp = spent.length > 0 && got.every(q => spent.some(x => x.uom === q.uom && x.quantity >= q.quantity));
-    const open = here.length + lotsHere.length > 0 || (observed && amounted.has(root) && !lotSerials.has(root) && !left(root) && !usedUp);
+    const rest = observed && amounted.has(root) && !lotSerials.has(root) && !left(root) && !usedUp;
+    const open = here.length + lotsHere.length > 0 || rest;
+    if (rest) still.add(root);
     const items = new Set([...near].map(id => describe(id).item));
     const hidden = id => open && (itemText(id) === null || items.has(itemText(id)));
     const travelled = new Set([...scans.flatMap(s => [...s.items, ...s.view.nested, ...s.view.vague]), ...passing.keys()]);
@@ -1701,7 +1706,7 @@ function trace(h, root, at, options = {}) {
       const n = named(ev), keys = [...n.items, ...n.amounts.map(q => q.key)];
       const close = keys.some(id => near.has(id) || affected(id));
       const moved = new Set(ev.type === 'TransformationEvent' ? things(ev, 'input').map(x => x.key) : /^A/.test(ev.type) ? keys : []);
-      for (const id of keys) if (broken.has(id) && (close || ((moved.has(id) || travelled.has(id)) && hidden(id)))) linked.add(id);
+      for (const id of keys) if (broken.has(id) && ((own.has(id) ? still.has(id) : close) || ((moved.has(id) || travelled.has(id)) && hidden(id)))) linked.add(id);
     }
   }
   const unread = [...broken].sort(([a], [b]) => compareText(a, b)).map(([id, detail]) => ({ id, reason: 'UNRESOLVED_EPC_SCHEME', detail }));
@@ -1745,7 +1750,7 @@ function trace(h, root, at, options = {}) {
 function itemText(id) {
   const [, prefix, ref] = /^urn:epc:(?:id|class|idpat):(?:sgtin|lgtin|upui):(\d{6,12})\.(\d{1,7})\./i.exec(id) || [];
   if (prefix) return describe('urn:epc:idpat:sgtin:' + prefix + '.' + ref + '.*').item;
-  const [, gtin] = /^https?:[^?#]*\/01\/(\d{14})(?:\/|$)/i.exec(id) || [];
+  const [, gtin] = /^https?:[^?#]*\/(?:01|gtin)\/(\d{8}|\d{12,14})(?:\/|$)/i.exec(id) || [];
   return gtin ? describe('https://id.gs1.org/01/' + gtin).item : null;
 }
 

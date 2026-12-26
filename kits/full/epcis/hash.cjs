@@ -3,7 +3,7 @@
 const { createHash } = require('node:crypto');
 const { CBV, ProfileError, check } = require('./profile.cjs');
 const { VOC, lookup } = require('./cbv/catalog.cjs');
-const { PRIMARY, dlEncode, readLink } = require('./digitallink.cjs');
+const { PRIMARY, numberOf, dlEncode, readLink } = require('./digitallink.cjs');
 const { describe } = require('./identity.cjs');
 const { validateEvent } = require('./validate.cjs');
 
@@ -92,9 +92,6 @@ function timestamp(value, path) {
   return new Date(second + Number(digits.slice(0, 3)) + (digits[3] >= '5' ? 1 : 0)).toISOString();
 }
 
-// Names that earlier Digital Link versions allowed instead of the AI numbers.
-const ALIAS = { gtin: '01', itip: '8006', cpid: '8010', gln: '414', party: '417', gsrnp: '8017', gsrn: '8018', gcn: '255',
-  sscc: '00', gdti: '253', ginc: '401', gsin: '402', grai: '8003', giai: '8004', cpv: '22', lot: '10', ser: '21' };
 const KEY_SHAPE = /\/(?:00\/\d{18}|01\/(?:\d{8}|\d{12,14})|(?:253|255)\/\d{13}[^/]*|402\/\d{17}|41[47]\/\d{13}|8003\/\d{14}[^/]*|8006\/\d{18}|801[78]\/\d{18})(?:\/|$)/;
 // ! ' ( ) * + , : ; = in the escaped form that dlEncode writes.
 const LITERAL = /%(?:21|2[789ABC]|3[ABD])/;
@@ -104,13 +101,19 @@ const LITERAL = /%(?:21|2[789ABC]|3[ABD])/;
 function identifier(value, path) {
   const urn = /^urn:epc:/i.test(value);
   if (!urn && (!/^https?:\/\//i.test(value) || /\s/.test(value))) return value;
+  if (!urn && !URL.canParse(value)) return value;
   const [, host, tail] = urn ? [] : /^(https?:\/\/[^/?#]*)([^?#]*)/i.exec(value);
-  const written = urn ? value.replace(/^urn:epc:[a-z]+:[a-z]+:/i, '').replace(/\.\*$/, '')
-    : tail.split('/').map(x => (Object.hasOwn(ALIAS, x) ? ALIAS[x] : x)).join('/');
+  // A serial number may be spelled like a short name: only the positions of
+  // the application identifiers are read as one. The reference implementation
+  // replaces every part but the last. That matters for its choice of the key.
+  const link = urn ? null : readLink(value), parts = urn ? [] : tail.split('/').slice(1), first = parts[link?.at];
+  const theirs = parts.map((x, i) => (i < parts.length - 1 ? numberOf(x) : x));
+  const ours = first === undefined ? theirs : parts.map((x, i) => (i >= link.at && (i - link.at) % 2 === 0 ? numberOf(x) : x));
+  const written = urn ? value.replace(/^urn:epc:[a-z]+:[a-z]+:/i, '').replace(/\.\*$/, '') : '/' + ours.join('/');
   // Reports ask for 6 digits of a company prefix on a private domain. The
   // reference implementation is content with 4, and the hash has to follow.
   const brief = !urn && /\/(?:401|8004|8010)\/\d{4}[^/]*(?:\/8011\/\d+)?$/.exec(written);
-  let id = describe(urn ? value : host + written);
+  let id = describe(value);
   const read = brief && !id.gs1 && !id.problem;
   if (read) id = describe('https://id.gs1.org' + brief[0]);
   if (read && !id.gs1) return value;
@@ -118,7 +121,7 @@ function identifier(value, path) {
   settle(urn || !written.endsWith('/') || !(id.gs1 || KEY_SHAPE.test(written)), path, 'a GS1 Digital Link does not end in a slash. Remove the final slash');
   if (!id.gs1) {
     if (urn || !KEY_SHAPE.test(written)) return value;
-    settle(false, path, 'looks like a GS1 Digital Link, but: ' + readLink(host + written).problem.reason + '. Correct the identifier');
+    settle(false, path, 'looks like a GS1 Digital Link, but: ' + (link.near || link.problem).reason + '. Correct the identifier');
   }
   settle(!/^urn:epc:id:(?:sgln|grai|gdti|sgcn):[^.]*\.[^.]*$/i.test(value), path,
     'an EPC URN of this scheme needs its last component. Write .0 for a location without an extension, and urn:epc:idpat:...* for a class');
@@ -126,12 +129,11 @@ function identifier(value, path) {
   settle(urn || !/\/254\/0(?:\/|$)/.test(written), path, 'extension 0 means that the location has none, and only one spelling is canonical. Leave /254/0 out');
   // The path of the company may contain a number that looks like a key. The
   // reference implementation takes the first of a fixed order, not the last.
-  const parts = written.split('/').slice(1), at = read ? parts.length - brief[0].split('/').length + 1 : urn || readLink(host + written).at;
-  const theirs = PRIMARY.map(k => parts.slice(0, -1).indexOf(k)).find(i => i >= 0);
-  settle(urn || theirs === at || /^https:\/\/id\.gs1\.org$/i.test(host), path, 'the path contains more than one number of a GS1 key, and which one counts is not agreed. Write the identifier with https://id.gs1.org');
+  const at = read ? parts.length - brief[0].split('/').length + 1 : link?.at;
+  settle(urn || PRIMARY.map(k => theirs.slice(0, -1).indexOf(k)).find(i => i >= 0) === at || /^https:\/\/id\.gs1\.org$/i.test(host), path, 'the path contains more than one number of a GS1 key, and which one counts is not agreed. Write the identifier with https://id.gs1.org');
   // An EPC URN has one spelling for each character. The reference implementation
   // keeps it, so "(" stays literal. In a Digital Link "(" and "%28" both occur.
-  const spelled = urn ? written : parts.slice(at).join('/');
+  const spelled = urn ? written : ours.slice(at).join('/');
   const escapes = spelled.match(/%../g) || [];
   settle(escapes.every(x => /^%[0-9A-F]{2}$/.test(x) && dlEncode(decodeURIComponent(x)) === x && !LITERAL.test(x)) && (urn || !/[^\w\-.~/%]/.test(spelled)),
     path, urn ? 'the canonical spelling of an escaped character here is not agreed. Escape only " % & / < > ? and #, with capital letters such as %2F'

@@ -8,7 +8,7 @@
 // which serials belong to a lot. Each used to decide this alone, and they
 // disagreed. They read it here instead.
 const { instant, term } = require('./profile.cjs');
-const { describe, keyOf } = require('./identity.cjs');
+const { describe, flaw, keyOf } = require('./identity.cjs');
 
 const compareText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -137,7 +137,8 @@ function sitesOf(events) {
  * lotOf       Map serial key -> Set of lot keys
  * seen        every key that any event names
  * aliases     [{ from, to }] texts that differ from their key
- * problems    [{ id, reason }] texts that look like GS1 identifiers but cannot be read
+ * problems    [{ id, reason, own }] texts that look like GS1 identifiers but cannot be read
+ *             own is true when a company put names of its own behind a valid key
  * siteOf      eventID -> one key for the site at which it happened, or null
  */
 function read(events, options = {}) {
@@ -356,8 +357,10 @@ function read(events, options = {}) {
 
   const aliases = [], problems = [];
   for (const id of [...named].sort(compareText)) {
-    const d = describe(id);
+    const d = describe(id), near = d.problem || d.gs1 ? null : flaw(id);
     if (d.problem) problems.push({ id, reason: d.problem });
+    // An address of a company that was meant to be a GS1 Digital Link.
+    else if (near && !near.sure) problems.push({ id, reason: near.reason, own: near.own });
     else if (d.key !== id) aliases.push({ from: id, to: d.key });
   }
   return { processes, memberships, inside, holding, gaps, ties, lots, lotOf, seen, aliases, problems, siteOf };

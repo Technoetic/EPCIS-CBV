@@ -515,10 +515,12 @@ function review(r) {
     each([...beside].filter(key => { const { item } = describe(key); return item && J.seen.has(item) && !classes.has(item) && !affected.has(item) && !beside.has(item) && leaks(item, key); }).map(key => describe(key).item)));
 
   const broken = J.problems.map(x => ({ id: x.id, problem: x.reason }));
+  // Names that a company put below a GTIN are followed as they are written.
+  const own = new Set(J.problems.filter(x => x.own).map(x => x.id)), asks = x => listed.has(x.id) && !own.has(x.id);
   if (describe(root).problem && !J.seen.has(root)) broken.push({ id: root, problem: describe(root).problem });
   const unreadable = 'It looks like a GS1 identifier but cannot be read, so other spellings of the same thing are not matched with it.';
-  alert('UNREADABLE_IDENTIFIER', unreadable, broken.filter(x => listed.has(x.id)));
-  notice('UNREADABLE_IDENTIFIER', unreadable, broken.filter(x => !listed.has(x.id)));
+  alert('UNREADABLE_IDENTIFIER', unreadable, broken.filter(asks));
+  notice('UNREADABLE_IDENTIFIER', unreadable, broken.filter(x => !asks(x)));
 
   notice('MISSING_ORIGINALS', 'These events were declared wrong, and the documents hold the declaration but not the original.', h.absentOriginals.map(eventID => ({ eventID })));
   notice('EXCLUDE_MATCHED_NOTHING', 'No identifier that took part in a process or a container starts with this prefix.', each(r.exclude.filter(x => !r.matched.has(x))));
