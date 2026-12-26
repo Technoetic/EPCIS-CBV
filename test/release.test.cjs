@@ -345,6 +345,43 @@ test('every file is checked with the documented command, and a refusal is final 
   assert.equal(tries, 4);
 });
 
+test('the publish command itself asks gh about every file, and publishes nothing that gh rejects', async t => {
+  const { version, tag } = readRelease();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'epcis-release-test-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const names = assetNames(version);
+  for (const name of names) fs.writeFileSync(path.join(dir, name), 'content of ' + name);
+  const hub = fake({ onMain: version });
+  const asked = [];
+  let refused = '';
+  const run = (tool, args) => {
+    asked.push([tool, ...args]);
+    if (args[2].endsWith(refused)) throw Object.assign(new Error('exit 1'), { stderr: 'HTTP 404: no attestations found\n' });
+  };
+  const command = name => main([name, dir], { GITHUB_SHA: COMMIT, GITHUB_REPOSITORY: 'o/r' }, hub.fetch,
+    { head: () => COMMIT, gh: { run, tries: 1, pause: 0 } });
+  const expected = names.map(name => ['gh', 'attestation', 'verify', path.join(dir, name), '--repo', 'o/r',
+    '--signer-workflow', 'o/r/.github/workflows/release.yml', '--source-digest', COMMIT]);
+
+  await command('draft');
+  assert.deepEqual(asked, []);
+  const drafted = hub.writes.length;
+  for (const [index, name] of names.entries()) {
+    refused = name;
+    asked.length = 0;
+    await assert.rejects(command('publish'), /No valid provenance for .*, so nothing is published: HTTP 404/);
+    assert.deepEqual(asked, expected.slice(0, index + 1));
+    assert.deepEqual([hub.refs, hub.tags, hub.writes.length], [{}, {}, drafted], name);
+    assert.deepEqual(hub.releases.map(r => [r.tag_name, r.draft, r.assets.length]), [[tag, true, names.length]]);
+  }
+  refused = 'no such file';
+  asked.length = 0;
+  await command('publish');
+  assert.deepEqual(asked, expected);
+  assert.deepEqual(hub.releases.map(r => r.draft), [false]);
+  assert.equal(hub.tags[hub.refs[tag].sha].object.sha, COMMIT);
+});
+
 test('the trial notices a workflow that could publish without signing', () => {
   const text = fs.readFileSync(path.join(__dirname, '../.github/workflows/release.yml'), 'utf8').replace(/\r\n/g, '\n');
   assert.match(signingStep(text), /^attest-build-provenance@[0-9a-f]{40} # v\d/);
@@ -360,6 +397,41 @@ test('the trial notices a workflow that could publish without signing', () => {
     assert.notEqual(broken, text);
     assert.throws(() => signingStep(broken), /in that order/);
   }
+});
+
+test('the trial notices a step that is switched off, whichever way it is written', () => {
+  const text = fs.readFileSync(path.join(__dirname, '../.github/workflows/release.yml'), 'utf8').replace(/\r\n/g, '\n');
+  const change = (from, to) => {
+    assert.equal(text.split(from).length, 2, from);
+    return text.replace(from, () => to);
+  };
+  const sign = '      - name: Sign where these files were built\n';
+  const job = '    environment: release\n';
+  const command = name => `        run: node scripts/release.cjs ${name} "$RUNNER_TEMP/release"`;
+  const refused = {
+    'if as the first key': change(sign, '      - if: false\n        name: Sign\n'),
+    'continue-on-error as the first key': change(sign, '      - continue-on-error: true\n        name: Sign\n'),
+    'a quoted key': change(sign, sign + '        "if": false\n'),
+    'a space before the colon': change(sign, sign + '        if : false\n'),
+    'a step in braces': change(sign, '      - { if: false, name: Sign }\n' + sign),
+    'another shell': change(command('draft'), command('draft') + '\n        shell: "true {0}"'),
+    'other variables': change(sign, sign + '        env:\n          NODE_OPTIONS: --version\n'),
+    'defaults of the job': change(job, job + '    defaults:\n      run:\n        shell: "true {0}"\n'),
+    'defaults of the workflow': change('\njobs:\n', '\ndefaults:\n  run:\n    shell: "true {0}"\n\njobs:\n'),
+    'the job may fail': change(job, job + '    continue-on-error: true\n'),
+    'another command that publishes': change(sign, '      - run: gh release edit v1.0.0 --draft=false\n' + sign),
+    'some files unsigned': change('/release/*\n', '/release/*\n          subject-name: x\n'),
+  };
+  for (const name of ['build', 'draft', 'publish']) {
+    refused[name + ' || true'] = change(command(name), command(name) + ' || true');
+    refused[name + ' || true on the next line'] = change(command(name), command(name) + '\n          || true');
+    refused[name + ' in an echo'] = change(command(name), command(name).replace('run: ', 'run: echo '));
+    refused[name + ' as a block'] = change(command(name), command(name).replace('run: ', 'run: |\n          exit 0\n          '));
+  }
+  for (const [name, broken] of Object.entries(refused)) assert.throws(() => signingStep(broken), /in that order: ./, name);
+  for (const fine of [text.replace(/\n/g, '\r\n'), change(sign, '      # why\n\n      - name: Sign the files\n'),
+    change('4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2', 'a'.repeat(40) + ' # v5.0.0'),
+    change('      id-token: write', '      # a comment\n      id-token: write')]) assert.match(signingStep(fine), /^attest-build-provenance@/);
 });
 
 test('a draft that differs from what was sent is not published', async () => {
