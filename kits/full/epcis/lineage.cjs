@@ -262,9 +262,10 @@ function weightedBlastRadius(documents, options = {}) {
     for (const key of [...new Set([...inTotals.keys(), ...outTotals.keys()])].sort()) {
       const inn = inTotals.get(key), out = outTotals.get(key);
       const inKnown = inn && !inn.unknown && !taken.open, outKnown = out && !out.unknown && !sealed;
-      const scale = inKnown && outKnown ? Math.max(inn.total, out.total) : 0;
+      // 0.1 and 0.2 make 0.3 here: a difference that small is binary rounding.
+      const scale = inKnown && outKnown ? Math.max(inn.total, out.total) : 0, slack = (tolerance + 1e-12) * scale;
       massBalance.push({ ...which, uom: key || null, input: inKnown ? round(inn.total) : null, output: outKnown ? round(out.total) : null,
-        status: !inKnown || !outKnown ? 'unknown' : Math.abs(inn.total - out.total) <= tolerance * scale ? 'balanced' : 'imbalanced' });
+        status: !inKnown || !outKnown ? 'unknown' : Math.abs(inn.total - out.total) <= slack ? 'balanced' : 'imbalanced' });
     }
     const inputs = [...new Set(entries.map(e => e.key))].sort(compareText);
     if (inputs.length > 1) commingling.push({ ...which, inputs, outputs: [...new Set(p.outputs.map(x => x.key))].sort(compareText) });
@@ -306,7 +307,7 @@ function weightedBlastRadius(documents, options = {}) {
       fractionUpperBound: open ? 1 : round(s.low),
       ...(collapse ? { populationCollapse: true } : {}) };
   });
-  const { alerts, notices, omitted } = review(r, { amounts: true });
+  const { alerts, notices, omitted } = review(r);
   if (all.some(x => x.populationCollapse)) {
     notices.push(entry('UNCAPTURED_INPUTS', 'These inputs appear nowhere else in the documents. What was made from them has no known share.',
       uncapturedInputs.map(({ eventID, input }) => ({ eventID, id: input }))));

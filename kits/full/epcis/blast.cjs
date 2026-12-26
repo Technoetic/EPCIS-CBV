@@ -119,13 +119,20 @@ function reach(documents, options, report) {
   // container carries it only while it was where it was reached.
   const open = label => (reusable(label.key) ? label.stay : { from: label.stay.from, to: null });
 
-  const uses = new Map(); // thing -> where it went into a process, itself or inside a container
-  for (const p of J.processes.values()) {
-    for (const x of p.inputs) push(uses, x.key, { p, eventID: x.eventID, time: x.time, container: null });
-    for (const x of p.contents) push(uses, x.key, { p, eventID: x.eventID, time: x.time, container: x.container });
-  }
   const start = p => p.events[0].time;
   const serial = key => identifierKind(key) === 'serial';
+  // Thing -> where it went into a process, itself or inside a container. The
+  // path is serial only if every container around it has a serial identifier.
+  const uses = new Map();
+  for (const p of J.processes.values()) {
+    for (const x of p.inputs) push(uses, x.key, { p, eventID: x.eventID, time: x.time, container: null, serial: true });
+    const around = new Map(p.contents.map(x => [x.eventID + ' ' + x.key, x.membership.container]));
+    for (const x of p.contents) {
+      let c = x.membership.container, all = serial(c);
+      while (all && c !== x.container) { c = around.get(x.eventID + ' ' + c); all = serial(c); }
+      push(uses, x.key, { p, eventID: x.eventID, time: x.time, container: x.container, serial: all });
+    }
+  }
   const made = (from, use, out) => ({ via: 'transformation', eventID: out.eventID, from,
     ...(use.eventID !== out.eventID ? { inputEventID: use.eventID } : {}),
     ...(use.container ? { through: use.container } : {}) });
@@ -146,7 +153,7 @@ function reach(documents, options, report) {
       const { depth } = rows.get(key);
       for (const [member, eventID] of J.lots.get(key) || []) put(member, depth + 1, { via: 'lot', eventID, from: key });
       for (const use of uses.get(key) || []) {
-        if (opened.has(use.p) || (strict && use.container && !serial(use.container))) continue;
+        if (opened.has(use.p) || (strict && !use.serial)) continue;
         opened.add(use.p);
         for (const out of use.p.outputs) put(out.key, depth + 1, made(key, use, out));
       }
@@ -166,15 +173,15 @@ function reach(documents, options, report) {
       const put = (key, stay, link) => {
         if (key !== root && !excluded(key) && !(strict && !serial(key))) add({ slot: key, key, stay, depth: label.depth + 1, ...link });
       };
+      const stay = open(label);
       for (const m of J.inside.get(label.key) || []) {
-        const stay = meet(m, label.stay);
-        if (stay) put(m.member, stay, packed(m, label.key));
+        const shared = meet(m, stay);
+        if (shared) put(m.member, shared, packed(m, label.key));
       }
       if (label.seed) return; // what was made from it is material already
       for (const [member, eventID] of J.lots.get(label.key) || []) put(member, label.stay, { via: 'lot', eventID, from: label.key });
-      const stay = open(label);
       for (const use of uses.get(label.key) || []) {
-        if (!during(stay, use.time) || (strict && use.container && !serial(use.container))) continue;
+        if (!during(stay, use.time) || (strict && !use.serial)) continue;
         for (const out of use.p.outputs) put(out.key, { from: start(use.p), to: null }, made(label.key, use, out));
       }
     });
@@ -278,11 +285,13 @@ function candidates(root, J) {
 }
 
 // Containers that went into a process with nothing known to be packed in them.
+// One that was emptied on record and then lay in another container is empty.
 function unknownInputs({ J, reusable }) {
   const found = [];
   for (const p of J.processes.values()) {
     const filled = new Set(p.contents.filter(x => x.membership.kind === 'packed').map(x => x.eventID + ' ' + x.membership.container));
-    for (const x of [...p.inputs, ...p.contents]) {
+    const emptied = x => (J.inside.get(x.key) || []).some(m => m.from <= x.time);
+    for (const x of [...p.inputs, ...p.contents.filter(x => !emptied(x))]) {
       if (reusable(x.key) && !filled.has(x.eventID + ' ' + x.key)) found.push({ p, eventID: x.eventID, id: x.key });
     }
   }
@@ -294,9 +303,8 @@ function entry(reason, detail, found, more = {}) {
   return { reason, count: found.length, ...(found.length === 1 ? found[0] : { examples: found.slice(0, EXAMPLES) }), ...more, detail };
 }
 
-// Say what the search could not know. A caller that also computes amounts sets
-// options.amounts: an unknown input matters to it even if the output is listed.
-function review(r, options = {}) {
+// Say what the search could not know.
+function review(r) {
   const { h, J, root, observed, uses, excluded } = r;
   const alerts = [], notices = [];
   const alert = (reason, detail, found, more) => { if (found.length) alerts.push(entry(reason, detail, found, more)); };
@@ -323,12 +331,16 @@ function review(r, options = {}) {
   }
 
   const parents = new Set(h.effective.filter(ev => ['AggregationEvent', 'AssociationEvent'].includes(ev.type) && ev.parentID).map(ev => keyOf(ev.parentID)));
-  const empty = key => J.seen.has(key) && !J.inside.has(key) &&
-    (describe(key).holds === 'always' || describe(key).scheme === 'grai' || parents.has(key));
+  const unpacked = key => J.seen.has(key) && !J.inside.has(key);
+  const empty = key => unpacked(key) && (describe(key).holds === 'always' || describe(key).scheme === 'grai' || parents.has(key));
+  // A case is often traced as one unit and nobody records what is in it. That
+  // matters when somebody asks about the case itself.
+  const grouping = key => unpacked(key) && !empty(key) && describe(key).item !== null && describe(key).holds === 'maybe';
   alert('NO_KNOWN_CONTENTS', 'The documents never say what was inside this container, so its goods are missing from the list.',
-    each(r.inner.map(x => x.key).filter(empty)));
+    each(r.inner.map(x => x.key).filter(key => empty(key) || (key === root && grouping(key)))));
 
-  const unknown = new Map(unknownInputs(r).filter(x => (options.amounts ? x.p.outputs.length : misses(x.p)))
+  // Even if every output is listed, its neighbours in that container are not.
+  const unknown = new Map(unknownInputs(r).filter(x => !excluded(x.id) && !(x.p.outputs.length && x.p.outputs.every(o => excluded(o.key))))
     .map(({ eventID, id }) => [eventID + ' ' + id, { eventID, id }]));
   alert('UNKNOWN_INPUT_CONTENTS', 'A container went into a process and nothing is known to be packed in it. Affected goods may have gone in with it.', [...unknown.values()]);
 
@@ -349,11 +361,16 @@ function review(r, options = {}) {
   }
   alert('PACKING_NOT_RECORDED', 'An event shows these things in the container, but no event put them there. What shared the container with them is not followed.', unrecorded);
 
-  const lots = new Map();
-  for (const serial of affected) for (const id of J.lotOf.get(serial) || []) {
-    if (!affected.has(id) && !lots.has(id) && leaks(id)) lots.set(id, { id, serial });
-  }
-  alert('LOT_MAY_INCLUDE_SERIAL', 'An affected serial belongs to this lot, and the lot was used or packed by amount. The amount may include the serial.', [...lots.values()]);
+  const beside = new Set(r.beside.map(x => x.key).filter(key => !affected.has(key)));
+  const lotsOf = serials => {
+    const lots = new Map();
+    for (const serial of serials) for (const id of J.lotOf.get(serial) || []) {
+      if (!affected.has(id) && !serials.has(id) && !lots.has(id) && leaks(id)) lots.set(id, { id, serial });
+    }
+    return [...lots.values()];
+  };
+  alert('LOT_MAY_INCLUDE_SERIAL', 'An affected serial belongs to this lot, and the lot was used or packed by amount. The amount may include the serial.', lotsOf(affected));
+  notice('LOT_MAY_INCLUDE_SERIAL', 'A serial that only shared a container with affected goods belongs to this lot, and the lot was used or packed by amount.', lotsOf(beside));
 
   const items = new Map(), classes = new Map();
   for (const key of new Set([...J.seen, ...J.lots.keys()])) if (describe(key).item) push(items, describe(key).item, key);
@@ -366,6 +383,8 @@ function review(r, options = {}) {
     } else if (J.seen.has(item) && !affected.has(item) && (leaks(item) || (key === root && !observed))) classes.set(item, { id: item, other: key });
   }
   alert('CLASS_WITHOUT_LOT', 'The same item is recorded with a lot or serial number in one place and without one in another. Nobody can tell whether those are the affected goods.', [...classes.values()]);
+  notice('CLASS_WITHOUT_LOT', 'The item of goods that only shared a container with affected goods was also used or packed without a lot or serial number.',
+    each([...beside].map(key => describe(key).item).filter(item => item && J.seen.has(item) && !classes.has(item) && !affected.has(item) && !beside.has(item) && leaks(item))));
 
   const broken = J.problems.map(x => ({ id: x.id, problem: x.reason }));
   if (describe(root).problem && !J.seen.has(root)) broken.push({ id: root, problem: describe(root).problem });
@@ -375,6 +394,8 @@ function review(r, options = {}) {
 
   notice('MISSING_ORIGINALS', 'These events were declared wrong, and the documents hold the declaration but not the original.', h.absentOriginals.map(eventID => ({ eventID })));
   notice('EXCLUDE_MATCHED_NOTHING', 'No identifier that took part in a process or a container starts with this prefix.', each(r.exclude.filter(x => !r.matched.has(x))));
+  notice('NO_KNOWN_CONTENTS', 'The GTIN names a grouping of items, and the documents do not say which items were in it.',
+    each(r.inner.map(x => x.key).filter(key => key !== root && grouping(key))));
   notice('CO_PACKED_CONTENTS_UNKNOWN', 'This container only shared a larger one with affected goods, and the documents do not say what was inside it.',
     each(r.beside.map(x => x.key).filter(key => !listed.has(key) && empty(key))));
   if (r.depthLimited) notices.push({ reason: 'DEPTH_LIMITED', maxDepth: r.maxDepth, detail: 'Paths go on beyond the graph depth that was asked for.' });
