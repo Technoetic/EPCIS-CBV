@@ -86,8 +86,8 @@ git checkout v0.15.0
 - `hash`가 옛 버전으로 만든 사건 ID를 `mismatch`로 표시할 수 있습니다. 확장 필드가 든 사건의 계산이 표준과 달랐습니다. 내용이 바뀐 것이 아니니 다시 계산해 바꾸세요.
 - `dte mask`, `--mask`, `judgmentProfile --profile strict`는 비밀값이 없으면 멈춥니다. `epcis dte secret --out <새 파일>`로 만들어 `--secret-file`로 주세요. **옛 버전으로 가려서 이미 보낸 파일에는 원래 값이 남아 있을 수 있습니다.**
 - `authenticated`를 보던 자동화는 `--key-owner`를 더해야 합니다. 없으면 서명이 맞아도 `false`입니다.
-- `--mask`로 만든 검증 기록(receipt)을 `verifyReceipt --file`로 확인하면 `legacyMask`, 종료 코드 2로 거절합니다. 원본이나 기록이 바뀐 것이 아니라 가리는 방법이 바뀐 것입니다. 새로 발행하거나 `--allow-legacy`를 붙이세요.
-- 종료 코드를 보는 자동화는 [달라진 종료 코드](releases/v0.15.0.md#exit-codes)를 확인하세요. 기간이 지난 봉투에 `dte verify`를 쓰면 0이 아니라 2가 나오고, `check`는 다 확인하지 못하면 3으로 끝납니다.
+- 옛 버전으로 만든 검증 기록(receipt)은 `verifyReceipt`에서 `code`가 다르다고 나오고 종료 코드 2입니다. 원본이 바뀐 것이 아니라 검사 코드가 바뀐 것입니다. `--file`로 원본을 주었을 때 `checks.verdict`가 `reproduced`이면 판정은 그대로입니다. 계속 쓸 기록은 새로 발행하세요.
+- 종료 코드를 보는 자동화는 [달라진 종료 코드](releases/v0.15.0.md#exit-codes)를 확인하세요. 기간이 지난 봉투에 `dte verify`를 쓰면 0이 아니라 2가 나오고, `check`는 다 확인하지 못하면 3으로 끝납니다. 보는 곳이 늘어서 전에 통과하던 프로젝트에 지적이 새로 나올 수도 있습니다.
 
 그 전 버전에서 바뀐 것도 있습니다.
 

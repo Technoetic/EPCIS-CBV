@@ -28,7 +28,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/epcis.cjs" check --project "<target-root>" -
 | `not_applicable` | The control does not belong to this profile. |
 | `not_checked` | Nothing to judge was found. **This is not a pass.** |
 
-Exit codes: 0 a verdict was given, 1 wrong command line or project, 2 a finding or hidden characters (only with `--fail-on-finding`), 3 not everything could be checked, with or without that option. The rules were written for these two kits and projects made from them. With another schema expect many `not_checked` and a `verdict` of `incomplete`: say that the check gives no answer there, and never report it as passed. Use `--profile full` or `--profile lite` when detection is ambiguous.
+Exit codes: 0 a verdict was given, 1 wrong command line or project, 2 a finding or hidden characters (only with `--fail-on-finding`), 3 not everything could be checked, with or without that option (a finding comes first: with `--fail-on-finding` it is 2). The rules were written for these two kits and projects made from them. With another schema expect many `not_checked` and a `verdict` of `incomplete`: say that the check gives no answer there, and never report it as passed. Use `--profile full` or `--profile lite` when detection is ambiguous.
 
 Start the report with `verdict` and `incompleteReasons`. Then give all 24 controls (`T01`–`T24`) by their 6 categories, each `not_checked` one with its reason, plus `unicodeFindings`, `skipped`, `skippedByReason` and `notOpened`. For a review-only request stop before writing files. [What each control sees and misses](../../docs/controls.md)
 

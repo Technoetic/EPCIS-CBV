@@ -43,13 +43,14 @@ It does not read EPCIS XML (1.x or 2.0), fetch remote contexts, DID documents or
 - **Trace** with all relevant events, including packing changes before the shipment. Copy the root exactly as written in the file. `--at` cuts by event time and needs a time zone; `--as-of-record-time` cuts by what the repository knew. `UNKNOWN_RECORD_TIME` needs review for its stated `impact`. Use `--single-parent` when an item may have only one direct container. Never infer that an unscanned parent was shipped.
 - **Query** results sit in `epcisBody.queryResults.resultsBody.eventList`. `MATCH_anyEPCClass` includes transformation inputs, `MATCH_epcClass` does not. Report filter, time window and truncation.
 - **Digital Link to URN** needs the company prefix length. Never guess it.
+- **Hash**: `respelled` lists text that the standard hashes as a number. `0100` and `100` then have the same hash, so `match` does not tell them apart.
 
 Optional contracts, all `epcis contracts <name>`:
 
 - Recall scope: `blastRadius --file … --root …`. Read `relation`: `material` and `contents` are stronger than `co-packed`, which only means the same container at the same time.
 - Material shares: `weightedBlastRadius --file … --root … --convert-units`. Never report an `estimated` share as measured. [How to read it](../../docs/cbv.md#weighted-lineage)
 - Direct scan or inference: `statusBasis --file … --root …`.
-- Stored judgment: `judgmentProfile`, later `judgmentStaleness` with the same files. `stale` means the inputs, the rules or the calculation changed, not that the judgment was wrong. Read `alerts` in the judgment too: `current` does not mean complete. [Guide](../../docs/cbv.md#weighted-lineage)
+- Stored judgment: `judgmentProfile`, later `judgmentStaleness` with the same files. `stale` means the inputs, the rules or the calculation changed, not that the judgment was wrong. `differs` means the recorded numbers are not what the documents give: do not use them, judge again. The numbers were calculated again only if `checks.contents` is `match`. Read `alerts` in the judgment too: `current` does not mean complete. [Guide](../../docs/cbv.md#weighted-lineage)
 - Elapsed time between recorded events: `lineageLeadTime`. [Guide](../../docs/epcis.md#v080)
 - Sensor deviations: `sensorTraceAnomaly`, and `--method focus-online` for a series that is still growing. `insufficient: true` is not "normal". Read `gapAudit` and `segments` first. [Limits](../../docs/sensor-benchmark.md)
 - Common materials and equipment: `lotCooccurrence`. Always needs review.

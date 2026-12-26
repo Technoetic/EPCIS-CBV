@@ -92,11 +92,13 @@ node scripts/epcis.cjs contracts verifyReceipt --receipt receipt.json --file kit
 | `masked` | `--mask`로 가린 사건 | `masked` (`--file` 필요) |
 | `digest` | 검증 기록의 나머지 필드 전체 | `seal` |
 
-`--file`을 주면 문서 해시를 대조하고 **지금 설치된 규칙으로 검사를 다시 실행**합니다. `code`가 바뀌었지만 `checks.verdict`가 `reproduced`이면 새 코드에서도 이 문서의 판정은 같다는 뜻입니다. 주석만 고쳐도 파일 해시는 달라집니다. 정해진 필드 밖의 내용이 섞인 검증 기록은 `unknownField`로 거절합니다. `limits`는 안내문이라 원본과 대조하지 않습니다. 일치하면 종료 코드 0, 하나라도 어긋나면 2입니다.
+`--file`을 주면 문서 해시를 대조하고 **지금 설치된 규칙으로 검사를 다시 실행**합니다. 검증 기록은 검사 코드의 해시도 담으므로 **그 코드가 바뀐 버전에서 확인하면 `code`로 어긋나고 종료 코드 2입니다.** 이때 `checks.verdict`가 `reproduced`이면 지금 버전에서도 이 문서의 판정은 같다는 뜻입니다. 주석만 고쳐도 파일 해시는 달라집니다. 정해진 필드 밖의 내용이 섞인 검증 기록은 `unknownField`로 거절합니다. `limits`는 안내문이라 원본과 대조하지 않습니다. 일치하면 종료 코드 0, 하나라도 어긋나면 2입니다.
+
+검증 기록에 적힌 합격 여부는 `verifyReceipt`의 `verdict.valid`에 나옵니다. 기록은 온전한데 판정이 불합격이면 `RECORDED_VERDICT_FAILED`로 알리고, 종료 코드는 0입니다.
 
 **해시로 알 수 없는 것도 있습니다.** 기본은 서명이 없어서 내용을 고친 사람이 `digest`까지 다시 계산할 수 있습니다. 이렇게 고친 검증 기록은 `--file` 없이는 통과합니다. 서명은 `contracts validationReceipt --sign-key`로 붙이고 `contracts verifyReceipt --verify-key`로 확인합니다([사용법](signing.md#sign)). `cbv validate --receipt`는 서명 옵션을 받지 않습니다.
 
-`--mask`를 쓰면 식별자를 가리고, 확장 필드와 직접 정한 측정 종류의 센서값은 지웁니다([남는 것과 지우는 것](signing.md#mask)). 짐작한 번호를 넣어 알아내지 못하도록 비밀값이 필요합니다([만드는 법](signing.md#mask)). 원본과 비밀값을 가진 사람은 원본이 맞는지 확인할 수 있습니다. v0.14.1까지 `--mask`로 만든 검증 기록은 `--file`과 대조할 때 `legacyMask`로 표시하고 거절합니다. 새로 발행하거나 `--allow-legacy`를 붙이세요.
+`--mask`를 쓰면 식별자를 가리고, 확장 필드와 직접 정한 측정 종류의 센서값은 지웁니다([남는 것과 지우는 것](signing.md#mask)). 짐작한 번호를 넣어 알아내지 못하도록 비밀값이 필요합니다([만드는 법](signing.md#mask)). 원본과 비밀값을 가진 사람은 원본이 맞는지 확인할 수 있습니다. v0.14.1까지 `--mask`로 만든 검증 기록은 가린 방법이 달라 원본과 비교할 수 없으므로 `legacyMask`로 표시하고 거절합니다. 새로 발행하세요. `--allow-legacy`는 이 비교만 건너뜁니다. 코드가 바뀌었다는 `code`는 그대로 남습니다.
 
 검증 기록을 포함한 출력은 64 MiB까지 발행하고 읽습니다. `--mask`는 사건 전체를 다시 담으므로 큰 파일을 여러 개 묶으면 넘을 수 있습니다. 이때는 발행을 거절하니 문서를 나눠 발행하세요.
 
@@ -183,7 +185,9 @@ node scripts/epcis.cjs contracts judgmentProfile --file kits/full/examples/epcis
 node scripts/epcis.cjs contracts judgmentStaleness --judgment judgment.json --file kits/full/examples/epcis/r7.json
 ```
 
-`judgmentStaleness`는 입력, 규칙셋, 계산 방식이 판정 당시와 달라졌으면 `stale`과 이유(`inputs-changed`, `ruleset-changed`, `lineage-calculation-changed`)를 표시하고 종료 코드 2를 반환합니다. `stale`은 판정이 틀렸다는 뜻이 아니라 지금 입력으로 다시 판정하라는 뜻입니다. 규칙이 틀려서 철회한 경우는 위의 `withdrawalImpact`가 찾습니다. 판정도 기본은 서명이 없고 `contracts judgmentProfile --sign-key`로 붙입니다. 확인할 때는 `judgmentStaleness`에 `--verify-key`를 줍니다([사용법](signing.md)).
+`judgmentStaleness`는 입력, 규칙셋, 계산 방식이 판정 당시와 달라졌으면 `stale`과 이유(`inputs-changed`, `ruleset-changed`, `lineage-calculation-changed`)를 표시하고 종료 코드 2를 반환합니다. `stale`은 판정이 틀렸다는 뜻이 아니라 지금 입력으로 다시 판정하라는 뜻입니다.
+
+원본을 함께 주면 판정에 적힌 기준으로 다시 계산해 비교합니다. 결과가 다르면 `differs`와 다른 항목을 표시하고 종료 코드 2를 반환합니다. 판정이 고쳐졌거나 다른 버전의 도구가 만들었다는 뜻이므로 **`differs`인 판정의 숫자는 쓰지 마세요.** 규칙이 틀려서 철회한 경우는 위의 `withdrawalImpact`가 찾습니다. 판정도 기본은 서명이 없고 `contracts judgmentProfile --sign-key`로 붙입니다. 확인할 때는 `judgmentStaleness`에 `--verify-key`를 줍니다([사용법](signing.md)).
 
 <a id="evidence-tiers"></a>
 ### 증거 층위와 표 보고서
@@ -199,7 +203,7 @@ node scripts/epcis.cjs contracts tableReport
 |---|---|---:|
 | `standard-clause` | EPCIS 2.0.1·CBV 2.0.0 본문이 규칙을 직접 정합니다. | 적합성 스위트 24개 |
 | `synthetic-fixture` | 이 프로젝트의 프로파일·정책 선택을 합성 케이스로 고정합니다. | 적합성 스위트 14개, 센서 벤치마크 18개 |
-| `planted-error` | 규칙 파일 사본에 오류를 하나씩 심고 검사가 알아채는지 봅니다. | 401개 |
+| `planted-error` | 규칙 파일 사본에 오류를 하나씩 심고 검사가 알아채는지 봅니다. | 404개 |
 | `external-reference` | 외부 표·등록부 스냅샷이 기대값을 정합니다. | 적합성 스위트 4개, 표준 스냅샷 대조 2건 |
 
 적합성 스위트 출력의 케이스마다 `evidenceTier`가 붙고, 층위별 합계가 `evidenceTiers`에 나옵니다. 심은 오류와 센서 벤치마크 수치는 레지스트리 기록이며, 시험이 실제 스크립트로 다시 세어 대조하므로 낡은 기록은 빌드에서 실패합니다. **층위는 근거의 출처이지 강도 등급이 아닙니다.** 합성 fixture가 지역 정책을 정확히 고정할 수도 있고, 표준 조항을 잘못 읽었을 수도 있습니다. 외부 참조 항목은 고정한 스냅샷을 가리킬 뿐 이 명령이 다시 받아 대조하지 않으므로, 원본이 그 뒤로 움직인 것은 드러나지 않습니다.
@@ -331,13 +335,13 @@ node scripts/verify-planted.cjs --kind rename --file cbv/review.cjs
 | 심는 오류 | 예 | 심은 수 | v0.10.0 시험이 놓친 수 | 현재 놓친 수 |
 |---|---|---:|---:|---:|
 | `rename` 규칙 코드 이름 변경 | `CompletenessUse` → `Mutated` | 39 | 3 | 0 |
-| `silence` 검사 끄기 | `issue(...)`가 아무것도 보고하지 않음 | 79 | 17 | 0 |
+| `silence` 검사 끄기 | `issue(...)`가 아무것도 보고하지 않음 | 80 | 17 | 0 |
 | `severity` 오류와 경고 뒤집기 | `!strict` → `strict` | 14 | 5 | 0 |
 | `compare` 같음과 다름 뒤집기 | `===` → `!==` | 114 | 9 | 0 |
 | `logic` 그리고와 또는 뒤집기 | `&&` → `\|\|` | 106 | 18 | 0 |
-| `bound` 경계값 포함 여부 변경 | `<` → `<=` | 22 | 9 | 0 |
+| `bound` 경계값 포함 여부 변경 | `<` → `<=` | 23 | 9 | 0 |
 | `negate` 조건의 부정 제거 | `if (!x)` → `if (x)` | 28 | 2 | 0 |
-| 합계 | | 402 | 63 | 0 |
+| 합계 | | 404 | 63 | 0 |
 
 적합성 스위트는 스캐폴드한 프로젝트에서도 실행되므로 규칙 코드의 이름, 보고 여부, 심각도가 바뀌면 스위트만으로 알아채야 합니다. 이 조건은 `npm test`에서 매번 확인합니다. 나머지는 [경계 시험](../test/rule-boundaries.test.cjs)과 기존 시험이 맡습니다.
 
