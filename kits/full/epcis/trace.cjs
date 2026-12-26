@@ -280,7 +280,7 @@ function trace(h, root, at, options = {}) {
   }
 
   // Affected things per trade item, for amounts that do not say which lot.
-  const byItem = new Map(), lotItems = new Set(), amounted = new Set();
+  const byItem = new Map(), lotItems = new Map(), amounted = new Set();
   for (const { ev } of events) {
     for (const role of ['epc', 'child', 'input', 'output']) for (const x of things(ev, role)) if (!x.serial) amounted.add(x.key);
   }
@@ -289,7 +289,7 @@ function trace(h, root, at, options = {}) {
     const item = typeof id === 'string' && describe(id).item;
     if (!item || item === id) continue;
     push(byItem, item, id);
-    if (amounted.has(id)) lotItems.add(item);
+    if (amounted.has(id)) push(lotItems, item, id);
   }
   // An amount of a lot, or of a trade item without its lot, may include
   // affected things. Nobody can tell from the amount alone.
@@ -299,7 +299,52 @@ function trace(h, root, at, options = {}) {
     if (level === 'lot') return [...(lotSerials.get(id)?.keys() || [])].filter(affected);
     return level === 'class' && item === id ? byItem.get(id) || [] : [];
   }
-  const noLot = id => !affected(id) && lotItems.has(describe(id).item) && !amounted.has(id) && !lotOf.has(id) && !makes.has(id);
+  // A lot that no process on record made may also be the lot of affected
+  // serials for which the documents name none.
+  const bare = new Map();
+  function lotless(id) {
+    const { level, item } = describe(id);
+    if (level !== 'lot' || affected(id) || makes.has(id)) return [];
+    if (!bare.has(item)) bare.set(item, (byItem.get(item) || []).filter(x => !amounted.has(x) && !lotOf.has(x)));
+    return bare.get(item);
+  }
+  const ownOrigin = id => makes.has(id) || [...(lotOf.get(id) || [])].some(lot => makes.has(lot));
+  const noLot = (id, open) => !affected(id) && !amounted.has(id) && !lotOf.has(id) && !makes.has(id) && (lotItems.get(describe(id).item) || []).some(open);
+  // Affected goods that are recorded by item only, against a lot or serial of
+  // that item. Asked for the whole item, the summary says so once.
+  function onlyItem(id, open) {
+    const { item } = describe(id);
+    return item && item !== id && item !== root && affected(item) && !affected(id) && !ownOrigin(id) && open(item);
+  }
+
+  // Cases by amount. A GTIN that starts with 1 to 8 names a grouping, and the
+  // digits after it are those of the item inside. The case is explained when
+  // the lot of that item with the same number was made from something else.
+  // A lot number alone says less: many plants use the date for every product.
+  const inner = id => describe(id).parts[0][1].slice(1, 13), number = id => (describe(id).level === 'lot' ? describe(id).parts[1][1] : null);
+  const kin = new Map(), kinOf = (x, text) => push(kin, text, x);
+  for (const id of new Set([...makes.keys(), ...since.keys()])) {
+    if (typeof id !== 'string' || !describe(id).item) continue;
+    if (affected(id)) kinOf(id, 'item ' + inner(id));
+    if (number(id) === null) continue;
+    if (affected(id)) kinOf(id, 'lot ' + number(id));
+    kinOf(id, 'both ' + inner(id) + ' ' + number(id));
+  }
+  function caseOf(id, open) {
+    const { holds, item, level } = describe(id);
+    if (affected(id) || !item || holds !== 'maybe' || level === 'instance' || makes.has(id) || reading.inside.has(id)) return null;
+    const find = text => kin.get(text) || [], twins = number(id) === null ? [] : find('both ' + inner(id) + ' ' + number(id)), rows = new Map();
+    const add = (list, why) => { for (const x of [...list].sort()) if (!rows.has(x) && affected(x) && open(x)) rows.set(x, { id: x, why }); };
+    add(twins, 'same item inside, same lot number');
+    if (twins.length && !rows.size) return null;
+    if (!twins.length) add(find('item ' + inner(id)), 'same item inside');
+    const inside = rows.size > 0;
+    if (number(id) !== null) add(find('lot ' + number(id)), 'same lot number');
+    return { inside, candidates: [...rows.values()].slice(0, 3) };
+  }
+  // Whether affected goods can still be somewhere that no record shows. The
+  // branch for the order in time writes the real function of this name.
+  const hides = () => true;
 
   // What was known about the inside of a container, and whether not knowing it
   // matters. A logistic unit always holds something. Other things only count
@@ -328,7 +373,7 @@ function trace(h, root, at, options = {}) {
 
   // What is in sight when these things are scanned: themselves and, through any
   // depth, what was packed in them or attached to them at that moment.
-  function look(items, amounts, time) {
+  function look(items, amounts, time, packs = false) {
     const observed = new Set(items), inferred = new Map(), lots = [], early = new Set(), counted = new Set(), loadOf = new Map();
     const nested = new Set(), vague = new Set();
     const hit = id => {
@@ -379,8 +424,10 @@ function trace(h, root, at, options = {}) {
       const total = all => (all.some(q => q.quantity === undefined) ? null
         : JSON.stringify(perUnit(all.map(q => ({ quantity: q.quantity, uom: q.uom ?? null })))));
       const same = total(stated) !== null && total(stated) === total(found);
-      twice.push({ id, same });
-      if (same) for (const q of found) lots.splice(lots.indexOf(q), 1);
+      // What an event itself puts into a container is part of the load in it.
+      if (!packs) twice.push({ id, same });
+      if (same && !packs && stated.length + found.length === 2) loadOf.set(stated[0], loadOf.get(found[0]));
+      if (same || packs) for (const q of packs ? stated : found) lots.splice(lots.indexOf(q), 1);
     }
     return { direct, inferred: [...inferred.values()], affected: [...direct, ...inferred.keys()].sort(), lots,
       early: [...early], counted, loadOf, nested, vague: [...vague], twice };
@@ -518,7 +565,8 @@ function trace(h, root, at, options = {}) {
     const whole = ['ObjectEvent', 'TransactionEvent', 'TransformationEvent'].includes(type) || leaving || arriving ||
       !standard || BEFORE_LEAVING.has(kind) || sign(ev, kind) !== null;
     // Packing one more thing says nothing new about what is already inside.
-    const view = look(whole || affected(items[0]) ? items : items.slice(ev.parentID ? 1 : 0), amounts, time);
+    const packs = action === 'ADD' && ['AggregationEvent', 'AssociationEvent'].includes(type);
+    const view = look(whole || affected(items[0]) ? items : items.slice(ev.parentID ? 1 : 0), amounts, time, packs);
     if (touched(view)) {
       if (!steps.has(kind)) steps.set(kind, { things: new Set(), lots: new Set() });
       for (const id of view.affected) steps.get(kind).things.add(id);
@@ -567,7 +615,7 @@ function trace(h, root, at, options = {}) {
 
   // ---- What the remaining scans say, and what they leave open. ----
   const shipments = [], receipts = [], moves = new Map(), shippedLoads = new Map(), receivedLoads = new Map();
-  const amountsOf = { shipped: new Map(), received: new Map() };
+  const amountsOf = { shipped: new Map(), received: new Map() }, flow = new Map(), trail = new Map();
   for (const s of scans) {
     const { view, eventID, time, leaving } = s;
     if (!s.items.length && !s.amounts.length) continue;
@@ -612,46 +660,225 @@ function trace(h, root, at, options = {}) {
     }
     if (!plain(s.ev)) notices.push({ eventID, reason: 'MOVEMENT_ON_OTHER_EVENT', bizStep: s.kind, eventType: s.ev.type, action: s.ev.action });
     (leaving ? shipments : receipts).push(scan);
+    for (const id of view.affected) push(trail, id, { time, leaving });
     // The same load in the same container is one amount, however often the
-    // container is scanned. Amounts that a scan states itself are added up.
+    // container is scanned; what was added since the last scan comes on top.
+    // Amounts that a scan states itself are added up. Where it states the load
+    // of a container that it also names, the load counts: the next scan of the
+    // container knows it again.
     const loads = leaving ? shippedLoads : receivedLoads, total = leaving ? amountsOf.shipped : amountsOf.received;
-    for (const q of view.lots.filter(x => !x.inferred)) push(total, q.epcClass, { quantity: q.quantity ?? null, uom: q.uom ?? null, scan: s });
-    const dropped = new Set(view.twice.filter(x => x.same).map(x => x.id));
+    const bound = new Set(view.twice.filter(x => x.same).map(x => x.id));
+    for (const q of view.lots.filter(x => !x.inferred && !bound.has(x.epcClass))) {
+      const line = { quantity: q.quantity ?? null, uom: q.uom ?? null, scan: s, load: null };
+      push(total, q.epcClass, line);
+      push(flow, q.epcClass, line);
+    }
     for (const m of view.counted) {
-      if (!affected(m.member) || !exists(m.member, time) || dropped.has(m.member)) continue;
+      if (!affected(m.member) || !exists(m.member, time)) continue;
       const quantity = quantityAt(m, time), known = loads.get(m);
+      push(flow, m.member, { quantity, uom: m.uom, scan: s, load: m });
       if (known) {
-        known.quantity = known.quantity === null || quantity === null ? null : Math.max(known.quantity, quantity);
+        const more = quantity === null ? null : added(m, known.until, time);
+        known.quantity = known.quantity === null || more === null ? null : Number(addUp([known.quantity, more]));
+        known.until = time;
         continue;
       }
-      loads.set(m, { quantity, uom: m.uom });
+      loads.set(m, { quantity, uom: m.uom, scan: s, load: m, until: time });
       push(total, m.member, loads.get(m));
     }
+  }
+  // What was put on top of a load after one moment and up to another.
+  function added(m, from, to) {
+    const list = m.amounts.filter(x => x.time <= to), first = list.findIndex(x => x.time > from);
+    if (first < 0) return 0;
+    if (list.slice(Math.max(0, first - 1)).some(x => x.quantity === null)) return null;
+    return Number(addUp([0, ...list.map((x, i) => (i < first || i === 0 ? 0 : Math.max(0, Number(addUp([x.quantity, -list[i - 1].quantity])))))]));
   }
   const shipped = new Set(shipments.flatMap(s => s.affected)), received = new Set(receipts.flatMap(s => s.affected));
   const shippedLots = new Set(amountsOf.shipped.keys()), receivedLots = new Set(amountsOf.received.keys());
   const left = id => shipped.has(id) || shippedLots.has(id);
 
+  // Two records of one amount: another step, another type of event, or the load
+  // of a container. One line of an order may stand for several scans in a row.
+  // What came back in between can go again. Amounts are compared to six decimals.
+  function sameTwice(list, between) {
+    const groups = new Map(), size = q => Math.round(q.quantity * 1e6);
+    for (const q of list) if (q.quantity !== null) push(groups, JSON.stringify([q.uom, q.load ? 'load' : q.scan.kind, q.load ? null : q.scan.ev.type]), q);
+    for (const all of groups.values()) all.sort((x, y) => (x.scan.time < y.scan.time ? -1 : x.scan.time > y.scan.time ? 1 : 0));
+    for (const row of groups.values()) {
+      for (const single of groups.values()) {
+        if (single === row || single[0].uom !== row[0].uom) continue;
+        for (const q of single) {
+          for (let i = 0, j = 0, sum = 0; j < row.length; j++) {
+            sum += size(row[j]);
+            while (sum > size(q)) sum -= size(row[i++]);
+            if (sum !== size(q) || i > j) continue;
+            const from = row[i].scan.time < q.scan.time ? row[i] : q, to = row[j].scan.time > q.scan.time ? row[j] : q;
+            if (!between.some(x => x.scan.time >= from.scan.time && x.scan.time <= to.scan.time)) return to;
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  // One running balance per lot and unit, in time order: how much is here, and
+  // how much is on its way or at another place. A process may use what was
+  // shipped, because the other place does not always record the arrival. Only
+  // what was made here or has come back can leave (again).
+  const births = new Map(), books = new Map();
+  for (const { ev, time } of events) {
+    if (ev.type !== 'ObjectEvent' || ev.action !== 'ADD') continue;
+    for (const x of things(ev, 'epc')) if (!x.serial && affected(x.key) && !makes.has(x.key)) push(births, x.key, { ...x, time, eventID: ev.eventID });
+  }
+  function bookOf(id) {
+    if (books.has(id)) return books.get(id);
+    const source = (makes.get(id) || births.get(id) || []).filter(x => !x.serial), moves = flow.get(id) || [], poured = new Set(), steps = [];
+    for (const x of source) steps.push({ way: 'made', time: x.time, quantity: x.quantity, uom: x.uom, eventID: x.eventID });
+    for (const x of uses.get(id) || []) {
+      // A drum that feeds two batches is emptied once.
+      if (x.serial || (x.membership && poured.has(x.membership))) continue;
+      if (x.membership) poured.add(x.membership);
+      steps.push({ way: 'used', time: x.time, quantity: x.quantity, uom: x.uom, eventID: x.eventID, named: !x.membership });
+    }
+    for (const q of moves) steps.push({ way: q.scan.leaving ? 'shipped' : 'received', time: q.scan.time, quantity: q.quantity, uom: q.uom, eventID: q.scan.eventID, load: q.load });
+    const arrived = moves.filter(q => !q.scan.leaving), unclear = source.some(x => x.quantity === null) ||
+      (!source.length && (!arrived.length || arrived.some(q => q.quantity === null) || sameTwice(arrived, moves.filter(q => q.scan.leaving)) !== null));
+    const book = { source: source.length > 0, unclear, emptied: [], units: [] };
+    books.set(id, book);
+    const uoms = new Set(steps.filter(x => x.quantity !== null).map(x => x.uom));
+    for (const uom of uoms) book.units.push(balanceOf(id, book, uom, steps));
+    return book;
+  }
+  function balanceOf(id, book, uom, steps) {
+    const unit = { uom, rows: [], short: null }, where = new Map(), order = ['made', 'used', 'shipped', 'received'];
+    const less = (a, b) => (b ? Number(addUp([a, -b])) : a), more = (a, b) => Number(addUp([a, b])), byName = steps.filter(x => x.named);
+    let here = 0, away = 0, origin = 0, used = 0, shipped = 0, returned = 0;
+    // A load that has left and not come back only brings what was added since.
+    const amount = x => (x.load && where.get(x.load)?.away ? added(x.load, where.get(x.load).time, x.time) ?? 0 : x.quantity ?? 0);
+    const enough = x => (x.way === 'used' ? more(here, away) >= amount(x) : x.way === 'shipped' ? here >= amount(x) : true);
+    const lacking = x => {
+      if (!unit.short && book.source && origin && !book.unclear) unit.short = { eventID: x.eventID, made: origin, used, shipped, ...(returned ? { returned } : {}), ...(uom === null ? {} : { uom }) };
+    };
+    function apply(x) {
+      const n = amount(x);
+      if (x.way === 'made') { here = more(here, n); origin = more(origin, n); return; }
+      if (x.way === 'used') {
+        const far = Math.min(n, away), near = Math.min(less(n, far), here), lacks = !enough(x);
+        away = less(away, far);
+        here = less(here, near);
+        used = more(used, n);
+        if (lacks) lacking(x);
+        return;
+      }
+      if (x.way === 'received') {
+        const known = x.load && where.get(x.load);
+        if (x.load) where.set(x.load, { away: false, time: x.time });
+        if (known && !known.away) return;
+        // Nobody wrote down how much came back: it may be all of it.
+        const back = x.quantity === null ? away : Math.min(x.quantity, away), rest = x.quantity === null ? 0 : less(x.quantity, back);
+        here = more(here, back);
+        away = less(away, back);
+        returned = more(returned, back);
+        if (!book.source) { here = more(here, rest); origin = more(origin, rest); }
+        return;
+      }
+      if (x.load && emptied(x, n)) return;
+      const lacks = !enough(x);
+      if (x.load) where.set(x.load, { away: true, time: x.time });
+      here = less(here, Math.min(here, n));
+      away = more(away, n);
+      shipped = more(shipped, n);
+      if (lacks) lacking(x);
+    }
+    // The lot was used by name after it was put into this container, and nobody
+    // recorded what was taken out. Can there be a full load left in it?
+    function emptied(x, n) {
+      const { load, quantity, time, eventID } = x;
+      if (quantity === null || usedLoads.get(load) <= time) return false;
+      const taken = byName.filter(y => y.time >= load.from && y.time <= time);
+      if (!taken.length) return false;
+      const vague = taken.some(y => y.quantity === null || y.uom !== uom), all = more(used, quantity);
+      const say = (list, reason) => { book.emptied.push([list, { eventID, id, reason, container: load.container }]); return reason === 'GONE_BEFORE_SCAN'; };
+      const known = !book.unclear && origin > 0;
+      if (known && (all > origin || (vague && all === origin) || here < n)) return say(alerts, 'GONE_BEFORE_SCAN');
+      // Enough of the lot for both: it may have been taken from here or not.
+      return (vague || Number(addUp(taken.map(y => y.quantity))) >= quantity) && say(known ? notices : alerts, 'USED_LOT_MAY_REMAIN');
+    }
+    const todo = steps.filter(x => (x.quantity === null ? x.way !== 'made' : x.uom === uom)).sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : order.indexOf(a.way) - order.indexOf(b.way)));
+    for (let i = 0; i < todo.length;) {
+      // At one instant, take first what the balance allows.
+      const { time } = todo[i], now = [];
+      while (i < todo.length && todo[i].time === time) now.push(todo[i++]);
+      while (now.length) apply(now.splice(Math.max(0, now.findIndex(enough)), 1)[0]);
+      unit.rows.push({ time, here, all: more(here, away) });
+    }
+    return unit;
+  }
+  // Is there some of this lot whose way the documents do not show? A departure
+  // or use that comes later also shows that it was still here.
+  function amountOpen(id, word, time) {
+    const book = bookOf(id);
+    if (book.unclear) return true;
+    if (word === 'RECEIPT') {
+      const [total, got] = [perUnit(makes.get(id) || births.get(id) || []), perUnit(amountsOf.received.get(id) || [])];
+      return !total.length || total.some(q => !got.some(x => x.uom === q.uom && x.quantity >= q.quantity));
+    }
+    return book.units.some(({ rows }) => {
+      const left = row => (word === 'INPUT' ? row.all : row.here) > 0, next = rows.findIndex(row => row.time >= time);
+      const before = rows[next < 0 ? rows.length - 1 : next - 1], later = next < 0 ? [] : rows.slice(next);
+      return (before ? left(before) : later[0]?.time === time) && later.every(left);
+    });
+  }
+
   // Amounts that may include affected things, and serials whose lot is not given.
   for (const s of scans) {
-    const done = s.leaving ? left : id => received.has(id) || receivedLots.has(id);
-    const word = s.leaving ? 'SHIPMENT' : 'RECEIPT';
-    doubt(s.eventID, s.view.vague, word, id => amounted.has(id) || (!done(id) && !gone(id, s.time)));
-    for (const id of [...s.items, ...s.view.nested]) if (noLot(id)) alerts.push({ eventID: s.eventID, id, reason: 'SERIAL_WITHOUT_LOT' });
-  }
-  function doubt(eventID, ids, word, open) {
-    for (const id of ids) {
-      const maybe = mayInclude(id).filter(open).sort();
-      if (!maybe.length) continue;
-      alerts.push({ eventID, id, reason: describe(id).level === 'lot' ? 'LOT_' + word + '_MAY_INCLUDE_SERIAL' : 'CLASS_' + word + '_WITHOUT_LOT',
-        candidates: maybe.length, examples: maybe.slice(0, 3) });
+    const word = s.leaving ? 'SHIPMENT' : 'RECEIPT', stated = new Set(s.amounts.map(q => q.key));
+    for (const id of s.view.vague) doubt(s.eventID, id, word, s.time, stated.has(id) && s.leaving);
+    for (const id of [...s.items, ...s.view.nested]) {
+      // A lot in the list of serials is still a lot.
+      if (['lot', 'class'].includes(describe(id).level)) doubt(s.eventID, id, word, s.time, null);
+      else doubtSerial(s.eventID, id, word, s.time);
     }
+  }
+  // Can this affected thing have been in an amount that moved at that time? Not
+  // before it was made, and not when the documents show where it went.
+  function openAt(id, word, time) {
+    if (!exists(id, time)) return false;
+    if (amounted.has(id)) return amountOpen(id, word, time);
+    if (gone(id) || gone(id, time)) return false;
+    const seen = trail.get(id) || [];
+    if (word === 'SHIPMENT') return !seen.some(x => x.leaving);
+    const own = lotOf.has(id); // the documents say which lot, so only its own arrival or use answers
+    if (word === 'RECEIPT') return own ? seen.every(x => x.leaving) : !seen.length;
+    return own || seen.every(x => !x.leaving) || (seen.findLast(x => x.time <= time)?.leaving === false && !seen.some(x => x.leaving && x.time > time));
+  }
+  function doubt(eventID, id, word, time, leaves = false) {
+    const open = x => openAt(x, word, time), found = [...mayInclude(id), ...lotless(id)].filter(open).sort();
+    if (found.length) {
+      alerts.push({ eventID, id, reason: describe(id).level === 'lot' ? 'LOT_' + word + '_MAY_INCLUDE_SERIAL' : 'CLASS_' + word + '_WITHOUT_LOT',
+        candidates: found.length, examples: found.slice(0, 3) });
+    }
+    if (onlyItem(id, open)) alerts.push({ eventID, id: describe(id).item, reason: 'CLASS_WITHOUT_LOT', other: id });
+    if (found.length) return;
+    // A case with a serial number is asked about when it leaves. So is an
+    // amount of cases; on a pallet, on arrival and in a process only when the
+    // item inside is one of the affected ones: bought goods come in cases too.
+    const box = leaves !== null && caseOf(id, open);
+    if (box && (leaves || box.inside)) {
+      (hides(time) ? alerts : notices).push({ eventID, reason: 'NO_KNOWN_CONTENTS', id, ...(box.candidates.length ? { candidates: box.candidates } : {}) });
+    }
+  }
+  function doubtSerial(eventID, id, word, time) {
+    const open = x => openAt(x, word, time);
+    if (noLot(id, open)) alerts.push({ eventID, id, reason: 'SERIAL_WITHOUT_LOT' });
+    if (onlyItem(id, open)) alerts.push({ eventID, id: describe(id).item, reason: 'CLASS_WITHOUT_LOT', other: id });
   }
   for (const p of processes.values()) {
     if (!affected(p)) {
       for (const x of [...p.inputs, ...p.contents]) {
-        if (!x.serial) doubt(x.eventID, [x.key], 'INPUT', id => amounted.has(id) || !gone(id, x.time));
-        else if (noLot(x.key)) alerts.push({ eventID: x.eventID, id: x.key, reason: 'SERIAL_WITHOUT_LOT' });
+        if (!x.serial) doubt(x.eventID, x.key, 'INPUT', x.time);
+        else doubtSerial(x.eventID, x.key, 'INPUT', x.time);
       }
     }
     for (const x of p.contents) {
@@ -748,10 +975,7 @@ function trace(h, root, at, options = {}) {
     for (const x of p.outputs) if (!x.serial && affected(x.key)) push(made, x.key, x);
     for (const x of [...p.inputs, ...p.contents]) if (!x.serial && affected(x.key)) push(used, x.key, x);
   }
-  for (const { ev } of events) {
-    if (ev.type !== 'ObjectEvent' || ev.action !== 'ADD') continue;
-    for (const x of things(ev, 'epc')) if (!x.serial && affected(x.key) && !makes.has(x.key)) push(made, x.key, x);
-  }
+  for (const [id, list] of births) made.set(id, list);
   const lots = [...amounted].filter(affected).sort().map(id => {
     const [p, s, r] = [made, amountsOf.shipped, amountsOf.received].map(map => map.get(id) || []);
     return { id, produced: perUnit(p), shipped: perUnit(s), received: perUnit(r),
@@ -759,28 +983,17 @@ function trace(h, root, at, options = {}) {
   });
   for (const lot of lots) checkAmounts(lot.id);
   function checkAmounts(id) {
-    const out = (amountsOf.shipped.get(id) || []).filter(q => q.scan), back = (amountsOf.received.get(id) || []).filter(q => q.scan);
-    // Two leaving steps for the same amount are most likely two views of one shipment.
-    const twice = out.find((q, i) => q.quantity !== null && out.slice(0, i).some(x => x.quantity === q.quantity && x.uom === q.uom &&
-      x.scan.kind !== q.scan.kind && !back.some(b => b.scan.time >= x.scan.time && b.scan.time <= q.scan.time)));
+    const out = amountsOf.shipped.get(id) || [], came = amountsOf.received.get(id) || [], all = flow.get(id) || [], back = all.filter(q => !q.scan.leaving), book = bookOf(id);
+    for (const [list, x] of book.emptied) list.push(x);
+    if (sameTwice(came, all.filter(q => q.scan.leaving))) notices.push({ id, reason: 'LOT_COUNTED_AT_EACH_SCAN', scans: came.length, arrivals: true });
+    const twice = sameTwice(out, back);
     if (twice) {
       alerts.push({ eventID: twice.scan.eventID, id, reason: 'LOT_MAY_BE_COUNTED_TWICE' });
       return;
     }
-    const total = perUnit(made.get(id) || []), gross = perUnit(amountsOf.shipped.get(id) || []);
-    const uses = perUnit(used.get(id) || []);
-    if (total.length !== 1 || gross.length !== 1 || gross[0].uom !== total[0].uom || (made.get(id) || []).some(q => q.quantity === null)) return;
-    const taken = uses.length === 1 && uses[0].uom === total[0].uom ? uses[0].quantity : 0;
-    let away = 0, most = 0;
-    const flow = [...(amountsOf.shipped.get(id) || []).map(q => [1, q]), ...(amountsOf.received.get(id) || []).map(q => [-1, q])];
-    for (const [way, q] of flow.filter(([, q]) => q.scan && q.quantity !== null).sort((a, b) => (a[1].scan.time < b[1].scan.time ? -1 : a[1].scan.time > b[1].scan.time ? 1 : 0))) {
-      away = Math.max(0, Number(addUp([away, way * q.quantity])));
-      most = Math.max(most, away);
-    }
-    const inside = (amountsOf.shipped.get(id) || []).filter(q => !q.scan && q.quantity !== null).map(q => q.quantity);
-    if (Number(addUp([most, taken, ...inside])) > total[0].quantity) {
-      alerts.push({ id, reason: 'LOT_LEFT_MORE_THAN_MADE', made: total[0].quantity, used: taken, shipped: gross[0].quantity });
-    } else if (out.length > 1 && back.some(b => out.some(q => q.scan.time >= b.scan.time))) {
+    const short = book.units.find(u => u.short && out.some(q => q.uom === u.uom))?.short;
+    if (short) alerts.push({ id, reason: 'LOT_LEFT_MORE_THAN_MADE', ...short });
+    else if (made.has(id) && out.length > 1 && back.some(b => out.some(q => q.scan.time >= b.scan.time))) {
       notices.push({ id, reason: 'LOT_COUNTED_AT_EACH_SCAN', scans: out.length });
     }
   }
