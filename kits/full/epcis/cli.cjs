@@ -95,6 +95,27 @@ function legacyRisks(events) {
   });
 }
 
+// One row per event, so that one event nobody can hash does not hide the rest.
+function hashRow(event, ext, index) {
+  if (event?.errorDeclaration) {
+    return { index, status: 'declaration', reason: 'a declaration keeps the ID of the event it corrects, so there is nothing to compute' };
+  }
+  try {
+    const digest = eventHash(event, ext);
+    const foreign = digest.matches === null && /^ni:/i.test(event.eventID);
+    return { index, status: foreign ? 'unsupported' : digest.matches === null ? 'no-hash-id' : digest.matches ? 'match' : 'mismatch', ...digest,
+      ...(foreign && { path: 'eventID', reason: 'only SHA-256 IDs of CBV 2.0 can be compared' }) };
+  } catch (e) {
+    if (!(e instanceof ProfileError)) throw e;
+    return { index, status: 'unsupported', code: e.code, path: e.path, reason: e.reason };
+  }
+}
+
+function hashExit(rows) {
+  if (rows.some(x => x.status === 'mismatch')) return 2;
+  return rows.some(x => x.status === 'unsupported') || rows.every(x => x.status === 'declaration') ? 3 : 0;
+}
+
 function output(value) {
   console.log(JSON.stringify(value, null, 2));
 }
@@ -138,13 +159,13 @@ async function run(argv) {
     const { events, ext } = envelope(docs[0], true);
     if (opts.index !== undefined) {
       check(/^(0|[1-9]\d*)$/.test(opts.index) && Number(opts.index) < events.length, 'index', 'out of range');
-      const digest = eventHash(events[Number(opts.index)], ext);
-      if (digest.matches === false) process.exitCode = 2;
-      return output(digest);
+      const row = hashRow(events[Number(opts.index)], ext, Number(opts.index));
+      process.exitCode = hashExit([row]);
+      return output(row);
     }
-    const hashes = events.map(ev => eventHash(ev, ext));
-    if (hashes.some(x => x.matches === false)) process.exitCode = 2;
-    return output(hashes);
+    const rows = events.map((ev, i) => hashRow(ev, ext, i));
+    process.exitCode = hashExit(rows);
+    return output(rows);
   }
   if (command === 'query') {
     let where = opts.where ? readJSON(opts.where) : {};
