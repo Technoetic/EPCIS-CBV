@@ -2,7 +2,7 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "epcis",
   "displayName": "EPCIS & CBV",
-  "version": "0.14.1",
+  "version": "0.15.0",
   "description": "EPCIS & CBV validates GS1 EPCIS 2.0 events against 180 CBV terms, replays shipments and corrections, and audits 24 PostgreSQL 17 traceability controls. Includes Full and Lite kits.",
   "author": {
     "name": "Technoetic"

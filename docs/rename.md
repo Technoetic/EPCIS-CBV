@@ -1,6 +1,6 @@
 # EPCIS & CBV 설치와 이전
 
-이 문서는 플러그인을 설치하고, 새 버전으로 올리고, 지우는 방법과 옛 이름 `pg-traceability`에서 옮기는 방법을 설명합니다. 현재 버전은 [v0.14.1](releases/v0.14.1.md)입니다.
+이 문서는 플러그인을 설치하고, 새 버전으로 올리고, 지우는 방법과 옛 이름 `pg-traceability`에서 옮기는 방법을 설명합니다. 현재 버전은 [v0.15.0](releases/v0.15.0.md)입니다.
 
 | 지금 상태 | 볼 곳 |
 |---|---|
@@ -31,7 +31,7 @@ claude plugin list
 ### Codex
 
 ```text
-codex plugin marketplace add Technoetic/EPCIS-CBV@v0.14.1
+codex plugin marketplace add Technoetic/EPCIS-CBV@v0.15.0
 codex plugin add epcis@epcis-local
 codex plugin list
 ```
@@ -40,7 +40,7 @@ codex plugin list
 
 ### Antigravity CLI
 
-[epcis-0.14.1.zip](https://github.com/Technoetic/EPCIS-CBV/releases/download/v0.14.1/epcis-0.14.1.zip)을 풀고 그 폴더에서 실행합니다. 저장소를 복제한 폴더도 됩니다.
+[epcis-0.15.0.zip](https://github.com/Technoetic/EPCIS-CBV/releases/download/v0.15.0/epcis-0.15.0.zip)을 풀고 그 폴더에서 실행합니다. 저장소를 복제한 폴더도 됩니다.
 
 ```text
 agy plugin install .
@@ -64,7 +64,7 @@ claude plugin update epcis@epcis-local
 
 ```text
 codex plugin marketplace remove epcis-local
-codex plugin marketplace add Technoetic/EPCIS-CBV@v0.14.1
+codex plugin marketplace add Technoetic/EPCIS-CBV@v0.15.0
 codex plugin add epcis@epcis-local
 ```
 
@@ -74,10 +74,21 @@ codex plugin add epcis@epcis-local
 
 ```text
 git fetch origin --tags
-git checkout v0.14.1
+git checkout v0.15.0
 ```
 
 ### 옛 버전에서 올릴 때 달라지는 결과
+
+**v0.14.1 이하**에서 올리면 다음이 달라집니다. 나머지는 [v0.15.0 안내](releases/v0.15.0.md)에 있습니다.
+
+- 추적(`trace`)에서 출하가 전보다 많이 나올 수 있습니다. 놓치던 출하 기록을 이제 셉니다. 지난 회수 조사는 원본 문서로 다시 돌려 보세요.
+- 저장한 `blastRadius`, `weightedBlastRadius` 결과와 판정도 다시 계산하세요. `judgmentStaleness`는 옛 판정에 `lineage-calculation-changed`를 표시합니다. 결과를 읽는 프로그램은 `schema`가 `2.0`으로 바뀐 것과 `massBalance[].eventIDs`를 확인하세요.
+- `hash`가 옛 버전으로 만든 사건 ID를 `mismatch`로 표시할 수 있습니다. 확장 필드가 든 사건의 계산이 표준과 달랐습니다. 내용이 바뀐 것이 아니니 다시 계산해 바꾸세요.
+- `dte mask`, `--mask`, `judgmentProfile --profile strict`는 비밀값이 없으면 멈춥니다. `epcis dte secret --out <새 파일>`로 만들어 `--secret-file`로 주세요. **옛 버전으로 가려서 이미 보낸 파일에는 원래 값이 남아 있을 수 있습니다.**
+- `authenticated`를 보던 자동화는 `--key-owner`를 더해야 합니다. 없으면 서명이 맞아도 `false`입니다.
+- `check`는 다 확인하지 못하면 종료 코드 3으로 끝납니다. 전에는 0이었습니다.
+
+그 전 버전에서 바뀐 것도 있습니다.
 
 - **v0.12.0**에서 저장한 `weightedBlastRadius` 결과와 판정은 원본으로 다시 계산하세요. 포장을 원료 이동으로 잘못 계산한 버전입니다.
 - **v0.10.0**에서 `--receipt`로 만든 검증 기록(receipt)은 기본으로 거절됩니다. 원본 문서로 다시 발행하세요. [이전 검증 기록 다루기](cbv.md#receipt)

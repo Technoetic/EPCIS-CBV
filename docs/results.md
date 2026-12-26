@@ -98,7 +98,7 @@ node scripts/epcis.cjs trace --file kits/full/examples/epcis/r7.json --root http
 | 2 | 검사 결과가 "아니오"입니다. | 해시 불일치, 서명 불일치, CBV 오류, 보류된 연결 |
 | 3 | 확인한 것이 없거나 판단하기에 너무 적습니다. | 읽은 파일이 없는 점검, 믿을 근거가 없는 로그 |
 
-종료 코드 3과 아래의 `--fail-on-review`는 v0.15.0에서 생깁니다. 그 전 버전은 0, 1, 2만 씁니다.
+종료 코드 3과 아래의 `--fail-on-review`는 v0.15.0에서 생겼습니다. 그 전 버전은 0, 1, 2만 썼습니다.
 
 자동화에서는 종료 코드만 보고 넘기지 말고 `--fail-on-review`를 붙이세요. 검토할 것이 있으면 `trace`, `statusBasis`, `blastRadius`, `weightedBlastRadius`, `judgmentProfile`이 2로 끝납니다. 이유 한 줄은 이 옵션이 없어도 표준 오류에 나옵니다.
 

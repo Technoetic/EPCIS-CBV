@@ -1,7 +1,7 @@
 # EPCIS & CBV
 
 <div align="center">
-  <a href="https://github.com/Technoetic/EPCIS-CBV/releases/tag/v0.14.1"><img src="docs/art/badge-release.svg" alt="릴리스 v0.14.1"></a>
+  <a href="https://github.com/Technoetic/EPCIS-CBV/releases/tag/v0.15.0"><img src="docs/art/badge-release.svg" alt="릴리스 v0.15.0"></a>
   <a href="docs/pg17-adaptation.md"><img src="docs/art/badge-pg17.svg" alt="PostgreSQL 17 네이티브"></a>
   <a href="docs/controls.md"><img src="docs/art/badge-controls.svg" alt="24개 정적 통제 항목"></a>
   <a href="#profiles"><img src="docs/art/badge-profiles.svg" alt="Full 14개 및 Lite 3개 핵심 테이블 프로파일"></a>
@@ -33,11 +33,11 @@
 Node.js 22.16 이상과 Git이 필요합니다. 추가 npm 패키지는 없습니다. **설치하지 않고 써도 됩니다.** 저장소를 받으면 아래 [처음 해 보기](#first-run)를 바로 실행할 수 있습니다.
 
 ```text
-git clone --branch v0.14.1 https://github.com/Technoetic/EPCIS-CBV.git
+git clone --branch v0.15.0 https://github.com/Technoetic/EPCIS-CBV.git
 cd EPCIS-CBV
 ```
 
-Git이 없으면 [릴리스 페이지](https://github.com/Technoetic/EPCIS-CBV/releases/tag/v0.14.1)에서 `epcis-0.14.1.zip`을 받아 풀고 그 폴더에서 실행합니다. 설치 없이 구경만 하려면 브라우저로 여는 [어휘 검사 실습](https://github.com/Technoetic/EPCIS-CBV/releases/download/v0.14.1/epcis-cbv-v0.14.1.html)과 [출하 추적 실습](https://github.com/Technoetic/EPCIS-CBV/releases/download/v0.14.1/epcis-r7-v0.14.1.html)을 받으세요.
+Git이 없으면 [릴리스 페이지](https://github.com/Technoetic/EPCIS-CBV/releases/tag/v0.15.0)에서 `epcis-0.15.0.zip`을 받아 풀고 그 폴더에서 실행합니다. 설치 없이 구경만 하려면 브라우저로 여는 [어휘 검사 실습](https://github.com/Technoetic/EPCIS-CBV/releases/download/v0.15.0/epcis-cbv-v0.15.0.html)과 [출하 추적 실습](https://github.com/Technoetic/EPCIS-CBV/releases/download/v0.15.0/epcis-r7-v0.15.0.html)을 받으세요.
 
 AI 에이전트에서 쓰려면 플러그인으로 등록합니다.
 
@@ -51,7 +51,7 @@ claude plugin install epcis@epcis-local
 **Codex**
 
 ```text
-codex plugin marketplace add Technoetic/EPCIS-CBV@v0.14.1
+codex plugin marketplace add Technoetic/EPCIS-CBV@v0.15.0
 codex plugin add epcis@epcis-local
 ```
 
