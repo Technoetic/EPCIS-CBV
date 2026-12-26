@@ -154,6 +154,28 @@ const swap = (insert) => `WITH unmounted AS (UPDATE trace.unit_genealogy SET lin
 const tenant = (using) => `CREATE TABLE lots (id bigint, site_id int);\nALTER TABLE ONLY lots ENABLE ROW LEVEL SECURITY;\nALTER TABLE lots\n  FORCE ROW LEVEL SECURITY;\nCREATE POLICY p ON lots USING (${using});\n`;
 const SITE = "site_id = NULLIF(current_setting('app.site_id', true), '')::int";
 
+// A role for upkeep that owns the tables, and the loops an installation script runs.
+const PLANT = "(plant_id = NULLIF(current_setting('app.plant_id', true), '')::int)";
+const upkeep = (login, body) => `CREATE ROLE owner_role ${login};\nCREATE ROLE app_role LOGIN;\nCREATE SCHEMA prod AUTHORIZATION owner_role;
+CREATE TABLE prod.log (id int, plant_id int, at date) PARTITION BY RANGE (at);\nCREATE TABLE prod.codes (code text);
+ALTER TABLE prod.log ENABLE ROW LEVEL SECURITY;\nALTER TABLE prod.log FORCE ROW LEVEL SECURITY;
+CREATE POLICY plant ON prod.log TO app_role, owner_role USING ${PLANT};\n${body}`;
+const each = (query, run) => `DO $$ DECLARE t regclass; BEGIN FOR t IN ${query} LOOP EXECUTE format('${run}', t); END LOOP; END $$;`;
+const DEFAULTS = "SELECT p.partdefid::regclass FROM pg_partitioned_table p WHERE p.partrelid IN ('prod.log'::regclass)";
+const everyTable = (where) => `SELECT c.oid::regclass FROM pg_class c WHERE c.relnamespace IN ('prod'::regnamespace)${where}`;
+const open = (role) => `CREATE POLICY wide ON %s FOR ALL TO ${role} USING (true)`;
+
+test('T16 follows the loops of an installation script and knows who can log in', () => {
+  table([
+    ['T16', 'pass', 'an owner without a login keeps the default partition', upkeep('NOLOGIN', each(DEFAULTS, open('owner_role')))],
+    ['T16', 'fail', 'the same owner can log in', upkeep('LOGIN', each(DEFAULTS, open('owner_role')))],
+    ['T16', 'fail', 'the application sees the whole default partition', upkeep('NOLOGIN', each(DEFAULTS, open('app_role')))],
+    ['T16', 'fail', 'the application sees the whole table', upkeep('NOLOGIN', each("SELECT unnest(ARRAY['prod.log'::regclass])", open('app_role')))],
+    ['T16', 'pass', 'a loop over the tables that have row level security', upkeep('NOLOGIN', each(everyTable(' AND c.relrowsecurity'), open('installer')))],
+    ['T16', 'fail', 'a loop over every table: one has a policy that does nothing', upkeep('NOLOGIN', each(everyTable(''), open('installer')))],
+  ]);
+});
+
 test('the other controls read other spellings of the same thing', () => {
   table([
     ['T01', 'fail', 'WITHOUT OVERLAPS over two lines', 'CREATE TABLE r (id int, p tstzrange, PRIMARY KEY (id, p WITHOUT\n OVERLAPS));'],
