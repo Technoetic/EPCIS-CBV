@@ -1,71 +1,135 @@
 # 24개 PostgreSQL 17 제조 부품 추적성 통제 항목 (`T01`–`T24`)
 
-EPCIS는 제조 현장 부품 추적성(Traceability) 구축·운영에서 실제 장애·보안 침해·데이터 무결성 결함으로 이어지는 **6개 분류 24개 항목**을 결정론적 정적 검사(`scripts/epcis.cjs check`)로 점검합니다.
+`scripts/epcis.cjs check`는 제조 이력 데이터베이스의 SQL, 설정 파일, 수집기 코드를 읽고 **6개 분류 24개 항목**을 점검합니다. 파일만 읽습니다. 데이터베이스에 접속하지 않고, SQL을 실행하지도 않습니다.
 
-모든 항목은 **PostgreSQL 17**을 기본 대상으로 하며, Full(업무 14개, 수신·EPCIS 3개, 감사 2개)과 Lite(3테이블 + 보강 정정 뷰) 프로파일을 자동 판별하거나 `--profile`로 명시해 검증합니다.
+이 점검은 **이 저장소의 Full·Lite 키트를 위해 만들었습니다**. 다른 프로젝트에도 쓸 수 있지만, 그때는 일부 항목만 판정합니다. 판정하지 못한 항목은 통과로 세지 않고 `not_checked`로 표시합니다.
+
+---
+
+## 결과 읽는 법
+
+항목마다 네 가지 가운데 하나가 나옵니다.
+
+| `status` | 뜻 |
+| :--- | :--- |
+| `pass` | 찾는 것을 읽었고, 잘못된 점이 없습니다. `evidence`에 무엇을 읽었는지 적습니다. |
+| `fail` | 고칠 곳이 있습니다. `findings`에 파일과 줄이 있습니다. |
+| `not_applicable` | 이 항목이 다루는 것이 프로젝트에 없습니다. |
+| `not_checked` | 다루는 것이 있거나 있을 수 있지만 읽지 못했습니다. `reason`에 까닭이 있습니다. |
+
+전체 결과는 `verdict`입니다.
+
+| `verdict` | 언제 | 종료 코드 | `--fail-on-finding`을 주면 |
+| :--- | :--- | :---: | :---: |
+| `pass` | 읽을 것을 다 읽었고 지적이 없습니다. | 0 | 0 |
+| `fail` | 지적이 하나 이상 있습니다. | 0 | 2 |
+| `incomplete` | 지적은 없지만 다 확인하지 못했습니다. | 3 | 3 |
+
+다음 가운데 하나라도 해당하고 지적이 없으면 `incomplete`입니다. 까닭은 `incompleteReasons`에 모두 적습니다.
+
+- 읽은 파일이 하나도 없습니다.
+- 읽지 못한 파일이 있습니다(인코딩, 크기, 개수, 압축한 덤프, 템플릿).
+- Full이나 Lite 키트의 테이블을 찾지 못했습니다.
+- `blocking` 항목 가운데 `not_checked`가 있거나, 관련 있는 항목의 절반도 판정하지 못했습니다.
+- 끝까지 읽을 수 없는 SQL이 있거나, 설치 스크립트가 부르는 파일이 없습니다.
+- 테이블을 프로그램 코드(Django 모델, Alembic 등)로 만듭니다.
+
+`--profile`에는 `auto`(기본값), `full`, `lite`만 쓸 수 있습니다. 다른 값은 오류이고 종료 코드는 1입니다.
+
+### 읽는 파일과 한도
+
+SQL, `postgresql.conf`, `pg_hba.conf`, `patroni.yml`, PgBouncer·pgBackRest·Keepalived·systemd·Docker·Prometheus 설정, 셸, Python, JavaScript/TypeScript를 읽습니다. Java, C#, Go 등은 비밀번호와 세션 락만 찾습니다. 파일 하나는 4 MiB, 모두 합쳐 64 MiB와 10,000개까지입니다.
+
+UTF-8과 바이트 순서 표시가 있는 UTF-16을 읽습니다. CP949 파일은 읽지 못한 파일로 세고 바꾸는 명령을 알려 줍니다. `.env`, 숨김 폴더, `node_modules`, `dist`, `build` 등은 일부러 열지 않고 `notOpened`에 적습니다.
+
+### SQL을 읽는 방법
+
+SQL은 줄이 아니라 문장 단위로 읽습니다. 주석과 문자열 안의 글자는 증거로 쓰지 않습니다. 파일은 실행되는 순서로 봅니다. 설치 스크립트의 `\i`·`\ir`, 파일 이름의 번호, 경로 순서를 차례로 따릅니다. **나중 문장이 이깁니다.** 보호 장치를 만든 뒤 `DISABLE ROW LEVEL SECURITY`, `DROP TRIGGER`, `GRANT ... TO PUBLIC` 등으로 풀면 지적합니다. 순서를 알 수 없는 두 파일이 서로 어긋나면 `not_checked`입니다. 이름이 `down`, `rollback`, `reset` 등인 파일은 되돌리는 스크립트로 보고 적용하지 않습니다(`notApplied`).
+
+모든 항목에 공통된 한계가 있습니다.
+
+- 시험·예제 폴더의 프로그램 코드는 판정하지 않습니다.
+- 실행 중에 만들어지는 SQL은 간단한 `format()`과 문자열 연결만 따라갑니다. `\if` 조건은 따지지 않습니다.
+- 데이터베이스를 직접 고친 내용, 역할의 상속, 실제 데이터는 보이지 않습니다.
+- `pass`는 안전하다는 증명이 아닙니다. 이 표에 적힌 것을 찾지 못했다는 뜻입니다.
+
+---
+
+## 표 읽는 법
+
+**범위**의 `일반`은 테이블 이름과 관계없이 PostgreSQL 프로젝트에 적용합니다(`scope: any PostgreSQL project`). `키트`는 이 키트나 그 사본의 테이블과 함수를 알아야 판정합니다(`scope: this kit and copies of it`). 이름이 다른 프로젝트에서는 비슷한 구조를 찾아보고, 찾지 못하면 `not_checked`로 표시합니다.
 
 ---
 
 ## 1. PostgreSQL 17 코어·튜닝·접속 보안 (`T01`–`T04`)
 
-| ID | 심각도 | 점검 내용 | 핵심 시정 기준 |
-| :--- | :--- | :--- | :--- |
-| `T01` | `blocking` | PostgreSQL 17 파라미터·SQL 호환성 (폐기 항목 및 PG 18 전용 구문 차단) | PG 16/17 제거 파라미터(`vacuum_defer_cleanup_age`, `old_snapshot_threshold`)와 PG 18 전용 항목(`io_method`, `io_workers`, `io_max_concurrency`, `io_max_combine_limit`, `pg_aios`, `md5_password_warnings`, `WITHOUT OVERLAPS`, `PERIOD` FK, `RETURNING WITH (OLD/NEW)`, `pg_stat_checkpointer.num_done/slru_written`) 제거 후 PG 17 호환 구현 적용 |
-| `T02` | `major` | 역할별 타임아웃 분리 및 OLTP JIT·UTC 고정 | `statement_timeout`·`lock_timeout`·`transaction_timeout`은 전역 `postgresql.conf`가 아닌 `ALTER ROLE ... SET`으로 분리하고 `jit = off`, `timezone = 'UTC'` 유지 |
-| `T03` | `blocking` | TLS 강제(`hostssl`) 및 SCRAM-SHA-256 인증 (`md5`·`trust`·`0.0.0.0/0` 금지) | `pg_hba.conf`에서 `md5`·`trust`·`0.0.0.0/0`·비암호화 `host` 규칙을 제거하고 사설 대역 `hostssl` + `scram-sha-256`만 허용 |
-| `T04` | `major` | 로컬 Exporter 접속 규칙·HugePages 조회 명령·XFS 마운트 옵션 정합성 | `postgres_exporter`용 `127.0.0.1/32` `hostssl` 규칙 유지, 기동 서버 HugePages는 `SHOW shared_memory_size_in_huge_pages` 사용, 커널 제거 옵션 XFS `nobarrier` 금지 |
+| ID | 범위 | 심각도 | 무엇을 찾나 | 고치는 기준 | 보지 못하는 것 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `T01` | 일반 | `blocking` | PG 17에서 없어졌거나 PG 18에만 있는 파라미터와 SQL. `vacuum_defer_cleanup_age`, `old_snapshot_threshold`, `io_method`, `io_workers`, `md5_password_warnings`, `pg_aios`, `WITHOUT OVERLAPS`, `PERIOD` 외래 키, `NOT ENFORCED`, `RETURNING old/new`, `STORED` 없는 생성 열, 스키마 없는 `uuidv7()` | PG 17에서 동작하는 표현으로 바꿉니다. | 확장 기능의 버전, 목록에 없는 PG 18 기능 |
+| `T02` | 일반 | `major` | 서버 전역의 `statement_timeout`·`lock_timeout`·`transaction_timeout`, `jit = on`, UTC가 아닌 시간대. `postgresql.conf`, `patroni.yml`, `ALTER SYSTEM`을 봅니다. | 시간 제한은 `ALTER ROLE ... SET`으로 나누고 `jit = off`, `timezone = 'UTC'`를 둡니다. | `ALTER DATABASE ... SET`, 명령줄 옵션. `jit`이 적혀 있지 않으면 `not_checked` |
+| `T03` | 일반 | `blocking` | 접속 규칙의 `trust`·`md5`·`password`, 모든 주소 허용(`0.0.0.0/0`, `::/0`, `all`), 암호화하지 않는 원격 `host`, `ssl = off`. `pg_hba.conf`, `patroni.yml`의 `pg_hba`, `POSTGRES_HOST_AUTH_METHOD`를 봅니다. `reject` 줄은 지적하지 않습니다. | 사설 대역 `hostssl`과 `scram-sha-256`만 허용합니다. | `include`로 부르는 규칙 파일(`not_checked`), 방화벽 |
+| `T04` | 일반 | `major` | 같은 서버의 `postgres_exporter`가 쓸 `127.0.0.1` 규칙, `nobarrier` 마운트 옵션, HugePages 조회 명령 | `127.0.0.1/32` `hostssl` 규칙을 두고 `SHOW shared_memory_size_in_huge_pages`를 씁니다. | 다른 서버에서 도는 exporter의 접속 경로 |
 
 ---
 
 ## 2. 스키마·교정 제약·파티셔닝 (`T05`–`T08`)
 
-| ID | 심각도 | 점검 내용 | 핵심 시정 기준 |
-| :--- | :--- | :--- | :--- |
-| `T05` | `blocking` | 파티션 자식 사전 생성 및 잎 파티션 단위 Autovacuum 적용 | 파티션 부모(`operation_executions`, `test_measurements`)에 직접 `ALTER TABLE ... SET (autovacuum_...)` 금지 — `pg_partition_tree()` 잎 파티션에만 적용하고 첫 `INSERT` 전 자식 파티션(`_pYYYYMMDD` + `DEFAULT`) 사전 생성 |
-| `T06` | `major` | `pg_partman` 5.x 문법·출력 열·전체 잎 파티션 무중단 인덱스 부착 | `pg_partman` 5.x는 `p_type => 'range'`, `p_interval => '1 month'`, `partition_schemaname`/`partition_tablename` 열, `_pYYYYMMDD` 네이밍을 사용하고 `DEFAULT` 포함 모든 잎 파티션에 `CREATE INDEX CONCURRENTLY` + `ATTACH PARTITION`으로 `indisvalid = true` 달성 |
-| `T07` | `major` | 설비 교정 기간 비중복 제약·이중 장착 차단·TimescaleDB 2.23+ 정책 정합성 | PG 17에서는 `btree_gist` `EXCLUDE USING gist (equip_id WITH =, valid_period WITH &&)` + 교정 검증 트리거로 유효기간 강제, `uq_gen_single_mounted_child` 부분 고유 인덱스 유지, TimescaleDB 2.23+ 중복 `add_compression_policy` 배제 |
-| `T08` | `minor` | 출하처·고객 리콜 매핑(Full) 또는 추가 전용 정정 뷰·기본 권한(Lite) | Full은 `mes.shipments`/`mes.shipment_units` 포함, Lite는 `trace.event_correction`·`trace.v_effective_event`·`ALTER DEFAULT PRIVILEGES` 포함 |
+| ID | 범위 | 심각도 | 무엇을 찾나 | 고치는 기준 | 보지 못하는 것 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `T05` | 일반 | `blocking` | 자식이 하나도 없는 파티션 테이블, 파티션 부모에 직접 준 저장 옵션 | 첫 `INSERT` 전에 자식을 만들고, 옵션은 `pg_partition_tree()`의 잎 파티션에 줍니다. | 날짜 범위가 이어지는지, 다음 달 파티션이 있는지 |
+| `T06` | 일반 | `major` | `pg_partman` 4의 문법(`native`, `monthly`, `child_tablename`, `_pYYYY_MM`), `ON ONLY` 인덱스를 붙이지 않은 잎 파티션 | 5.x의 `p_type => 'range'`, `p_interval => '1 month'`를 쓰고 모든 잎에 인덱스를 붙입니다. | 스크립트가 만든 잎마다 인덱스가 붙었는지(`not_checked`) |
+| `T07` | 키트 | `major` | 교정 테이블의 기간 겹침을 막는 `EXCLUDE`, 부품 하나가 두 곳에 장착되지 않게 하는 부분 고유 인덱스, TimescaleDB 2.23 이상의 중복 정책 | `EXCLUDE USING gist (equip_id WITH =, valid_period WITH &&)`와 `uq_gen_single_mounted_child`를 유지합니다. | 시작일과 종료일을 열 두 개로 나눈 교정 테이블(`not_checked`) |
+| `T08` | 키트 | `minor` | Full은 출하처와 출하 제품을 잇는 두 테이블, Lite는 정정 테이블과 뷰, `ALTER DEFAULT PRIVILEGES` | `mes.shipments`/`mes.shipment_units` 또는 `trace.event_correction`/`trace.v_effective_event`를 둡니다. | 두 테이블의 데이터가 실제로 이어지는지 |
 
 ---
 
 ## 3. 계보 재귀·리콜·인터락·GS1 (`T09`–`T12`)
 
-| ID | 심각도 | 점검 내용 | 핵심 시정 기준 |
-| :--- | :--- | :--- | :--- |
-| `T09` | `blocking` | 계보 순환 방지, 고정 깊이 제한 및 다중 앵커 검사 | 경로를 반환하는 재귀 조회는 `CYCLE`을 선언한다. 도달 대상만 구할 때는 키트의 식별자 또는 유형·ID만 투영하는 `UNION`도 허용한다. 다중 앵커를 감싸고 고정 단계에서 결과를 자르지 않는다. |
-| `T10` | `blocking` | 재작업 부품 교체 시 탈거 존재 여부(`WHERE EXISTS`) 원자적 가드 | 재작업 CTE의 재장착 `INSERT`에 `SELECT ... WHERE EXISTS (SELECT 1 FROM unmounted)` 필수 적용으로 탈거 0건 시 중복 장착 차단 |
-| `T11` | `blocking` | 트랜잭션 범위 어드바이저리 락 및 양수 시리얼 블록 크기 검증 | 커넥션 풀 누수 방지를 위해 세션 락(`pg_advisory_lock`) 대신 `pg_advisory_xact_lock` 사용, `allocate_serial_block`에 `p_block_size > 0` 검증 포함 |
-| `T12` | `major` | GS1 체크 숫자·길이·중복·날짜 검사 및 Lite 수집 계정 잠금 | Full 파서는 GTIN 체크 숫자와 AI 10·21 길이, 중복 AI를 확인한다. 날짜는 말일을 지원하는 `mes.gs1_yymmdd_to_date`를 쓴다. Lite 수집은 `pg_advisory_xact_lock`을 쓴다. |
+| ID | 범위 | 심각도 | 무엇을 찾나 | 고치는 기준 | 보지 못하는 것 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `T09` | 일반 | `blocking` | 끝나지 않을 수 있는 `WITH RECURSIVE`, 고정 깊이에서 결과를 자르는 조건, 감싸지 않은 여러 시작점. `CYCLE`, 방문한 값을 모아 비교하는 배열, 식별자만 돌려주는 `UNION`, 조건이 있는 숫자·날짜 나열은 통과합니다. | 경로를 돌려주는 조회에는 `CYCLE`을 둡니다. 단계 수로 자르지 않습니다. | 프로그램 코드 안의 재귀 조회, 계산한 값을 `UNION`으로 거르는 조회(`not_checked`) |
+| `T10` | 키트 | `blocking` | 부품 교체에서 탈거된 행이 없어도 새 부품을 장착하는 `INSERT` | `SELECT ... WHERE EXISTS (SELECT 1 FROM unmounted)`로 막습니다. | 탈거와 장착을 따로 실행하는 함수(`not_checked`) |
+| `T11` | 일반 | `blocking` | 세션에 남는 `pg_advisory_lock`·`pg_try_advisory_lock`, 0 이하를 막지 않는 시리얼 묶음 함수 | `pg_advisory_xact_lock`을 쓰고 묶음 크기가 0보다 큰지 확인합니다. | 커넥션 풀을 쓰는지 여부 |
+| `T12` | 키트 | `major` | `to_date(..., 'YYMMDD')`, Full 파서의 체크 숫자·AI 10/21 길이·중복 AI 검사, Lite 기록 계정의 `FOR UPDATE` | `mes.gs1_yymmdd_to_date()`를 쓰고 파서의 세 검사를 유지합니다. Lite는 `pg_advisory_xact_lock`을 씁니다. | 이름과 구조가 다른 GS1 파서의 정확성(`not_checked`) |
 
 ---
 
 ## 4. 엣지 Store-and-Forward·배치 적재 (`T13`–`T15`)
 
-| ID | 심각도 | 점검 내용 | 핵심 시정 기준 |
-| :--- | :--- | :--- | :--- |
-| `T13` | `blocking` | 엣지 워커 트랜잭션 공장 컨텍스트 바인딩 (`set_config` 사용) | `psycopg 3`·`pg`에서 파라미터 구문 오류를 내는 `SET LOCAL app.plant_id = %s` 금지 — `SELECT set_config('app.plant_id', %s, true)` 사용 |
-| `T14` | `major` | 엣지 SQLite WAL 버퍼 내구성·동시성·디렉터리 자동 생성 | `os.makedirs(..., exist_ok=True)` 후 `PRAGMA journal_mode = WAL`, `PRAGMA busy_timeout`, `BEGIN IMMEDIATE` 트랜잭션으로 동시 쓰기 `SQLITE_BUSY` 방지 |
-| `T15` | `blocking` | 엣지 DB 접속 설정, COPY 재전송 검증과 충돌 보존 | 접속 제한 시간을 두고 환경 변수로 인증한다. 임시 적재와 `ON CONFLICT` 병합 후 수신 기록 및 본문을 대조하고 충돌은 별도로 보관한다. |
+| ID | 범위 | 심각도 | 무엇을 찾나 | 고치는 기준 | 보지 못하는 것 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `T13` | 일반 | `blocking` | 매개변수를 준 `SET LOCAL app.plant_id = %s`(구문 오류), 세션 전체에 공장을 남기는 `set_config(..., false)` | `SELECT set_config('app.plant_id', %s, true)`를 씁니다. | 정책이 공장 값을 요구하는데 `set_config`가 보이지 않는 수집기, Python·JavaScript가 아닌 코드(`not_checked`) |
+| `T14` | 일반 | `major` | Python `sqlite3` 버퍼의 WAL, `busy_timeout`(또는 `timeout=`), `BEGIN IMMEDIATE`, 폴더 만들기 | 네 가지를 모두 둡니다. | `aiosqlite`, JavaScript의 SQLite(`not_checked`), 전원 차단 시험 |
+| `T15` | 일반 | `blocking` | `connect_timeout` 없는 `psycopg.connect()`, 파일에 적힌 비밀번호, `COPY` 재전송의 `ON CONFLICT`와 본문 대조 | 접속 제한 시간을 두고, 비밀번호는 환경 변수나 비밀 저장소로 옮깁니다. | 커넥션 풀·SQLAlchemy·JavaScript 드라이버에 제한 시간이 보이지 않으면 `not_checked` |
+
+`T15`가 비밀번호로 보는 것은 다음과 같습니다.
+
+- 연결 URL의 `user:비밀번호@`, 연결 문자열의 `password=`
+- `PGPASSWORD`, `POSTGRES_PASSWORD`에 직접 적은 값
+- 데이터베이스를 쓰는 코드와 설정 파일의 `password` 항목에 직접 적은 값, SQL의 `PASSWORD '...'`
+- 키트의 `ChangeMe_*` 견본 값이 그대로 남은 곳
+
+환경 변수(`${DB_PASSWORD}`, `os.environ`), 명령 결과(`$(...)`), 자리 표시(`REPLACE_WITH_...`, `<...>`)는 지적하지 않습니다. 시험·예제 폴더와 `.github` 폴더의 파일도 지적하지 않고 개수만 `evidence`에 적습니다. 찾은 비밀번호는 결과에 다시 쓰지 않습니다. 이름이 `password`가 아닌 비밀(API 키 등)은 찾지 않습니다.
 
 ---
 
 ## 5. ALCOA+ 감사 원장·다중 공장 RLS (`T16`–`T19`)
 
-| ID | 심각도 | 점검 내용 | 핵심 시정 기준 |
-| :--- | :--- | :--- | :--- |
-| `T16` | `blocking` | 전 공장 테이블·잎 파티션 완전 RLS + `FORCE` + `NULLIF` 빈 문자열 가드 | `plant_id`를 가진 모든 테이블과 잎 파티션에 `ENABLE`/`FORCE ROW LEVEL SECURITY` + `NULLIF(current_setting('app.plant_id', true), '')::smallint` 적용, 잎 파티션 직접 권한 회수 |
-| `T17` | `blocking` | 감사 원장 읽기 전용 공장 격리(`FORCE RLS` 금지로 트리거 기록 보장) | `audit.trace_events`·`audit.chain_heads`에는 `SELECT` 전용 공장 RLS를 걸되 `FORCE ROW LEVEL SECURITY`는 걸지 않아 `SECURITY DEFINER` 트리거 기록 보장 |
-| `T18` | `blocking` | `SECURITY DEFINER` 트리거 함수 `PUBLIC` 실행 회수 및 안전한 `search_path` | 감사·교정 `SECURITY DEFINER` 함수는 `SET search_path = pg_catalog, pg_temp` 고정 및 `REVOKE EXECUTE ... FROM PUBLIC`으로 임시 테이블 트리거 주입 차단 |
-| `T19` | `major` | 감사 원장 Append-Only 차단 트리거 및 꼬리 절단·순번 공백 무결성 점검 | `BEFORE UPDATE OR DELETE OR TRUNCATE` 차단 트리거 유지 및 일일 무결성 점검에서 `audit.chain_heads`와 `audit.trace_events` 꼬리(`last_seq`/`last_hash`) 대조 필수 |
+| ID | 범위 | 심각도 | 무엇을 찾나 | 고치는 기준 | 보지 못하는 것 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `T16` | 일반 | `blocking` | 공장·사업장 열이 있는 테이블의 `ENABLE`·`FORCE ROW LEVEL SECURITY`, 항상 참인 정책, `NULLIF` 없는 `current_setting()` 형 변환, 접속 역할의 `BYPASSRLS`·`SUPERUSER` | 모든 공장 테이블과 직접 열리는 잎 파티션에 `NULLIF(current_setting('app.plant_id', true), '')::smallint` 정책을 둡니다. | 공장 열은 있지만 RLS가 전혀 없는 다른 프로젝트(`not_checked`), 역할의 상속 |
+| `T17` | 일반 | `blocking` | 해시 체인 감사 원장의 읽기 전용 공장 정책, 원장에 건 `FORCE` | `SELECT` 전용 정책을 두고 `FORCE`는 걸지 않습니다. | 해시 체인이 없는 감사 테이블(`not_checked`) |
+| `T18` | 일반 | `blocking` | `SECURITY DEFINER` 함수의 `search_path` 고정과 `PUBLIC` 실행 권한. 속성의 위치와 줄바꿈, `ALTER FUNCTION`, 나중에 다시 준 권한까지 봅니다. | `SET search_path = pg_catalog, pg_temp`로 고정하고 `REVOKE EXECUTE ... FROM PUBLIC`을 둡니다. 다른 스키마를 넣을 때는 `pg_temp`를 맨 뒤에 둡니다. | 함수 본문이 안전한지, `search_path`에 넣은 스키마에 누가 쓸 수 있는지 |
+| `T19` | 일반 | `major` | 해시 체인 원장의 `UPDATE`·`DELETE`·`TRUNCATE`를 막는 트리거, 끝부분 삭제까지 보는 점검 조회. 트리거는 하나든 여럿이든, 사건 순서가 어떻든 됩니다. 함수가 예외를 내지 않으면 막는 것으로 세지 않습니다. | 세 동작을 모두 막고, 매일 `last_seq`/`last_hash`와 대조합니다. | 권한만으로 막는 원장(`not_checked`), 슈퍼유저의 변경 |
 
 ---
 
 ## 6. HA·풀링·백업·모니터링 (`T20`–`T24`)
 
-| ID | 심각도 | 점검 내용 | 핵심 시정 기준 |
-| :--- | :--- | :--- | :--- |
-| `T20` | `blocking` | PgBouncer 1.26.1+ 보안 기준·트랜잭션 풀 정리·`user_lookup` 만료/슈퍼유저 차단 | `CVE-2026-107350` 수정 버전(1.26.1+) 기준 적용, `transaction` 모드에서 불필요한 `server_reset_query` 제거, `pgbouncer.user_lookup`에 `NOT rolsuper` 및 `rolvaliduntil` 만료 검증 강제 |
-| `T21` | `blocking` | Patroni DCS TLS 파라미터·지속 관리 `pg_hba`·분리 WAL 경로 보존 | `patroni.yml`에서 `ssl` 파라미터를 `bootstrap.dcs.postgresql.parameters`에, 접속 규칙을 `postgresql.pg_hba`에 두고 `basebackup`에 `waldir` 명시 |
-| `T22` | `major` | Keepalived 8자 암호 제한 및 pgBackRest 호스트 분리·28일 PITR 보존·압축 표기 | Keepalived `auth_pass` 8자 이내(`#`/`!` 제외), pgBackRest `compress-type=zst`, 28일 PITR용 `repo1-retention-full=5`, `--archive-mode=off`, DB 노드와 백업 서버 설정 분리 |
-| `T23` | `major` | `postgres_exporter` CLI 플래그 전환 및 `datasource.uri` 스킴 제거 | 폐기 예정 `PG_EXPORTER_*`/`DATA_SOURCE_URI` 환경 변수 대신 `--datasource.uri="host:port/db?..."`(`postgresql://` 제외) CLI 플래그 사용 |
-| `T24` | `major` | Prometheus 복제 지연 지표명 및 비활성 슬롯 `on (instance)` 레이블 결합 | `pg_replication_lag` 대신 `pg_replication_lag_seconds` 사용, `pg_replication_slots_active`와 `pg_replication_is_replica` 결합 시 `and on (instance)` 명시 |
+| ID | 범위 | 심각도 | 무엇을 찾나 | 고치는 기준 | 보지 못하는 것 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `T20` | 일반 | `blocking` | 1.26.1보다 낮은 PgBouncer(`CVE-2026-107350`), `md5`·`trust`·`plain`·`any` 인증, `transaction` 모드의 `server_reset_query`, 비밀번호 조회 함수의 `NOT rolsuper`와 만료 검사 | 1.26.1 이상과 `scram-sha-256`을 쓰고 두 검사를 둡니다. | 설치된 실제 버전, `%include` 파일과 `auth_type = hba`(`not_checked`) |
+| `T21` | 일반 | `blocking` | `patroni.yml`의 `ssl`, 한 번만 쓰이는 `bootstrap.pg_hba`, `basebackup`에 빠진 `waldir` | `ssl`은 `postgresql.parameters`에, 접속 규칙은 `postgresql.pg_hba`에 두고 `waldir`을 맞춥니다. | DCS에 이미 저장된 설정 |
+| `T22` | 일반 | `major` | 8자를 넘거나 `#`·`!`이 든 Keepalived 비밀번호, 짧은 pgBackRest 보존, `compress-type=zstd`, 섞인 DB·백업 서버 설정, `archive_mode` 복구 옵션 | 28일 복구용으로 `repo1-retention-full=5`, `compress-type=zst`, `--archive-mode=off`를 씁니다. | 백업 주기, 실제로 복구되는지 |
+| `T23` | 일반 | `major` | `postgres_exporter`의 폐기 예정 환경 변수, `--datasource.uri`에 붙은 `postgresql://` | `--datasource.uri="host:port/db?..."` 형식을 씁니다. | exporter의 버전 |
+| `T24` | 일반 | `major` | `pg_replication_lag`(없는 지표), `on (instance)` 없이 묶은 복제 슬롯 경고 | `pg_replication_lag_seconds`와 `and on (instance)`를 씁니다. | 한 줄로 쓴 흐름형 YAML(`not_checked`), 경고가 실제로 울리는지 |
