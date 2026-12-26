@@ -152,8 +152,8 @@ node scripts/epcis.cjs trace --file 내-문서.json --file 정정-문서.json --
 | 하지 않습니다 | 대신 쓸 것 |
 |---|---|
 | **XML** (EPCIS 1.x, 2.0) | [OpenEPCIS 문서 변환기](https://github.com/openepcis/openepcis-document-converter)로 JSON으로 바꾼 뒤 읽습니다. XML과 JSON을 서로 바꾸고 1.2 XML을 2.0으로 올립니다. 회사 자료라면 웹 화면 대신 컴퓨터에서 도커로 돌리는 방법을 보세요. |
-| 여러 사람이 접속하는 **EPCIS 서버** | [FasTnT](https://github.com/FasTnT/epcis-ef-core)는 EPCIS 1.2와 2.0의 수집·조회 서버입니다(C#, SQL Server·PostgreSQL·SQLite). [OpenEPCIS](https://openepcis.io/)는 서버와 상용 제품을 함께 냅니다. 무료 [커뮤니티판](https://github.com/openepcis/epcis-repository-ce)은 스스로 "운영용이 아니다"라고 밝히고 로그인 기능이 없습니다. |
-| 내 프로그램에서 **사건을 만들어 보내기** | [epcis2.js](https://github.com/evrythng/epcis2.js)는 자바스크립트로 EPCIS 2.0 사건을 만들고 서버로 보냅니다. |
+| 여러 사람이 접속하는 **EPCIS 서버** | [FasTnT](https://github.com/louisaxel-ambroise/epcis)는 EPCIS 1.2와 2.0의 수집·조회 서버입니다(C#, SQL Server·PostgreSQL·SQLite). [OpenEPCIS](https://openepcis.io/)는 서버와 상용 제품을 함께 냅니다. 무료 [커뮤니티판](https://github.com/openepcis/epcis-repository-ce)은 스스로 "운영용이 아니다"라고 밝히고 로그인 기능이 없습니다. |
+| 내 프로그램에서 **사건을 만들어 보내기** | [epcis2.js](https://github.com/spotd-com/epcis2.js)는 자바스크립트로 EPCIS 2.0 사건을 만들고 서버로 보냅니다. |
 | 해시를 다른 구현과 **교차 확인** | [참조 해시 계산기](https://github.com/RalphTro/epcis-event-hash-generator)(파이썬)는 XML도 읽습니다. 스스로 시연용이라고 밝힙니다. |
 | 다른 PostgreSQL 버전 | 키트는 17만 시험했습니다. |
 | **GS1 인증** | 이 도구의 통과는 인증이 아닙니다. 거래처나 GS1 회원기관에 확인하세요. |
