@@ -77,6 +77,17 @@ node scripts/epcis.cjs trace --file kits/full/examples/epcis/r7.json --root http
 | `UNREADABLE_IDENTIFIER` | 대상과 이어진 번호가 GS1 번호처럼 보이지만 읽을 수 없습니다. | 자릿수, 검증 숫자 |
 | `TRUNCATED` | `--budget`에서 잘렸습니다. 몇 개가 빠졌는지와 필요한 값이 함께 나옵니다. | 안내에 나온 값으로 다시 실행 |
 
+### 그 밖의 명령
+
+`statusBasis`는 `trace`의 이유에 두 가지를 더합니다.
+
+- `ONLY_RETRACTED_EVIDENCE`: 그 물건을 적은 기록이 모두 "잘못 적었다"고 취소됐습니다. 물건이 정말 없는지 확인하세요. 이미 확인했다면 `--no-retracted`로 뺍니다.
+- `STATE_WITHOUT_DIRECT_SCAN`(`notices`): 출하나 도착을 물건이 아니라 담은 용기의 기록에서 알아냈습니다.
+
+`fold`는 짝이 없는 정정(`UNRESOLVED_CORRECTIONS`, `MISSING_ORIGINALS`)과 저장 시각을 몰라 뺀 기록(`UNKNOWN_RECORD_TIME`)을 이유로 적습니다.
+
+`lotCooccurrence`, `sensorTraceAnomaly`, `identifierRetirementChain`에는 `alerts`가 없습니다. 이 명령들은 답이 아니라 사람이 판단할 후보를 내며, 후보는 `pairs`, `anomalies`, `steps`에 있습니다.
+
 <a id="exit-codes"></a>
 ## 종료 코드
 
@@ -89,7 +100,7 @@ node scripts/epcis.cjs trace --file kits/full/examples/epcis/r7.json --root http
 
 종료 코드 3과 아래의 `--fail-on-review`는 v0.15.0에서 생깁니다. 그 전 버전은 0, 1, 2만 씁니다.
 
-자동화에서는 종료 코드만 보고 넘기지 말고 `--fail-on-review`를 붙이세요. 검토할 것이 있으면 `trace`, `blastRadius`, `weightedBlastRadius`, `judgmentProfile`이 2로 끝납니다. 이유 한 줄은 이 옵션이 없어도 표준 오류에 나옵니다.
+자동화에서는 종료 코드만 보고 넘기지 말고 `--fail-on-review`를 붙이세요. 검토할 것이 있으면 `trace`, `statusBasis`, `blastRadius`, `weightedBlastRadius`, `judgmentProfile`이 2로 끝납니다. 이유 한 줄은 이 옵션이 없어도 표준 오류에 나옵니다.
 
 ```sh
 node scripts/epcis.cjs trace --file kits/full/examples/epcis/r7.json --root https://id.gs1.org/01/09520123456795/10/R8 --fail-on-review  # 종료 코드 2

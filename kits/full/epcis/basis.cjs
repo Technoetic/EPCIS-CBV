@@ -19,6 +19,7 @@ const { name, things } = require('./joins.cjs');
 const { identifierKind } = require('./assurance.cjs');
 
 const compareText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+const EXAMPLES = 5;
 
 const BASIS_LADDER = Object.freeze([
   { basis: 'direct-serial-observation', rank: 5, direct: true,
@@ -309,14 +310,21 @@ function statusBasis(documents, options = {}) {
     weakBasisPromotions: weakBasisEntities.length,
   };
 
+  // trace says what may be missing from its answer, and that holds for the states below as well. Two things are
+  // added here: records declared wrong are all there is about something, or a state comes from what held the item.
+  const entry = (reason, ids) => ({ reason, count: ids.length, examples: ids.slice(0, EXAMPLES) });
+  const alerts = [...traceResult.alerts, ...(retractedEntities.length ? [entry('ONLY_RETRACTED_EVIDENCE', retractedEntities)] : [])];
+  const notices = [...traceResult.notices, ...(weakBasisEntities.length ? [entry('STATE_WITHOUT_DIRECT_SCAN', weakBasisEntities)] : [])];
+
   return {
     schema: 'epcis/status-basis/2.0',
     root,
     at: options.at ?? null,
     asOfRecordTime: options.recordTime ?? null,
     observed: traceResult.observed,
-    reviewRequired: weakBasisEntities.length > 0 || retractedEntities.length > 0 ||
-      !traceResult.observed || traceResult.reviewRequired,
+    reviewRequired: alerts.length > 0,
+    alerts,
+    notices,
     ladder: BASIS_LADDER.map(({ basis, rank, direct, meaning }) => ({ basis, rank, direct, meaning })),
     countsByBasis,
     summary,

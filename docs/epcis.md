@@ -321,7 +321,7 @@ node scripts/epcis.cjs fold --file kits/full/examples/epcis/r7-review.json --as-
 node scripts/epcis.cjs trace --file kits/full/examples/epcis/r7-review.json --root https://id.gs1.org/01/09520123456795/10/R7 --as-of-record-time 2026-12-16T06:00:00Z
 ```
 
-`recordTime`이 없는 사건은 추정하지 않고 빼며 `unknownRecordTime`에 남깁니다. 그래서 저장 시각이 하나도 없는 파일(`r7.json`)에 `--as-of-record-time`을 쓰면 유효 사건이 0건으로 나옵니다. 사건이 없다는 뜻이 아닙니다. 오류 선언은 선언 시각과 저장 시각(있을 때)이 모두 기준 이전일 때만 적용합니다. 원본 누락은 `absentOriginals`, 오지 않은 대체 사건은 `unresolvedCorrections`에 표시하고, 돌고 도는 정정은 거부합니다. `stateDigest`는 유효 사건 목록의 SHA-256으로, 두 결과가 같은지 비교할 때 씁니다. 원본이나 대체 사건이 빠졌으면 종료 코드 2입니다. DB 이력도 조회에서 읽은 `recordTime`으로 같은 방식을 씁니다.
+`recordTime`이 없는 사건은 추정하지 않고 빼며 `unknownRecordTime`에 남깁니다. 그래서 저장 시각이 하나도 없는 파일(`r7.json`)에 `--as-of-record-time`을 쓰면 유효 사건이 0건으로 나옵니다. 사건이 없다는 뜻이 아니며, `alerts`에 `UNKNOWN_RECORD_TIME`이 붙습니다. 오류 선언은 선언 시각과 저장 시각(있을 때)이 모두 기준 이전일 때만 적용합니다. 원본 누락은 `absentOriginals`, 오지 않은 대체 사건은 `unresolvedCorrections`에 표시하고, 돌고 도는 정정은 거부합니다. `stateDigest`는 유효 사건 목록의 SHA-256으로, 두 결과가 같은지 비교할 때 씁니다. 원본이나 대체 사건이 빠졌으면 종료 코드 2입니다. DB 이력도 조회에서 읽은 `recordTime`으로 같은 방식을 씁니다.
 
 <a id="dte"></a>
 #### UNTP DTE / W3C 증명서 봉투와 가리기
@@ -353,6 +353,7 @@ node scripts/epcis.cjs query --file kits/full/examples/epcis/r7.json --where kit
 - `identifierRetirementChain`: 구형 EPC URN→Digital Link, CBV 1.2.2 용어→CBV 2.0 웹 URI, `ErrorDeclaration` 정정 사건 ID→대체 사건 체인을 `steps`로 반환합니다. `transforming`처럼 CBV 2.0에서 제거된 용어, 잘못된 어휘군, 미지원 스킴은 `fail-closed`/`unmapped`이며 자동 적용하지 않습니다.
 - `queryWindowDisclosure`: `query --disclosure`와 `trace --disclosure`가 기존 응답 구조를 유지한 채 최상위 `disclosure` 객체를 추가합니다. 적용 필터, 정렬, 시간 창, `eventCountLimit` 절단·생략 수, 경고(`LIMIT_APPLIED` 등)를 기록합니다. 플래그를 생략하면 기존과 바이트 단위로 같은 출력입니다.
 - `sensorTraceAnomaly`: `sensorElementList`의 수치 시계열을 z-score 정규화한 슬라이딩 창으로 k-NN 거리(유클리드/DTW)를 계산합니다. `UNIT_GAP`, `TIME_GAP`, `KNN_DISTANCE` 구간을 점수화하고 표본이 부족하면 `insufficient: true`로 점수를 만들지 않습니다. 통계 신호이며 물리적 부적합 판정이 아닙니다.
+- `statusBasis`: 제품마다 출하·도착 상태가 무엇에서 나왔는지 적습니다. 직접 스캔한 기록, 수량으로 적은 기록, 공정의 산출, 담은 용기의 기록, 취소된 기록 순으로 근거가 약해집니다. 종료 코드와 이유는 [결과 읽는 법](results.md#review)에 있습니다.
 
 <a id="v080"></a>
 #### 소요 시간, 결측 구분, 요약 봉투, 보조 점수

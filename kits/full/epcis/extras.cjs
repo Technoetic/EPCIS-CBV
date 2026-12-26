@@ -26,6 +26,9 @@ const {
 } = require('./transparency.cjs');
 const { auditUnitCodes, auditDocumentUnits, convertUnit } = require('./cbv/unit-convert.cjs');
 const { statusBasis } = require('./basis.cjs');
+const { commands, accepted } = require('./options.cjs');
+
+const names = command => 'use ' + command + ' ' + Object.keys(commands[command]).join('|');
 
 function output(value) {
   console.log(JSON.stringify(value, null, 2));
@@ -53,7 +56,7 @@ function parseArgs(args, { values = [], bools = [], repeat = [] } = {}) {
     const arg = args[i];
     check(arg.startsWith('--'), 'option', 'unexpected argument: ' + arg, 'InvalidInput');
     const key = arg.slice(2);
-    check([...values, ...bools].includes(key), 'option', 'unknown option: ' + arg, 'InvalidInput');
+    check([...values, ...bools].includes(key), 'option', 'unknown option: ' + arg + ' (--help lists them)', 'InvalidInput');
     if (bools.includes(key)) {
       check(!(key in opts), 'option', 'repeated option: ' + arg, 'InvalidInput');
       opts[key] = true;
@@ -93,25 +96,23 @@ function gcpOptions(opts, reps) {
 }
 
 function runDl(args) {
-  check(args.length > 0, 'dl', 'use dl translate|validate|schemes', 'InvalidInput');
+  check(args.length > 0, 'dl', names('dl'), 'InvalidInput');
   const sub = args[0];
   if (sub === 'schemes') {
     output({ profile: 'epcis/digital-link/1.0', count: schemes().length, schemes: schemes() });
     return;
   }
-  check(['translate', 'validate'].includes(sub), 'dl', 'use dl translate|validate|schemes', 'InvalidInput');
+  check(['translate', 'validate'].includes(sub), 'dl', names('dl'), 'InvalidInput');
   const rest = args.slice(1);
   let positional = null;
   const filtered = [];
   for (let i = 0; i < rest.length; i++) {
-    if (!rest[i].startsWith('--') && positional === null && i === 0 && sub === 'translate') {
+    if (!rest[i].startsWith('--') && positional === null && i === 0) {
       positional = rest[i]; continue;
     }
     filtered.push(rest[i]);
   }
-  const { opts, reps } = parseArgs(filtered, {
-    values: ['value', 'to', 'gcp-length', 'gcp-table'], bools: ['json'], repeat: ['gcp-prefix'],
-  });
+  const { opts, reps } = parseArgs(filtered, accepted('dl', sub));
   const value = positional ?? opts.value;
   check(typeof value === 'string' && value.length > 0, 'value', 'supply --value or a positional identifier', 'InvalidInput');
   const gcp = gcpOptions(opts, reps);
@@ -133,20 +134,22 @@ function runDl(args) {
 }
 
 function runFold(args) {
-  const { opts, reps } = parseArgs(args, {
-    values: ['file', 'at', 'as-of-record-time'], bools: ['json', 'content-key-order'], repeat: ['file'],
-  });
+  const { opts, reps } = parseArgs(args, accepted('fold', ''));
   const files = reps.file || [];
   const docs = readFiles(files).map(x => x.doc);
   const folded = foldState(docs, { eventTime: opts.at, recordTime: opts['as-of-record-time'],
     ...(opts['content-key-order'] ? { contentKeyOrder: true } : {}) });
-  output({
+  const alerts = [['UNRESOLVED_CORRECTIONS', folded.unresolved], ['MISSING_ORIGINALS', folded.absentOriginals],
+    ['UNKNOWN_RECORD_TIME', folded.bitemporal.unknownRecordTime.map(x => x.eventID)]]
+    .filter(([, ids]) => ids.length).map(([reason, ids]) => ({ reason, count: ids.length, examples: ids.slice(0, 5) }));
+  const report = {
     profile: 'epcis/fold-state/1.0',
     asOf: folded.asOf,
     counts: folded.bitemporal.counts,
     stateDigest: folded.bitemporal.stateDigest,
     effectiveEventIDs: folded.bitemporal.effectiveEventIDs,
-    reviewRequired: folded.unresolved.length > 0 || folded.absentOriginals.length > 0,
+    reviewRequired: alerts.length > 0,
+    alerts,
     effective: folded.effective,
     declarations: folded.raw.filter(e => e.errorDeclaration),
     absentOriginals: folded.absentOriginals,
@@ -155,7 +158,9 @@ function runFold(args) {
     unknownRecordTime: folded.bitemporal.unknownRecordTime,
     unresolvedDetails: folded.bitemporal.unresolvedDetails,
     absentOriginalDetails: folded.bitemporal.absentOriginalDetails,
-  });
+  };
+  output(report);
+  reviewLine(report);
   if (folded.unresolved.length || folded.absentOriginals.length) process.exitCode = 2;
 }
 
@@ -174,9 +179,6 @@ function signingOptions(opts) {
   };
 }
 
-// Options of every command that checks a signature.
-const TRUST_VALUES = ['verify-key', 'key-owner', 'at', 'verification-method', 'proof-purpose'];
-
 function verifyKeyOptions(opts) {
   const time = opts.at !== undefined ? { at: opts.at } : {};
   if (opts['verify-key'] === undefined) {
@@ -193,8 +195,6 @@ function verifyKeyOptions(opts) {
   };
 }
 
-const MASK_VALUES = ['secret-file'], MASK_BOOLS = ['allow-guessable'];
-
 function maskOptions(opts) {
   return {
     ...(opts['secret-file'] !== undefined ? { secret: readSecretFile(opts['secret-file']) } : {}),
@@ -203,15 +203,11 @@ function maskOptions(opts) {
 }
 
 function runDte(args) {
-  check(args.length > 0, 'dte', 'use dte wrap|verify|mask|prove|secret', 'InvalidInput');
+  check(args.length > 0, 'dte', names('dte'), 'InvalidInput');
   const sub = args[0];
   const rest = args.slice(1);
   if (sub === 'wrap') {
-    const { opts, reps } = parseArgs(rest, {
-      values: ['file', 'id', 'issuer', 'issuer-name', 'valid-from', 'valid-until', 'name', 'untp-context',
-        'sign-key', 'verification-method', 'created', 'proof-purpose'],
-      bools: ['json', 'budget-milestones'], repeat: ['file'],
-    });
+    const { opts, reps } = parseArgs(rest, accepted('dte', sub));
     check(reps.file && reps.file.length, 'file', 'supply 1..16 EPCIS documents', 'InvalidInput');
     check(opts.id, 'id', 'supply --id <credential URI>', 'InvalidInput');
     check(opts.issuer, 'issuer', 'supply --issuer <DID>', 'InvalidInput');
@@ -228,13 +224,9 @@ function runDte(args) {
     return;
   }
   if (sub === 'verify') {
-    const { opts, reps } = parseArgs(rest, {
-      values: ['file', 'source', ...TRUST_VALUES],
-      bools: ['json', 'envelope', 'budget-milestones', 'require-authenticated'], repeat: ['file', 'source'],
-    });
-    const files = reps.file || [];
-    readFiles(files, 1, 1);
-    const credential = readJSON(files[0]);
+    const { opts, reps } = parseArgs(rest, accepted('dte', sub));
+    check(opts.file, 'file', 'supply --file <credential.json>', 'InvalidInput');
+    const credential = readJSON(opts.file);
     const sourceDocs = reps.source && reps.source.length ? readFiles(reps.source).map(x => x.doc) : undefined;
     const report = verifyDte(credential, { ...(sourceDocs ? { documents: sourceDocs } : {}),
       ...(opts.envelope ? { envelope: 'source-advisory' } : {}),
@@ -246,7 +238,7 @@ function runDte(args) {
     return;
   }
   if (sub === 'secret') {
-    const { opts } = parseArgs(rest, { values: ['out'], bools: ['json'] });
+    const { opts } = parseArgs(rest, accepted('dte', sub));
     check(opts.out, 'out', 'supply --out <new file>', 'InvalidInput');
     writeSecretFile(opts.out);
     output({ schema: 'epcis/masking-secret/1.0', path: path.resolve(opts.out), bytes: 32, encoding: 'hex',
@@ -254,9 +246,7 @@ function runDte(args) {
     return;
   }
   if (sub === 'mask') {
-    const { opts, reps } = parseArgs(rest, {
-      values: ['file', 'party-map', ...MASK_VALUES], bools: ['json', 'envelope', 'budget-milestones', ...MASK_BOOLS], repeat: ['file'],
-    });
+    const { opts, reps } = parseArgs(rest, accepted('dte', sub));
     const files = reps.file || [];
     const docs = readFiles(files).map(x => x.doc);
     const partyMap = opts['party-map'] ? readJSON(opts['party-map']) : {};
@@ -270,9 +260,7 @@ function runDte(args) {
     return;
   }
   if (sub === 'prove') {
-    const { opts, reps } = parseArgs(rest, {
-      values: ['masked', 'original', 'uri', ...MASK_VALUES], bools: ['json'], repeat: ['original', 'uri'],
-    });
+    const { opts, reps } = parseArgs(rest, accepted('dte', sub));
     check(opts.masked, 'masked', 'supply --masked <masked.json>', 'InvalidInput');
     const masked = readJSON(opts.masked);
     const candidates = reps.uri && reps.uri.length
@@ -283,7 +271,7 @@ function runDte(args) {
     if (!result.linked) process.exitCode = 2;
     return;
   }
-  throw new ProfileError('dte', 'use dte wrap|verify|mask|prove|secret', 'InvalidInput');
+  throw new ProfileError('dte', names('dte'), 'InvalidInput');
 }
 
 function numberOpt(opts, key) {
@@ -295,33 +283,29 @@ function numberOpt(opts, key) {
 }
 
 function runContracts(args) {
-  check(args.length > 0, 'contracts',
-    'use contracts lotCooccurrence|identifierRetirementChain|queryWindowDisclosure|sensorTraceAnomaly|lineageLeadTime|conformanceSuite|validationReceipt|verifyReceipt|withdrawalImpact|blastRadius|weightedBlastRadius|judgmentProfile|judgmentStaleness|evidenceCoverage|tableReport|signArtifact|verifyArtifact|transparencyLog|transparencyReceipt|transparencyConsistency|verifyTransparency|convertUnit|auditUnit|statusBasis', 'InvalidInput');
+  check(args.length > 0, 'contracts', names('contracts'), 'InvalidInput');
   const name = args[0], rest = args.slice(1);
   if (name === 'conformanceSuite') {
-    parseArgs(rest, { bools: ['json'] });
+    parseArgs(rest, accepted('contracts', name));
     const result = runConformance();
     output(result);
     if (!result.baseValid || result.passed !== result.cases) process.exitCode = 2;
     return;
   }
   if (name === 'evidenceCoverage') {
-    parseArgs(rest, { bools: ['json'] });
+    parseArgs(rest, accepted('contracts', name));
     output(evidenceCoverage());
     return;
   }
   if (name === 'tableReport') {
-    parseArgs(rest, { bools: ['json'] });
+    parseArgs(rest, accepted('contracts', name));
     const result = tableReport();
     output(result);
     if (!result.ok) process.exitCode = 2;
     return;
   }
   if (name === 'validationReceipt') {
-    const { opts, reps } = parseArgs(rest, {
-      values: ['file', 'profile', 'sign-key', 'verification-method', 'created', 'proof-purpose', ...MASK_VALUES],
-      bools: ['json', 'mask', ...MASK_BOOLS], repeat: ['file'],
-    });
+    const { opts, reps } = parseArgs(rest, accepted('contracts', name));
     check(opts.mask || (opts['secret-file'] === undefined && !opts['allow-guessable']), 'mask',
       '--secret-file and --allow-guessable require --mask', 'InvalidInput');
     const docs = readFiles(reps.file || []).map(x => x.doc);
@@ -333,10 +317,7 @@ function runContracts(args) {
     return;
   }
   if (name === 'verifyReceipt') {
-    const { opts, reps } = parseArgs(rest, {
-      values: ['receipt', 'file', ...TRUST_VALUES, ...MASK_VALUES],
-      bools: ['json', 'allow-legacy', 'require-authenticated'], repeat: ['file'],
-    });
+    const { opts, reps } = parseArgs(rest, accepted('contracts', name));
     check(opts.receipt, 'receipt', 'supply --receipt <receipt.json>', 'InvalidInput');
     const documents = reps.file ? readFiles(reps.file).map(x => x.doc) : undefined;
     const result = verifyReceipt(readReceipt(opts.receipt), {},
@@ -348,10 +329,7 @@ function runContracts(args) {
     return;
   }
   if (name === 'signArtifact') {
-    const { opts } = parseArgs(rest, {
-      values: ['file', 'sign-key', 'verification-method', 'created', 'proof-purpose'],
-      bools: ['json'],
-    });
+    const { opts } = parseArgs(rest, accepted('contracts', name));
     check(opts.file, 'file', 'supply --file <artifact.json>', 'InvalidInput');
     check(opts['sign-key'], 'sign-key', 'supply --sign-key <key.pem|jwk>', 'InvalidInput');
     const artifact = readReceipt(opts.file);
@@ -359,10 +337,7 @@ function runContracts(args) {
     return;
   }
   if (name === 'verifyArtifact') {
-    const { opts } = parseArgs(rest, {
-      values: ['file', ...TRUST_VALUES],
-      bools: ['json', 'require-authenticated'],
-    });
+    const { opts } = parseArgs(rest, accepted('contracts', name));
     check(opts.file, 'file', 'supply --file <signed.json>', 'InvalidInput');
     check(opts['verify-key'], 'verify-key', 'supply --verify-key <pub.pem|jwk>', 'InvalidInput');
     const artifact = readReceipt(opts.file);
@@ -373,10 +348,7 @@ function runContracts(args) {
     return;
   }
   if (name === 'transparencyLog') {
-    const { opts, reps } = parseArgs(rest, {
-      values: ['file', 'existing-log', 'timestamp', 'sign-key', 'verification-method', 'created', 'proof-purpose'],
-      bools: ['json'], repeat: ['file'],
-    });
+    const { opts, reps } = parseArgs(rest, accepted('contracts', name));
     const files = reps.file || [];
     check(files.length > 0 || opts['existing-log'] !== undefined, 'file', 'supply at least one --file or --existing-log', 'InvalidInput');
     check(files.length <= 256, 'file', 'supply at most 256 artifacts per call', 'InvalidInput');
@@ -392,9 +364,7 @@ function runContracts(args) {
     return;
   }
   if (name === 'transparencyReceipt') {
-    const { opts } = parseArgs(rest, {
-      values: ['log', 'index'], bools: ['json'],
-    });
+    const { opts } = parseArgs(rest, accepted('contracts', name));
     check(opts.log, 'log', 'supply --log <log.json>', 'InvalidInput');
     const index = numberOpt(opts, 'index');
     check(index !== undefined, 'index', 'supply --index <N>', 'InvalidInput');
@@ -402,9 +372,7 @@ function runContracts(args) {
     return;
   }
   if (name === 'transparencyConsistency') {
-    const { opts } = parseArgs(rest, {
-      values: ['log', 'old-size'], bools: ['json'],
-    });
+    const { opts } = parseArgs(rest, accepted('contracts', name));
     check(opts.log, 'log', 'supply --log <log.json>', 'InvalidInput');
     const oldSize = numberOpt(opts, 'old-size');
     check(oldSize !== undefined, 'old-size', 'supply --old-size <M>', 'InvalidInput');
@@ -412,11 +380,7 @@ function runContracts(args) {
     return;
   }
   if (name === 'verifyTransparency') {
-    const { opts } = parseArgs(rest, {
-      values: ['entry', 'receipt', 'root', 'tree-size', ...TRUST_VALUES,
-        'consistency', 'old-size', 'old-root', 'new-size', 'new-root'],
-      bools: ['json', 'require-authenticated'],
-    });
+    const { opts } = parseArgs(rest, accepted('contracts', name));
     const inclusionMode = opts.entry !== undefined || opts.receipt !== undefined;
     const consistencyMode = opts.consistency !== undefined;
     check(inclusionMode !== consistencyMode, 'verifyTransparency',
@@ -435,7 +399,7 @@ function runContracts(args) {
       process.exitCode = trustExitCode(result, opts['require-authenticated']);
       return;
     }
-    check([...TRUST_VALUES, 'root', 'tree-size', 'require-authenticated'].every(k => opts[k] === undefined),
+    check(['verify-key', 'key-owner', 'at', 'verification-method', 'proof-purpose', 'root', 'tree-size', 'require-authenticated'].every(k => opts[k] === undefined),
       'verifyTransparency', '--root, --tree-size, --require-authenticated and the options for a signature are only valid with --entry + --receipt', 'InvalidInput');
     const oldSize = numberOpt(opts, 'old-size');
     const newSize = numberOpt(opts, 'new-size');
@@ -444,14 +408,12 @@ function runContracts(args) {
     const result = verifyTransparencyConsistency(oldSize, opts['old-root'], newSize, opts['new-root'],
       readReceipt(opts.consistency));
     output(result);
+    reviewLine(result);
     if (!result.valid) process.exitCode = 2;
     return;
   }
   if (name === 'convertUnit') {
-    const { opts } = parseArgs(rest, {
-      values: ['value', 'from', 'to', 'measurement'],
-      bools: ['json', 'no-affine'],
-    });
+    const { opts } = parseArgs(rest, accepted('contracts', name));
     const value = numberOpt(opts, 'value');
     check(value !== undefined && opts.from && opts.to, 'convertUnit',
       'supply --value, --from and --to', 'InvalidInput');
@@ -473,9 +435,7 @@ function runContracts(args) {
     return;
   }
   if (name === 'auditUnit') {
-    const { opts, reps } = parseArgs(rest, {
-      values: ['code', 'file'], bools: ['json'], repeat: ['code', 'file'],
-    });
+    const { opts, reps } = parseArgs(rest, accepted('contracts', name));
     const hasCodes = reps.code && reps.code.length > 0;
     const hasFiles = reps.file && reps.file.length > 0;
     check(hasCodes !== hasFiles, 'auditUnit', 'supply either --code or --file, not both', 'InvalidInput');
@@ -491,24 +451,19 @@ function runContracts(args) {
     return;
   }
   if (name === 'statusBasis') {
-    const { opts, reps } = parseArgs(rest, {
-      values: ['file', 'root', 'at', 'as-of-record-time'],
-      bools: ['json', 'no-retracted'], repeat: ['file'],
-    });
+    const { opts, reps } = parseArgs(rest, accepted('contracts', name));
     check(opts.root, 'root', 'supply --root <URI>', 'InvalidInput');
     const docs = readFiles(reps.file || []).map(x => x.doc);
-    output(statusBasis(docs, {
+    outputReview(statusBasis(docs, {
       root: opts.root,
       ...(opts.at !== undefined ? { at: opts.at } : {}),
       ...(opts['as-of-record-time'] !== undefined ? { recordTime: opts['as-of-record-time'] } : {}),
       ...(opts['no-retracted'] ? { includeRetracted: false } : {}),
-    }));
+    }), opts);
     return;
   }
   if (name === 'withdrawalImpact') {
-    const { opts, reps } = parseArgs(rest, {
-      values: ['receipt', 'withdrawals', ...TRUST_VALUES], bools: ['json'], repeat: ['receipt', 'withdrawals'],
-    });
+    const { opts, reps } = parseArgs(rest, accepted('contracts', name));
     check(reps.receipt, 'receipt', 'supply --receipt <receipt.json>', 'InvalidInput');
     const files = reps.receipt;
     check(files.length <= 1000, 'receipt', 'supply 1..1000 receipts', 'InvalidInput');
@@ -531,9 +486,7 @@ function runContracts(args) {
     return;
   }
   if (name === 'blastRadius') {
-    const { opts, reps } = parseArgs(rest, {
-      values: ['file', 'root', 'budget', 'exclude'], bools: ['json', 'fail-on-review'], repeat: ['file', 'exclude'],
-    });
+    const { opts, reps } = parseArgs(rest, accepted('contracts', name));
     check(opts.root, 'root', 'supply --root <URI>', 'InvalidInput');
     const docs = readFiles(reps.file || []).map(x => x.doc);
     const budget = numberOpt(opts, 'budget');
@@ -543,10 +496,7 @@ function runContracts(args) {
     return;
   }
   if (name === 'weightedBlastRadius') {
-    const { opts, reps } = parseArgs(rest, {
-      values: ['file', 'root', 'budget', 'exclude', 'tolerance', 'max-depth'],
-      bools: ['json', 'convert-units', 'fail-on-review'], repeat: ['file', 'exclude'],
-    });
+    const { opts, reps } = parseArgs(rest, accepted('contracts', name));
     check(opts.root, 'root', 'supply --root <URI>', 'InvalidInput');
     const docs = readFiles(reps.file || []).map(x => x.doc);
     const budget = numberOpt(opts, 'budget');
@@ -561,11 +511,7 @@ function runContracts(args) {
     return;
   }
   if (name === 'judgmentProfile') {
-    const { opts, reps } = parseArgs(rest, {
-      values: ['file', 'root', 'profile', 'profile-file', 'budget', 'exclude',
-        'sign-key', 'verification-method', 'created', 'proof-purpose', ...MASK_VALUES],
-      bools: ['json', 'fail-on-review', ...MASK_BOOLS], repeat: ['file', 'exclude'],
-    });
+    const { opts, reps } = parseArgs(rest, accepted('contracts', name));
     check(opts.root, 'root', 'supply --root <URI>', 'InvalidInput');
     check(!(opts.profile && opts['profile-file']), 'profile',
       'supply --profile or --profile-file, not both', 'InvalidInput');
@@ -580,10 +526,7 @@ function runContracts(args) {
     return;
   }
   if (name === 'judgmentStaleness') {
-    const { opts, reps } = parseArgs(rest, {
-      values: ['judgment', 'file', ...TRUST_VALUES, ...MASK_VALUES],
-      bools: ['json', 'require-authenticated'], repeat: ['file'],
-    });
+    const { opts, reps } = parseArgs(rest, accepted('contracts', name));
     check(opts.judgment, 'judgment', 'supply --judgment <judgment.json>', 'InvalidInput');
     const documents = reps.file ? readFiles(reps.file).map(x => x.doc) : undefined;
     const result = checkJudgment(readJSON(opts.judgment),
@@ -594,10 +537,7 @@ function runContracts(args) {
     return;
   }
   if (name === 'lineageLeadTime' || name === 'criticalPathLeadTime') {
-    const { opts, reps } = parseArgs(rest, {
-      values: ['file', 'root', 'at', 'as-of-record-time'],
-      bools: ['json', 'content-key-order'], repeat: ['file'],
-    });
+    const { opts, reps } = parseArgs(rest, accepted('contracts', 'lineageLeadTime'));
     check(opts.root, 'root', 'supply --root <URI>', 'InvalidInput');
     const docs = readFiles(reps.file || []).map(x => x.doc);
     const folded = (opts.at !== undefined || opts['as-of-record-time'] !== undefined)
@@ -611,12 +551,7 @@ function runContracts(args) {
     return;
   }
   if (name === 'lotCooccurrence') {
-    const { opts, reps } = parseArgs(rest, {
-      values: ['file', 'root', 'ge-event-time', 'lt-event-time', 'min-count', 'rare-threshold',
-        'resources', 'at', 'as-of-record-time', 'adjust-max-neighbors', 'adjust-max-ways',
-        'adjust-max-rank-drop', 'adjust-score-drop-ratio', 'adjust-vote-weight'],
-      bools: ['json', 'adjust', 'content-key-order', 'envelope', 'budget-milestones'], repeat: ['file'],
-    });
+    const { opts, reps } = parseArgs(rest, accepted('contracts', name));
     const docs = readFiles(reps.file || []).map(x => x.doc);
     const window = (opts['ge-event-time'] || opts['lt-event-time'])
       ? { ge: opts['ge-event-time'], lt: opts['lt-event-time'] } : undefined;
@@ -649,10 +584,7 @@ function runContracts(args) {
     return;
   }
   if (name === 'identifierRetirementChain') {
-    const { opts, reps } = parseArgs(rest, {
-      values: ['identifier', 'term-group', 'term', 'event-id', 'file'],
-      bools: ['json', 'envelope'], repeat: ['file'],
-    });
+    const { opts, reps } = parseArgs(rest, accepted('contracts', name));
     const input = {};
     if (opts.identifier !== undefined) input.identifier = opts.identifier;
     if (opts.term !== undefined) input.term = { group: opts['term-group'], value: opts.term };
@@ -666,10 +598,7 @@ function runContracts(args) {
     return;
   }
   if (name === 'queryWindowDisclosure') {
-    const { opts, reps } = parseArgs(rest, {
-      values: ['file', 'where', 'at', 'as-of-record-time'],
-      bools: ['effective', 'json', 'envelope', 'budget-milestones'], repeat: ['file'],
-    });
+    const { opts, reps } = parseArgs(rest, accepted('contracts', name));
     const docs = readFiles(reps.file || []).map(x => x.doc);
     const where = opts.where ? readJSON(opts.where) : {};
     const h = (opts.at !== undefined || opts['as-of-record-time'] !== undefined)
@@ -686,12 +615,7 @@ function runContracts(args) {
     return;
   }
   if (name === 'sensorTraceAnomaly') {
-    const { opts, reps } = parseArgs(rest, {
-      values: ['file', 'root', 'ge-event-time', 'lt-event-time', 'window-size', 'step', 'k',
-        'distance', 'normalize', 'min-points', 'threshold', 'time-gap-factor', 'at', 'as-of-record-time',
-        'score-band-high', 'score-band-medium', 'calibration', 'method', 'warmup', 'min-shift', 'scale-floor'],
-      bools: ['json', 'classify', 'score-axes', 'content-key-order', 'envelope', 'interval-weighted'], repeat: ['file'],
-    });
+    const { opts, reps } = parseArgs(rest, accepted('contracts', name));
     const docs = readFiles(reps.file || []).map(x => x.doc);
     const window = (opts['ge-event-time'] || opts['lt-event-time'])
       ? { ge: opts['ge-event-time'], lt: opts['lt-event-time'] } : undefined;
@@ -725,7 +649,7 @@ function runContracts(args) {
     output(result);
     return;
   }
-  throw new ProfileError('contracts', 'unknown contract: ' + name, 'InvalidInput');
+  throw new ProfileError('contracts', 'unknown contract: ' + name + ' (see: epcis contracts --help)', 'InvalidInput');
 }
 
 function runExtra(command, args) {

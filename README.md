@@ -140,7 +140,6 @@ node scripts/epcis.cjs trace --file 내-문서.json --file 정정-문서.json --
 
 ## 읽을 수 있는 것과 없는 것
 
-<!-- check: f -->
 | 읽습니다 | 범위 |
 |---|---|
 | EPCIS 2.0 파일 | JSON과 JSON-LD. 파일마다 4 MiB, 한 번에 16개. 사건은 일반 문서 1,000건, 조회 결과 문서 10,000건까지 |
@@ -246,6 +245,8 @@ node scripts/epcis.cjs dl translate --value urn:epc:id:sgtin:234567890.1123.9999
 | 분석 | `lotCooccurrence` | 함께 쓰인 원료·설비 찾기. 원인이라는 증거는 아닙니다. | 연구 |
 | | `sensorTraceAnomaly` | 온도 등 측정값에서 튀는 구간 찾기 ([한계](docs/sensor-benchmark.md)) | 연구 |
 | 도구 자체 점검 | `conformanceSuite`, `evidenceCoverage`, `tableReport` | 검사 규칙과 어휘·단위표가 온전한지 확인 | 연구 |
+
+옵션은 `node scripts/epcis.cjs contracts <이름> --help`로 봅니다. `<이름>`을 빼면 목록이 나옵니다.
 
 <details>
 <summary>실행 예</summary>
@@ -366,8 +367,7 @@ flowchart LR
 
 | 24개 항목의 분류 | 데이터가 지나는 순서 |
 | :---: | :---: |
-| <img src="docs/art/controls-by-category.svg" width="440" alt="PG 17 코어 4건, 스키마와 파티션 4건, 계보·리콜·인터락·GS1 4건, 현장 수집 3건, 감사와 권한 4건, 고가용성·풀링·백업·모니터링 5건"> | <picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/art/pipeline-loop.png"><img src="docs/art/pipeline-loop.gif" width="420" alt="글자 없이 네 칸이 차례로 켜지는 그림"></picture> |
-| | 현장 PC → PostgreSQL 17 → 감사와 권한 → 검증. 그림에는 글자가 없습니다. |
+| <img src="docs/art/controls-by-category.svg" width="440" alt="PG 17 코어 4건, 스키마와 파티션 4건, 계보·리콜·인터락·GS1 4건, 현장 수집 3건, 감사와 권한 4건, 고가용성·풀링·백업·모니터링 5건"> | <picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/art/pipeline-loop.png"><img src="docs/art/pipeline-loop.gif" width="420" alt="차례대로 네 칸. 현장 PC: 먼저 로컬에 저장하고, 끊겨도 잃지 않게 다시 보냄. PostgreSQL 17: 재전송과 충돌을 가려 월별로 나누어 저장. 감사와 공장 격리: 바뀐 기록을 해시로 이어 남기고 공장별로 분리. 검증: 일회용 데이터베이스에서 회수 시나리오를 실행"></picture> |
 
 </details>
 

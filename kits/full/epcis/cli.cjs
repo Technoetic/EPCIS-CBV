@@ -3,7 +3,7 @@
 const path = require('node:path');
 const { check, ProfileError } = require('./profile.cjs');
 const { history } = require('./history.cjs');
-const { readJSON, capture } = require('./input.cjs');
+const { readJSON, capture, reviewLine } = require('./input.cjs');
 const { compile, queryDocument } = require('./query.cjs');
 const { trace } = require('./trace.cjs');
 const { eventHash } = require('./hash.cjs');
@@ -11,6 +11,7 @@ const { database } = require('./postgres.cjs');
 const { envelope } = require('./validate.cjs');
 const { foldState } = require('./fold.cjs');
 const { queryWindowDisclosure, disclosureForLocalQuery } = require('./contracts.cjs');
+const { help } = require('./options.cjs');
 
 const HELP = [
   'EPCIS & CBV • GS1 EPCIS 2.0 • JSON to stdout',
@@ -21,10 +22,9 @@ const HELP = [
   '  epcis trace --root URI [--at instant] [--as-of-record-time instant] [--disclosure] [--single-parent] [--lead-time] [--fail-on-review] (--file document.json ... | DB)',
   '  epcis query [--where query.json] [--effective] [--disclosure] [--budget-milestones] (--file document.json ... | DB)',
   '  epcis fold --file document.json ... [--at instant] [--as-of-record-time instant]',
-  '  epcis dl translate --value IDENTIFIER --to dl|urn [--gcp-length N] [--gcp-prefix P=L]',
-  '  epcis dl validate --value IDENTIFIER [--gcp-length N]',
+  '  epcis dl translate|validate|schemes [--help]',
   '  epcis dte wrap|verify|secret|mask|prove [--help]',
-  '  epcis contracts lotCooccurrence|identifierRetirementChain|queryWindowDisclosure|sensorTraceAnomaly|lineageLeadTime|conformanceSuite|validationReceipt|verifyReceipt|withdrawalImpact|blastRadius|weightedBlastRadius|judgmentProfile|judgmentStaleness|evidenceCoverage|tableReport|signArtifact|verifyArtifact|transparencyLog|transparencyReceipt|transparencyConsistency|verifyTransparency|convertUnit|auditUnit|statusBasis',
+  '  epcis contracts --help    recall scope, judgments, receipts, signatures, units and analysis',
   '  epcis capture --file document.json [--policy rollback|proceed] [--cbv compliant|compatible] DB',
   '  epcis serve [--port 0] [--cbv compliant|compatible] DB',
   'DB = --db postgresql://user@127.0.0.1:port/database --plant ID [--pg-bin directory]',
@@ -122,11 +122,12 @@ function output(value) {
 
 async function run(argv) {
   if (argv[0] === 'cbv') return require('./cbv/cli.cjs').run(argv.slice(1));
-  if (!argv.length || argv.includes('--help') || argv.includes('-h')) return console.log(HELP);
   const [command, ...args] = argv;
   if (['dl', 'fold', 'dte', 'contracts'].includes(command)) {
-    return require('./extras.cjs').runExtra(command, args);
+    const text = help(command, args);
+    return text === null ? require('./extras.cjs').runExtra(command, args) : console.log(text);
   }
+  if (!argv.length || argv.includes('--help') || argv.includes('-h')) return console.log(HELP);
   const { opts, files } = options(command, args);
   if (command === 'demo') {
     if (!opts.out) return output(example());
@@ -224,11 +225,8 @@ async function run(argv) {
       });
     }
     output(result);
-    if (result.reviewRequired) {
-      const reasons = [...new Set(result.alerts.map(a => a.reason))];
-      console.error('epcis: review required — ' + reasons.length + ' reason(s): ' + reasons.join(', '));
-      if (opts['fail-on-review']) process.exitCode = 2;
-    }
+    reviewLine(result);
+    if (result.reviewRequired && opts['fail-on-review']) process.exitCode = 2;
     return undefined;
   }
   const result = { profile: 'pg-traceability/epcis/2.0', valid: true, documents: docs.length,

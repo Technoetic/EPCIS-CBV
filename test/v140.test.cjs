@@ -37,6 +37,8 @@ const {
 } = require('../kits/full/epcis/sensor-focus.cjs');
 const { sensorTraceAnomaly } = require('../kits/full/epcis/contracts.cjs');
 const { statusBasis, BASIS_LADDER } = require('../kits/full/epcis/basis.cjs');
+const { history } = require('../kits/full/epcis/history.cjs');
+const { trace } = require('../kits/full/epcis/trace.cjs');
 const { tableReport } = require('../kits/full/epcis/evidence.cjs');
 const bench = require('../scripts/benchmark-sensor.cjs');
 
@@ -609,6 +611,20 @@ test('statusBasis decomposes direct, transformation, container-inferred and retr
   assert.equal(byId[sRetracted].strongestBasis, 'error-retracted');
   assert.equal(byId[sRetracted].retractedOnly, true);
   assert.ok(basis.retractedEntities.includes(sRetracted));
+
+  // A person is asked for with a reason, as everywhere else. A state that comes from the pallet is only said.
+  assert.equal(basis.reviewRequired, true);
+  assert.deepEqual(basis.alerts, [{ reason: 'ONLY_RETRACTED_EVIDENCE', count: 1, examples: [sRetracted] }]);
+  const kept = statusBasis([d], { root: lot('M1'), includeRetracted: false });
+  assert.equal(kept.reviewRequired, false);
+  assert.deepEqual(kept.alerts, []);
+  assert.deepEqual(kept.notices.find(n => n.reason === 'STATE_WITHOUT_DIRECT_SCAN').examples, [sInferred]);
+  const seen = trace(history([r7]), R7_ROOT), seenBasis = statusBasis([r7], { root: R7_ROOT });
+  assert.equal(seen.reviewRequired, false);
+  assert.equal(seenBasis.reviewRequired, false);
+  const typo = statusBasis([r7], { root: R7_ROOT.replace(/R7$/, 'R8') });
+  assert.equal(typo.alerts[0].reason, 'ROOT_NOT_OBSERVED');
+  assert.equal(typo.reviewRequired, true);
 
   // CLI invocation
   const f = path.join(dir, 'basis.json');
