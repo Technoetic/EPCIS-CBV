@@ -43,7 +43,7 @@ node scripts/epcis.cjs trace --file kits/full/examples/epcis/r7.json --root http
 | `reason` | 무슨 일인가 | 확인할 것 |
 |---|---|---|
 | `ROOT_NOT_OBSERVED` | 찾는 번호가 문서에 없습니다. 비슷한 번호가 있으면 세 개까지 함께 보여 줍니다. | 번호의 철자, 빠진 파일 |
-| `NO_KNOWN_CONTENTS` | 스캔한 팔레트나 상자에 무엇이 들었는지 기록이 없습니다. | 포장 기록 |
+| `NO_KNOWN_CONTENTS` | 스캔한 팔레트나 상자에 무엇이 들었는지 기록이 없습니다. 상자 단위 품목(GTIN 첫 자리 1~8)을 수량으로만 적은 것도 해당합니다. 속에 든 품목이나 로트 번호가 대상 제품과 같으면 `candidates`에 나옵니다. | 포장 기록 |
 | `UNKNOWN_INPUT_CONTENTS` | 용기째 공정에 넣었는데 용기의 내용물을 모릅니다. | 포장 기록, 투입 로트 |
 | `PREPARED_NOT_SHIPPED` | 상차나 출하 대기 기록은 있는데 출하 기록이 없습니다. | 출하 도크의 기록 |
 | `UNKNOWN_BUSINESS_STEP` | 표준에 없는 업무 단계가 대상 제품에 있습니다. 출하를 뜻할 수도 있습니다. | 그 값을 만든 시스템의 담당자 |
@@ -51,15 +51,21 @@ node scripts/epcis.cjs trace --file kits/full/examples/epcis/r7.json --root http
 | `POSSIBLE_SHIPMENT` | 운송 중이라는 표시는 있는데 출하 기록이 없습니다. | 출하 도크의 기록 |
 | `PACKED_AFTER_LEAVING` | 상자가 나간 뒤에 포장 기록이 적혔습니다. | 스캐너의 시계, 포장 순서 |
 | `OBSERVED_NOT_PACKED` | 상자 안에서 봤지만 넣은 기록이 없습니다. | 포장 기록 |
-| `LOT_SHIPMENT_MAY_INCLUDE_SERIAL` | 대상 제품의 로트가 수량으로만 출하됐습니다. | 출하 명세의 일련번호 |
+| `LOT_SHIPMENT_MAY_INCLUDE_SERIAL` | 대상 제품의 로트가 수량으로만 출하됐습니다. 대상 일련번호의 로트를 모르는데, 같은 품목이면서 생산 기록이 없는 로트가 출하된 때도 나옵니다. | 출하 명세의 일련번호, 일련번호의 로트 |
+| `LOT_RECEIPT_MAY_INCLUDE_SERIAL`, `LOT_INPUT_MAY_INCLUDE_SERIAL` | 위와 같은 로트가 수량으로만 도착했거나 공정에 투입됐습니다. | 입고 명세, 투입한 일련번호 |
 | `CLASS_SHIPMENT_WITHOUT_LOT` | 로트 번호 없이 품목으로만 출하했습니다. | 출하 명세의 로트 번호 |
-| `LOT_MAY_BE_COUNTED_TWICE` | 같은 로트의 같은 수량이 두 단계에 있습니다. 한 번 나간 것을 두 번 적었을 수 있습니다. | 출하 명세의 건수 |
-| `LOT_LEFT_MORE_THAN_MADE` | 만든 수량보다 많이 나갔습니다. | 생산 수량, 중복된 출하 |
+| `CLASS_WITHOUT_LOT` | 대상 제품은 품목으로만 적혀 있는데 같은 품목의 로트나 일련번호(`other`)가 나갔거나 도착했거나 쓰였습니다. 같은 물건인지 알 수 없습니다. | 빠진 로트 번호 |
+| `LOT_MAY_BE_COUNTED_TWICE` | 같은 로트의 같은 수량이 두 단계, 두 종류의 기록(도크 스캔과 출하 명세), 또는 나간 용기의 내용물과 따로 적은 수량에 있습니다. 한 번 나간 것을 두 번 적었을 수 있습니다. | 출하 명세의 건수 |
+| `LOT_LEFT_MORE_THAN_MADE` | 만든 수량보다 많이 나갔습니다. 돌아온 것은 다시 나갈 수 있고, 나간 것을 다른 공장이 쓴 것은 두 번 세지 않습니다. `eventID`는 수량이 처음 모자란 기록입니다. | 생산 수량, 중복된 출하 |
+| `GONE_BEFORE_SCAN` | 이미 쓰였거나 폐기된 물건이 문서에서는 스캔한 용기 안에 남아 있습니다. | 용기에서 꺼낸 기록 |
+| `USED_LOT_MAY_REMAIN` | 용기에 담은 로트를 쓴 기록이 있는데, 그 용기에서 꺼낸 것인지 남은 양이 얼마인지 모릅니다. 만든 수량이 쓴 것과 남은 것을 모두 채우면 `notices`에 나옵니다. | 용기에서 꺼낸 기록, 입고 수량 |
 | `UNKNOWN_RECORD_TIME` | 저장 시각을 모르는 기록이 기준 시각 조회에 걸렸습니다. | 저장소의 수신 시각 |
 | `PACKING_PARENT_CONFLICT` | 한 제품이 동시에 두 곳에 포장돼 있습니다. `--single-parent`를 주면 경고이고, 주지 않으면 `notices`에 나옵니다. | 해체 기록 누락 |
 | `REVIEW_VOID_SHIPPING` | 출하 취소가 어느 출하를 취소하는지 확실하지 않습니다. | 취소 기록의 대상 목록 |
 
 로트를 수량으로 관리한다면 `counts.shipped`(일련번호가 있는 제품 수)만 보지 말고 `counts.shippedLots`와 `lots`의 수량을 함께 보세요. `notLeft`는 만들었지만 나간 기록이 없는 대상입니다.
+
+`notices`의 `LOT_COUNTED_AT_EACH_SCAN`은 `lots`의 수량이 스캔할 때마다 더해졌다는 뜻입니다. 물류센터에서 받아 다시 포장해 보낸 100개는 나간 수량이 200개로 나옵니다. `arrivals`가 `true`이면 도착한 수량이 그렇습니다.
 
 경고 없이 지나가는 경우도 있습니다. 로트를 수량으로만 적었다면 상차 8개와 출하 8개를 같은 물건으로 봅니다. 상차한 8개가 기록 없이 나가고 다른 8개가 나중에 출하됐어도 문서에는 똑같이 적히므로 구별할 수 없습니다.
 
@@ -68,12 +74,12 @@ node scripts/epcis.cjs trace --file kits/full/examples/epcis/r7.json --root http
 | `reason` | 무슨 일인가 | 확인할 것 |
 |---|---|---|
 | `ROOT_NOT_OBSERVED` | 찾는 번호가 문서에 없습니다. 비슷한 번호를 세 개까지 보여 줍니다. | 번호의 철자, 빠진 파일 |
-| `NO_KNOWN_CONTENTS` | 대상이거나 영향받은 용기에 무엇이 들었는지 기록이 없습니다. | 포장 기록 |
+| `NO_KNOWN_CONTENTS` | 대상이거나 영향받은 용기에 무엇이 들었는지 기록이 없습니다. 영향받은 품목이 들었을 상자를 수량으로만 적은 것도 해당하며, 그 품목은 `candidates`에 나옵니다. | 포장 기록 |
 | `UNKNOWN_INPUT_CONTENTS` | 용기째 공정에 넣었는데 내용물을 모릅니다. 영향받은 물건이 함께 들어갔을 수 있습니다. | 포장 기록, 투입 로트 |
 | `CONTENTS_USED_TWICE` | 채운 기록 없이 용기를 다시 써서, 일련번호 하나가 두 번 투입된 것으로 나옵니다. | 두 번째 투입 전의 포장 기록 |
 | `PACKING_NOT_RECORDED` | 용기에서 꺼냈거나 본 기록은 있는데 넣은 기록이 없습니다. | 빠진 포장 기록 |
-| `LOT_MAY_INCLUDE_SERIAL` | 영향받은 일련번호의 로트를 수량으로만 쓰거나 포장했습니다. | 그 수량에 든 일련번호 |
-| `CLASS_WITHOUT_LOT` | 같은 품목이 어디서는 로트 번호가 있고 어디서는 없습니다. | 빠진 로트 번호 |
+| `LOT_MAY_INCLUDE_SERIAL` | 영향받은 일련번호의 로트를 수량으로만 쓰거나 포장했습니다. 일련번호의 로트를 모르면 같은 품목이면서 생산 기록이 없는 로트도 나옵니다. | 그 수량에 든 일련번호, 일련번호의 로트 |
+| `CLASS_WITHOUT_LOT` | 같은 품목이 어디서는 로트 번호가 있고 어디서는 없습니다. 다른 원료로 만든 기록이 있는 로트와 일련번호는 빼고 봅니다. | 빠진 로트 번호 |
 | `UNREADABLE_IDENTIFIER` | 대상과 이어진 번호가 GS1 번호처럼 보이지만 읽을 수 없습니다. | 자릿수, 검증 숫자 |
 | `TRUNCATED` | `--budget`에서 잘렸습니다. 몇 개가 빠졌는지와 필요한 값이 함께 나옵니다. | 안내에 나온 값으로 다시 실행 |
 
