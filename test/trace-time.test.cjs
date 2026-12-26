@@ -130,6 +130,13 @@ test('a container shows what was in it until it was unpacked at that moment, and
   const leave = [...start, unpack('3', CRATE), scan('3', 'shipping', [CRATE])];
   const out = run(leave);
   assert.deepEqual([out.shipped, out.alerts], [[], [{ eventID: leave[3].eventID, reason: 'ORDER_AT_SAME_TIME_UNKNOWN', ids: [unit(1)] }]]);
+  // Delivered within one minute, or by a system that keeps the day only. The crate was in use before.
+  const used = [make('1', [some(PART)], [unit(8)]), pack('2', CRATE, [unit(8)]), unpack('3', CRATE)];
+  const oneDay = [...used, make('4', [some(RAW)], [unit(1)]), pack('5', CRATE, [unit(1)]), scan('5', 'shipping', [CRATE]), scan('5', 'receiving', [CRATE])];
+  assert.deepEqual(alerts(run([...oneDay, unpack('5', CRATE, [unit(1)])])), ['ORDER_AT_SAME_TIME_UNKNOWN']);
+  const emptied = run([...oneDay, unpack('5', CRATE)]);
+  assert.deepEqual([emptied.shipped, alerts(emptied).includes('ORDER_AT_SAME_TIME_UNKNOWN')], [[unit(1)], true]);
+  assert.deepEqual([run([...oneDay, unpack('5:01', CRATE)]).shipped, alerts(run([...oneDay, unpack('5:01', CRATE)]))], [[unit(1)], []]);
   // Quiet: a minute later it is empty, and goods that are seen leaving answer the question.
   assert.deepEqual(alerts(run([...start, unpack('3', CRATE), scan('3:01', 'shipping', [CRATE])])), []);
   assert.deepEqual(alerts(run([...leave, scan('5', 'shipping', [unit(1)])])), []);

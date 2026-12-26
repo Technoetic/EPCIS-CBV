@@ -374,9 +374,10 @@ function trace(h, root, at, options = {}) {
 
   // What is in sight when these things are scanned: themselves and, through any
   // depth, what was packed in them or attached to them at that moment. An
-  // arriving container shows what was in it until then. A packing event puts
-  // the amounts that it names into a container itself.
-  function look(items, amounts, time, { arriving = false, packs = false } = {}) {
+  // arriving container shows what was in it until then, and `either` all that
+  // was in it before or after what happened at that very moment. A packing event
+  // puts the amounts that it names into a container itself.
+  function look(items, amounts, time, { arriving = false, either = false, packs = false } = {}) {
     const observed = new Set(items), inferred = new Map(), lots = [], early = new Set(), counted = new Set(), loadOf = new Map();
     const nested = new Set(), vague = new Set();
     const hit = id => {
@@ -394,7 +395,8 @@ function trace(h, root, at, options = {}) {
       const from = new Map([[container, null]]), queue = [container];
       const route = id => { const path = []; for (let m = from.get(id); m; m = from.get(m.container)) path.unshift(m); return path; };
       for (const holder of queue) {
-        const inside = (reading.inside.get(holder) || []).filter(m => (arriving ? wasInside(reading, m, time) : present(m, time)))
+        const inside = (reading.inside.get(holder) || []).filter(m => (either ? m.from <= time && (m.to === null || m.to >= time)
+          : arriving ? wasInside(reading, m, time) : present(m, time)))
           .sort((a, b) => compareText(a.member, b.member));
         for (const m of inside) {
           if (!m.serial) {
@@ -402,7 +404,7 @@ function trace(h, root, at, options = {}) {
             counted.add(m);
             if (!hit(m.member)) { if (!affected(m.member)) vague.add(m.member); continue; }
             const path = route(holder), adds = m.amounts.filter(x => x.time <= time).map(x => x.eventID);
-            lots.push({ ...amountOf(m.member, quantityAt(m, time, arriving), m.uom), inferred: true, container,
+            lots.push({ ...amountOf(m.member, quantityAt(m, time, arriving || either), m.uom), inferred: true, container,
               packingEvents: [...path.map(x => x.addedBy), ...new Set(adds)],
               ...([...path, m].some(x => x.kind === 'attached') ? { kind: 'attached' } : {}) });
             loadOf.set(lots.at(-1), m);
@@ -601,7 +603,7 @@ function trace(h, root, at, options = {}) {
     }
     // Taken out at the very moment at which the container may have left.
     if (!arriving && taken.has(time) && (leaving || (['ObjectEvent', 'TransactionEvent'].includes(type) &&
-      (kind === null || !standard || BEFORE_LEAVING.has(kind) || sign(ev, kind))))) unsure.push({ eventID, time, view, was: look(items, amounts, time, { arriving: true }) });
+      (kind === null || !standard || BEFORE_LEAVING.has(kind) || sign(ev, kind))))) unsure.push({ eventID, time, view, was: look(items, amounts, time, { either: true }) });
     if (!leaving && !arriving) continue;
     // A process has two sides, and taking goods out of an order says that they
     // did not go with it. Neither can be read as a movement of what it names.
