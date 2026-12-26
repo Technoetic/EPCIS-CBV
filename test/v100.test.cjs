@@ -87,13 +87,15 @@ test('blast radius from a lot labels every downstream unit estimated', () => {
   assert.deepEqual(blastRadius([r7], { root }), result);
 });
 
-test('blast radius from a serial keeps exact tiers through aggregation', () => {
+test('blast radius from a serial names its container without calling it exact', () => {
   const result = blastRadius([r7], { root: serial });
   assert.equal(result.rootKind, 'serial');
   assert.ok(result.counts.affected > 0);
   const parent = result.affected.find(x => x.via === 'aggregation');
   assert.ok(parent, 'expected an aggregation hop');
-  assert.equal(parent.tier, 'exact');
+  // The container is affected for what it held, not made from the serial.
+  assert.equal(parent.relation, 'container');
+  assert.equal(parent.tier, 'estimated');
 });
 
 test('census exclusion removes synthetic identifiers before traversal', () => {
@@ -120,7 +122,7 @@ test('blast radius runs through the CLI with exclude and budget', () => {
     fs.writeFileSync(input, JSON.stringify(r7));
     const result = cli('contracts', 'blastRadius', '--file', input,
       '--root', root, '--budget', '2', '--exclude', serial);
-    assert.equal(result.schema, 'epcis/blast-radius/1.0');
+    assert.equal(result.schema, 'epcis/blast-radius/2.0');
     assert.equal(result.counts.censusExcluded, 1);
     assert.ok(result.counts.affected <= 2);
   } finally {

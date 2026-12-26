@@ -2,7 +2,7 @@
 
 const path = require('node:path');
 const { check, ProfileError } = require('./profile.cjs');
-const { readJSON, readReceipt, receiptText } = require('./input.cjs');
+const { readJSON, readReceipt, receiptText, reviewLine } = require('./input.cjs');
 const { history } = require('./history.cjs');
 const { foldState } = require('./fold.cjs');
 const { compile, queryDocument } = require('./query.cjs');
@@ -32,7 +32,16 @@ function output(value) {
   console.log(JSON.stringify(value, null, 2));
 }
 
+// A report that can miss something: one line on stderr, and exit 2 if asked.
+function outputReview(report, opts) {
+  output(report);
+  reviewLine(report);
+  if (report.reviewRequired && opts['fail-on-review']) process.exitCode = 2;
+}
+
 function readFiles(files, min = 1, max = 16) {
+  check(!Array.isArray(files) || max === 1 || files.length <= max, 'file', files?.length + ' documents, this tool reads up to ' + max +
+    ' at once. Merge small ones (up to 1,000 events each) or leave out what is outside the time window or the lot in question', 'TooLarge');
   check(Array.isArray(files) && files.length >= min && files.length <= max, 'file',
     min === max ? `supply exactly ${min} document` : `supply ${min}..${max} documents`, 'InvalidInput');
   return files.map(file => ({ file, doc: readJSON(file) }));
@@ -488,50 +497,50 @@ function runContracts(args) {
   }
   if (name === 'blastRadius') {
     const { opts, reps } = parseArgs(rest, {
-      values: ['file', 'root', 'budget', 'exclude'], bools: ['json'], repeat: ['file', 'exclude'],
+      values: ['file', 'root', 'budget', 'exclude'], bools: ['json', 'fail-on-review'], repeat: ['file', 'exclude'],
     });
     check(opts.root, 'root', 'supply --root <URI>', 'InvalidInput');
     const docs = readFiles(reps.file || []).map(x => x.doc);
     const budget = numberOpt(opts, 'budget');
-    output(blastRadius(docs, { root: opts.root,
+    outputReview(blastRadius(docs, { root: opts.root,
       ...(budget !== undefined ? { budget } : {}),
-      ...(reps.exclude?.length ? { exclude: reps.exclude } : {}) }));
+      ...(reps.exclude?.length ? { exclude: reps.exclude } : {}) }), opts);
     return;
   }
   if (name === 'weightedBlastRadius') {
     const { opts, reps } = parseArgs(rest, {
       values: ['file', 'root', 'budget', 'exclude', 'tolerance', 'max-depth'],
-      bools: ['json', 'convert-units'], repeat: ['file', 'exclude'],
+      bools: ['json', 'convert-units', 'fail-on-review'], repeat: ['file', 'exclude'],
     });
     check(opts.root, 'root', 'supply --root <URI>', 'InvalidInput');
     const docs = readFiles(reps.file || []).map(x => x.doc);
     const budget = numberOpt(opts, 'budget');
     const tolerance = numberOpt(opts, 'tolerance');
     const maxDepth = numberOpt(opts, 'max-depth');
-    output(weightedBlastRadius(docs, { root: opts.root,
+    outputReview(weightedBlastRadius(docs, { root: opts.root,
       ...(budget !== undefined ? { budget } : {}),
       ...(tolerance !== undefined ? { tolerance } : {}),
       ...(maxDepth !== undefined ? { maxDepth } : {}),
       ...(opts['convert-units'] ? { convertUnits: true } : {}),
-      ...(reps.exclude?.length ? { exclude: reps.exclude } : {}) }));
+      ...(reps.exclude?.length ? { exclude: reps.exclude } : {}) }), opts);
     return;
   }
   if (name === 'judgmentProfile') {
     const { opts, reps } = parseArgs(rest, {
       values: ['file', 'root', 'profile', 'profile-file', 'budget', 'exclude',
         'sign-key', 'verification-method', 'created', 'proof-purpose'],
-      bools: ['json'], repeat: ['file', 'exclude'],
+      bools: ['json', 'fail-on-review'], repeat: ['file', 'exclude'],
     });
     check(opts.root, 'root', 'supply --root <URI>', 'InvalidInput');
     check(!(opts.profile && opts['profile-file']), 'profile',
       'supply --profile or --profile-file, not both', 'InvalidInput');
     const docs = readFiles(reps.file || []).map(x => x.doc);
     const budget = numberOpt(opts, 'budget');
-    output(judge(docs, { root: opts.root,
+    outputReview(judge(docs, { root: opts.root,
       profile: opts['profile-file'] ? readJSON(opts['profile-file']) : opts.profile || 'baseline',
       ...(budget !== undefined ? { budget } : {}),
       ...(reps.exclude?.length ? { exclude: reps.exclude } : {}),
-      ...signingOptions(opts) }));
+      ...signingOptions(opts) }), opts);
     return;
   }
   if (name === 'judgmentStaleness') {

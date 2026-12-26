@@ -12,7 +12,8 @@
 //     an unsigned hash commitment, not a zk proof.
 //  3. SpannerCG-style blast radius: deterministic graph reachability with
 //     exact/estimated accuracy tiers, census exclusion and an output
-//     budget. No external graph service is involved.
+//     budget. No external graph service is involved. The code is in
+//     blast.cjs; the names stay exported here.
 //  4. Evidence tiers (v0.13.0, after the verification-layer discipline in
 //     axionMultiPhysics): every conformance case names what its expectation
 //     was checked against, so a reader can tell a standard clause from a
@@ -21,14 +22,13 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
-const { check, uri, ProfileError } = require('./profile.cjs');
+const { check, ProfileError } = require('./profile.cjs');
 const { review } = require('./cbv/review.cjs');
-const { history } = require('./history.cjs');
+const { blastRadius, identifierKind } = require('./blast.cjs');
 const { canonicalJson, maskEvents } = require('./dte.cjs');
 const { signDataIntegrity, verifyDataIntegrity, loadPublicKey, SIGNING_LIMITS } = require('./signing.cjs');
 
 const sha256Hex = text => createHash('sha256').update(text).digest('hex');
-const compareText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
 // ---------------------------------------------------------------------------
 // 1. Conformance suite
@@ -558,103 +558,6 @@ function verifyReceipt(input, overrides = {}, options = {}) {
     claimedDigest: claimed.digest ?? null,
     currentDigest: expected.digest,
     limits: checks.signature === 'verified' ? SIGNED_RECEIPT_LIMITS : RECEIPT_LIMITS,
-  };
-}
-
-// ---------------------------------------------------------------------------
-// 3. Blast radius with accuracy tiers
-// ---------------------------------------------------------------------------
-
-function identifierKind(id) {
-  if (/^https:\/\/id\.gs1\.org\/01\/\d+\/(21|235)\//.test(id) ||
-      /^urn:epc:id:(sgtin|sscc|grai|giai):/i.test(id) ||
-      /^https:\/\/id\.gs1\.org\/(00|8004)\//.test(id)) return 'serial';
-  if (/^https:\/\/id\.gs1\.org\/01\/\d+\/10\//.test(id) ||
-      /^urn:epc:class:/i.test(id)) return 'lot';
-  return 'other';
-}
-
-function blastRadius(documents, options = {}) {
-  const root = options.root;
-  uri(root, 'root');
-  const budget = options.budget === undefined ? 1000 : options.budget;
-  check(Number.isSafeInteger(budget) && budget >= 1, 'budget', 'expected a positive integer output budget');
-  const exclude = options.exclude || [];
-  check(Array.isArray(exclude) && exclude.every(x => typeof x === 'string' && x),
-    'exclude', 'expected an array of identifier prefixes to exclude from the census');
-  const excluded = id => exclude.some(prefix => id.startsWith(prefix));
-  check(!excluded(root), 'root', 'the root identifier is excluded from the census');
-
-  const h = history(documents);
-  check(!h.unresolved.length, 'correctiveEventIDs',
-    'include the missing corrective events before computing a blast radius');
-
-  // Deterministic adjacency. An edge is exact only when both ends are
-  // serialised identifiers; any class/lot hop makes the path estimated.
-  const adjacency = new Map();
-  const censusExcluded = new Set();
-  function link(from, to, eventID, via) {
-    if (from === to) return;
-    for (const id of [from, to]) if (excluded(id)) censusExcluded.add(id);
-    if (excluded(from) || excluded(to)) return;
-    if (!adjacency.has(from)) adjacency.set(from, []);
-    adjacency.get(from).push({ to, eventID, via,
-      exact: identifierKind(from) === 'serial' && identifierKind(to) === 'serial' });
-  }
-  const serialsOf = (ev, key) => ev[key] || [];
-  const classesOf = (ev, key) => (ev[key] || []).map(q => q.epcClass);
-  for (const ev of h.effective) {
-    if (ev.type === 'TransformationEvent') {
-      const inputs = [...serialsOf(ev, 'inputEPCList'), ...classesOf(ev, 'inputQuantityList')];
-      const outputs = [...serialsOf(ev, 'outputEPCList'), ...classesOf(ev, 'outputQuantityList')];
-      for (const from of inputs) for (const to of outputs) link(from, to, ev.eventID, 'transformation');
-    } else if (ev.type === 'AggregationEvent' || ev.type === 'AssociationEvent') {
-      if (!ev.parentID || ev.action === 'OBSERVE') continue;
-      const children = [...serialsOf(ev, 'childEPCs'), ...classesOf(ev, 'childQuantityList')];
-      for (const child of children) {
-        link(ev.parentID, child, ev.eventID, 'aggregation');
-        link(child, ev.parentID, ev.eventID, 'aggregation');
-      }
-    }
-  }
-  for (const edges of adjacency.values()) {
-    edges.sort((a, b) => compareText(a.to, b.to) || compareText(a.eventID, b.eventID));
-  }
-
-  const rootKind = identifierKind(root);
-  const seen = new Map([[root, { id: root, depth: 0, tier: rootKind === 'serial' ? 'exact' : 'estimated',
-    via: null, eventID: null, from: null }]]);
-  const queue = [root];
-  let truncated = false;
-  for (let qi = 0; qi < queue.length; qi++) {
-    const from = queue[qi];
-    const here = seen.get(from);
-    for (const edge of adjacency.get(from) || []) {
-      if (seen.has(edge.to)) continue;
-      if (seen.size - 1 >= budget) { truncated = true; continue; }
-      seen.set(edge.to, { id: edge.to, depth: here.depth + 1,
-        tier: here.tier === 'exact' && edge.exact ? 'exact' : 'estimated',
-        via: edge.via, eventID: edge.eventID, from });
-      queue.push(edge.to);
-    }
-  }
-  const affected = [...seen.values()].filter(x => x.id !== root)
-    .sort((a, b) => a.depth - b.depth || compareText(a.id, b.id));
-  return {
-    schema: 'epcis/blast-radius/1.0',
-    root, rootKind,
-    counts: {
-      affected: affected.length,
-      exact: affected.filter(x => x.tier === 'exact').length,
-      estimated: affected.filter(x => x.tier === 'estimated').length,
-      censusExcluded: censusExcluded.size,
-    },
-    budget, truncated,
-    affected,
-    limits: [
-      'Exact means every hop joined serialised identifiers; estimated paths cross a lot/class boundary and name candidates, not confirmed units.',
-      'Reachability covers transformation and aggregation edges in the supplied documents only.',
-    ],
   };
 }
 

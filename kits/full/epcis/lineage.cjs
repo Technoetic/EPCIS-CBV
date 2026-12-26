@@ -1,17 +1,16 @@
 'use strict';
 
 // Opt-in quantity-weighted lineage and judgment profiles (v0.12.0). Nothing
-// here runs unless a caller asks: the default validate/trace/blastRadius
-// output stays byte-identical to v0.11.0.
+// here runs unless a caller asks.
 //
 // Two patterns, reimplemented locally:
 //  1. Quantity-weighted lineage: blast radius says what is reachable; this
 //     layer also says how much of each node the root can account for, when
-//     the documents carry quantities. A commingling transformation mixes
-//     its inputs, so an output inherits each input's share of the input
-//     quantity. Where a quantity or a whole supply tier is missing, the
-//     share is unknown and containment collapses to the whole population
-//     instead of pretending to a number.
+//     the documents carry quantities. A commingling process mixes its inputs,
+//     so an output inherits each input's share of the input quantity. Where a
+//     quantity or a whole supply tier is missing, the share is unknown and
+//     containment collapses to the whole population instead of pretending to
+//     a number.
 //  2. Judgment profiles: the choices behind a judgment (tolerance, masking,
 //     graph depth, sensor threshold) are declared as named profiles, the
 //     judgment records the profile, input and receipt digests, and a later
@@ -19,11 +18,11 @@
 //     complements withdrawalImpact, which searches by withdrawn rule; here
 //     the trigger is changed input or rules, not a withdrawn rule.
 
-const { check, object, uri } = require('./profile.cjs');
-const { history } = require('./history.cjs');
-const {
-  identifierKind, digestOf, validationReceipt, rulesetCommitment,
-} = require('./assurance.cjs');
+const { check, object } = require('./profile.cjs');
+const { keyOf } = require('./identity.cjs');
+const { things } = require('./joins.cjs');
+const { digestOf, validationReceipt, rulesetCommitment } = require('./assurance.cjs');
+const { identifierKind, reach, review, unknownInputs, count, aliases, entry } = require('./blast.cjs');
 const { signDataIntegrity, verifyDataIntegrity, loadPublicKey, SIGNING_LIMITS } = require('./signing.cjs');
 const {
   convertUnit, extensiveGroupForCodes, auditUnitCode,
@@ -31,6 +30,7 @@ const {
 
 const compareText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const round = x => Math.round(x * 1e12) / 1e12;
+const push = (map, key, value) => { if (!map.has(key)) map.set(key, []); map.get(key).push(value); };
 
 // ---------------------------------------------------------------------------
 // 1. Quantity-weighted lineage
@@ -39,15 +39,84 @@ const round = x => Math.round(x * 1e12) / 1e12;
 // A serialised EPC is one unit. A quantity entry carries its own amount and
 // unit; a missing unit means a plain count, a missing amount means the
 // share cannot be computed.
-function entries(serials, quantities) {
-  const out = (serials || []).map(id => ({ id, quantity: 1, uom: null }));
-  for (const q of quantities || []) {
-    out.push({ id: q.epcClass,
-      quantity: typeof q.quantity === 'number' && Number.isFinite(q.quantity) && q.quantity > 0
-        ? q.quantity : null,
-      uom: typeof q.uom === 'string' && q.uom ? q.uom : null });
+const amount = q => (typeof q === 'number' && Number.isFinite(q) && q > 0 ? q : null);
+
+/**
+ * What a process took in, as amounts. Goods that went in inside a container
+ * count with their own amounts, and the container itself carries none. Parts
+ * that are fitted to an input are inside it: their amount is part of it.
+ *
+ * entries [{ key, quantity, uom, eventID, inside }] inside names the containers
+ * parts   keys that went in as part of a listed product
+ * open    whether a container went in with nothing known to be inside it
+ */
+function intake(p, reusable, unknown) {
+  const entries = [], parts = new Set(), serials = new Map(), loads = new Map(), containers = [];
+  const inner = new Map(); // event and container -> what was directly in it
+  for (const x of p.contents) push(inner, x.eventID + ' ' + x.membership.container, x);
+  function add(x, inside) {
+    const known = x.serial ? serials.get(x.key) : loads.get(x.membership);
+    if (known) {
+      // Listed by itself and in its container, or in two events of one process.
+      known.inside.push(...inside);
+      if (!x.serial && known.quantity !== amount(x.quantity)) known.quantity = null;
+      return;
+    }
+    const row = { key: x.key, quantity: amount(x.quantity), uom: x.uom || null, eventID: x.eventID, inside: [...inside] };
+    // A lot that is listed by itself and also lies in a container that went in:
+    // the same amount is the same goods, anything else is not known.
+    const listed = !x.serial && x.membership && entries.find(e => e.key === x.key && !e.inside.length);
+    if (listed && listed.quantity !== null && listed.quantity === row.quantity && listed.uom === row.uom) { listed.inside = row.inside; return; }
+    if (listed) row.quantity = null;
+    if (x.serial) serials.set(x.key, row);
+    else if (x.membership) loads.set(x.membership, row);
+    entries.push(row);
   }
-  return out;
+  function unpack(x, inside, fitted) {
+    for (const c of inner.get(x.eventID + ' ' + x.key) || []) {
+      const attached = fitted || c.membership.kind === 'attached';
+      if (attached) parts.add(c.key);
+      else if (!reusable(c.key)) add(c, [...inside, x.key]);
+      // Whatever is fitted to a product, or lies in one, is part of it.
+      if (c.serial) unpack(c, [...inside, x.key], attached || !reusable(c.key));
+    }
+  }
+  for (const x of p.inputs) { if (reusable(x.key)) containers.push(x); else add(x, []); }
+  for (const x of p.inputs) if (!reusable(x.key)) unpack(x, [], true);
+  for (const x of containers) unpack(x, [], false);
+  for (const e of entries) parts.delete(e.key);
+  return { entries, parts, open: unknown.has(p), containers: containers.map(x => x.key) };
+}
+
+// Audit any deprecated/deleted Rec 20 units and normalize same-measurement
+// extensive non-affine units (e.g. KGM/GRM/TNE/LBR -> KGM, LTR/MLT -> MTQ).
+function convertProcess(inputs, outputs, unitConversions, deprecatedUnits) {
+  for (const [role, list] of [['input', inputs], ['output', outputs]]) {
+    for (const item of list) {
+      if (!item.uom) continue;
+      const audited = auditUnitCode(item.uom);
+      if (audited.status === 'deprecated' || audited.status === 'marked-for-deletion') {
+        deprecatedUnits.push({ eventID: item.eventID, id: item.key, role, uom: item.uom, status: audited.status });
+      }
+    }
+  }
+  const normalizeList = (list, role, group) => list.map(item => {
+    if (!item.uom || item.quantity === null || item.uom === group.siCode) return item;
+    const res = convertUnit(item.quantity, item.uom, group.siCode, {
+      measurement: group.measurement, allowAffine: false,
+    });
+    unitConversions.push({
+      eventID: item.eventID, id: item.key, role,
+      fromUom: item.uom, toUom: group.siCode,
+      originalQuantity: item.quantity, convertedQuantity: round(res.value),
+      dimension: group.dimension, measurement: group.measurement,
+    });
+    return { ...item, quantity: res.value, uom: group.siCode };
+  });
+  const groupOf = list => (list.length && list.every(e => e.uom !== null) ? extensiveGroupForCodes(list.map(e => e.uom)) : null);
+  const both = inputs.length && outputs.length ? groupOf([...inputs, ...outputs]) : null;
+  const inGroup = both || groupOf(inputs), outGroup = both || groupOf(outputs);
+  return [inGroup ? normalizeList(inputs, 'input', inGroup) : inputs, outGroup ? normalizeList(outputs, 'output', outGroup) : outputs];
 }
 
 function totalsByUom(list) {
@@ -62,259 +131,214 @@ function totalsByUom(list) {
   return totals;
 }
 
-const LINEAGE_CALCULATION = 'transformation-only/1';
+// 2: shares and balances per process instead of per event, contents of
+// containers as inputs, and supply gaps that spread over every path.
+const LINEAGE_CALCULATION = 'process-lineage/2';
+
+/**
+ * The root's share in every material thing: { low, unknown }. The true share
+ * is low when unknown is false, and anything from low to 1 otherwise.
+ */
+function sharesOf(r, flows) {
+  const { root, material, opened, J, excluded } = r;
+  const share = new Map([[root, { low: 1, unknown: false }]]);
+  const rootLot = J.lots.get(root) || new Map();
+  for (const key of rootLot.keys()) if (material.has(key)) share.set(key, { low: 1, unknown: false });
+  const producers = new Map();
+  for (const f of flows.values()) for (const out of f.outputs) if (material.has(out.key)) push(producers, out.key, { f, out });
+  const lotsOf = key => [...(J.lotOf.get(key) || [])].filter(lot => material.has(lot));
+
+  const none = { low: 0, unknown: false };
+  const sourceOf = key => (share.get(key) || (material.has(key) ? { low: 0, unknown: true } : none));
+  // An input that was excluded from the census can still have carried the root.
+  const dropped = key => excluded(key) && (rootLot.has(key) || [...opened].some(p => p.outputs.some(x => x.key === key)));
+
+  function into(f) {
+    if (!opened.has(f.p)) return none;
+    if (f.into) return f.into;
+    let low = 0, unknown = f.total === null;
+    for (const e of f.entries) {
+      // What lay in the root container is the root's own load. What lay in any
+      // other affected container has a share that the documents do not state.
+      const s = e.inside.includes(root) ? { low: 1, unknown: false } : sourceOf(e.key);
+      if (s.unknown || dropped(e.key) || (s === none && e.inside.some(key => material.has(key)))) unknown = true;
+      if (f.total !== null) low += s.low * (e.quantity / f.total);
+    }
+    if ([...f.parts].some(key => material.has(key) || dropped(key))) unknown = true;
+    return { low: Math.min(1, low), unknown };
+  }
+  function outOf(key) {
+    const from = producers.get(key);
+    if (!from) {
+      const list = lotsOf(key).map(sourceOf);
+      const low = Math.min(...list.map(s => s.low));
+      return { low, unknown: list.some(s => s.unknown || s.low !== low) };
+    }
+    const parts = new Map();
+    for (const { f, out } of from) parts.set(f, [...(parts.get(f) || []), out]);
+    const list = [...parts].map(([f, outs]) => ({ ...into(f), outs }));
+    const low = Math.min(...list.map(s => s.low)), unknown = list.some(s => s.unknown);
+    if (list.every(s => Math.abs(s.low - low) < 1e-12)) return { low, unknown };
+    // A lot that several processes made is a mixture of what each one put in.
+    const outs = list.flatMap(s => s.outs), units = new Set(outs.map(x => x.uom));
+    if (identifierKind(key) === 'serial' || units.size !== 1 || outs.some(x => x.quantity === null)) return { low, unknown: true };
+    const total = outs.reduce((n, x) => n + x.quantity, 0);
+    return { low: list.reduce((n, s) => n + s.low * (s.outs.reduce((m, x) => m + x.quantity, 0) / total), 0), unknown };
+  }
+
+  // Inputs before outputs. What is left over takes part in a rework cycle or
+  // comes after one: a lower bound is all that can be said about it.
+  const waiting = new Map(), next = new Map(), ready = [];
+  const need = (node, sources) => {
+    const list = [...new Set(sources)].filter(x => !share.has(x));
+    waiting.set(node, list.length);
+    for (const x of list) push(next, x, node);
+    if (!list.length) ready.push(node);
+  };
+  for (const key of material.keys()) {
+    if (share.has(key)) continue;
+    const from = (producers.get(key) || []).filter(x => opened.has(x.f.p)).map(x => x.f);
+    need(key, from.length ? from : lotsOf(key));
+  }
+  for (const p of opened) {
+    const f = flows.get(p);
+    need(f, [...f.entries.map(e => e.key), ...f.parts, ...f.containers].filter(key => material.has(key)));
+  }
+  for (const node of ready) {
+    if (typeof node === 'string') share.set(node, outOf(node));
+    else node.into = into(node);
+    for (const x of next.get(node) || []) {
+      waiting.set(x, waiting.get(x) - 1);
+      if (!waiting.get(x)) ready.push(x);
+    }
+  }
+  const rest = [...material.keys()].filter(key => !share.has(key));
+  for (const key of rest) share.set(key, { low: 0, unknown: true });
+  // Every round gives a valid lower bound, so it is safe to stop early.
+  for (let pass = 0, changed = true; changed && pass < 50; pass++) {
+    changed = false;
+    for (const key of rest) {
+      const { low } = outOf(key);
+      if (low > share.get(key).low + 1e-12) changed = true;
+      share.set(key, { low: Math.max(low, share.get(key).low), unknown: true });
+    }
+  }
+  return share;
+}
 
 function weightedBlastRadius(documents, options = {}) {
-  const root = options.root;
-  uri(root, 'root');
-  const budget = options.budget === undefined ? 1000 : options.budget;
-  check(Number.isSafeInteger(budget) && budget >= 1, 'budget', 'expected a positive integer output budget');
   const tolerance = options.tolerance === undefined ? 0 : options.tolerance;
   check(typeof tolerance === 'number' && Number.isFinite(tolerance) && tolerance >= 0 && tolerance <= 1,
     'tolerance', 'expected a relative tolerance between 0 and 1');
   const maxDepth = options.maxDepth === undefined ? null : options.maxDepth;
   check(maxDepth === null || (Number.isSafeInteger(maxDepth) && maxDepth >= 1),
     'maxDepth', 'expected a positive integer graph depth or none');
-  const exclude = options.exclude || [];
-  check(Array.isArray(exclude) && exclude.every(x => typeof x === 'string' && x),
-    'exclude', 'expected an array of identifier prefixes to exclude from the census');
   const convertUnits = options.convertUnits === true;
-  const excluded = id => exclude.some(prefix => id.startsWith(prefix));
-  check(!excluded(root), 'root', 'the root identifier is excluded from the census');
-
-  const h = history(documents);
-  check(!h.unresolved.length, 'correctiveEventIDs',
-    'include the missing corrective events before computing a weighted lineage');
+  const r = reach(documents, { ...options, maxDepth }, 'weighted lineage');
+  const { h, J, root, material, excluded, reusable } = r;
 
   // Captured identifiers are seen somewhere other than as a transformation
   // input: produced, observed, packed or counted. A transformation input
   // that is never captured is a supply tier the documents do not cover.
   const captured = new Set();
-  const adjacency = new Map();
-  const censusExcluded = new Set();
-  const massBalance = [];
-  const commingling = [];
-  const uncapturedInputs = [];
-  const unitConversions = [];
-  const deprecatedUnits = [];
-  function link(from, to, eventID, via, coefficient) {
-    if (from === to) return;
-    for (const id of [from, to]) if (excluded(id)) censusExcluded.add(id);
-    if (excluded(from) || excluded(to)) return;
-    if (!adjacency.has(from)) adjacency.set(from, []);
-    adjacency.get(from).push({ to, eventID, via, coefficient,
-      exact: identifierKind(from) === 'serial' && identifierKind(to) === 'serial' });
-  }
-
+  for (const p of J.processes.values()) for (const x of p.outputs) captured.add(x.key);
   for (const ev of h.effective) {
-    if (ev.type === 'TransformationEvent') {
-      let inputs = entries(ev.inputEPCList, ev.inputQuantityList);
-      let outputs = entries(ev.outputEPCList, ev.outputQuantityList);
-      for (const o of outputs) captured.add(o.id);
-      if (convertUnits) {
-        // Audit any deprecated/deleted Rec 20 units and normalize same-measurement
-        // extensive non-affine units (e.g. KGM/GRM/TNE/LBR -> KGM, LTR/MLT -> MTQ).
-        for (const [role, list] of [['input', inputs], ['output', outputs]]) {
-          for (const item of list) {
-            if (!item.uom) continue;
-            const audited = auditUnitCode(item.uom);
-            if (audited.status === 'deprecated' || audited.status === 'marked-for-deletion') {
-              deprecatedUnits.push({ eventID: ev.eventID, id: item.id, role, uom: item.uom, status: audited.status });
-            }
-          }
-        }
-        const normalizeList = (list, role, group) => list.map(item => {
-          if (!item.uom || item.quantity === null || item.uom === group.siCode) return item;
-          const res = convertUnit(item.quantity, item.uom, group.siCode, {
-            measurement: group.measurement, allowAffine: false,
-          });
-          unitConversions.push({
-            eventID: ev.eventID, id: item.id, role,
-            fromUom: item.uom, toUom: group.siCode,
-            originalQuantity: item.quantity, convertedQuantity: round(res.value),
-            dimension: group.dimension, measurement: group.measurement,
-          });
-          return { ...item, quantity: res.value, uom: group.siCode };
-        });
-        const inUoms = inputs.map(e => e.uom).filter(Boolean);
-        const outUoms = outputs.map(e => e.uom).filter(Boolean);
-        const inHasPlain = inputs.some(e => e.uom === null);
-        const outHasPlain = outputs.some(e => e.uom === null);
-        const inGroup = !inHasPlain && inUoms.length > 0 ? extensiveGroupForCodes(inUoms) : null;
-        const outGroup = !outHasPlain && outUoms.length > 0 ? extensiveGroupForCodes(outUoms) : null;
-        const combinedGroup = !inHasPlain && !outHasPlain && inUoms.length > 0 && outUoms.length > 0
-          ? extensiveGroupForCodes([...inUoms, ...outUoms]) : null;
-        if (combinedGroup) {
-          inputs = normalizeList(inputs, 'input', combinedGroup);
-          outputs = normalizeList(outputs, 'output', combinedGroup);
-        } else {
-          if (inGroup) inputs = normalizeList(inputs, 'input', inGroup);
-          if (outGroup) outputs = normalizeList(outputs, 'output', outGroup);
-        }
-      }
-      const inTotals = totalsByUom(inputs);
-      const outTotals = totalsByUom(outputs);
-      const uoms = [...new Set([...inTotals.keys(), ...outTotals.keys()])].sort();
-      for (const key of uoms) {
-        const inn = inTotals.get(key), out = outTotals.get(key);
-        let status;
-        if (!inn || !out || inn.unknown || out.unknown) status = 'unknown';
-        else {
-          const scale = Math.max(inn.total, out.total);
-          status = scale === 0 || Math.abs(inn.total - out.total) <= tolerance * scale
-            ? 'balanced' : 'imbalanced';
-        }
-        massBalance.push({ eventID: ev.eventID, uom: key || null,
-          input: inn && !inn.unknown ? round(inn.total) : null,
-          output: out && !out.unknown ? round(out.total) : null, status });
-      }
-      if (inputs.length > 1) {
-        commingling.push({ eventID: ev.eventID,
-          inputs: inputs.map(e => e.id).sort(compareText),
-          outputs: outputs.map(e => e.id).sort(compareText) });
-      }
-      for (const input of inputs) {
-        const group = inTotals.get(input.uom || '');
-        // Homogeneous mixing: the output carries each input's share of the
-        // input quantity. Shares are only computed when every input is in
-        // one unit group; kilograms and plain counts are never converted,
-        // so a mixed-unit transformation leaves every share unknown.
-        const coefficient = inTotals.size !== 1 || input.quantity === null ||
-            group.unknown || group.total === 0
-          ? null : input.quantity / group.total;
-        for (const output of outputs) link(input.id, output.id, ev.eventID, 'transformation', coefficient);
-      }
-    } else if (ev.type === 'AggregationEvent' || ev.type === 'AssociationEvent') {
-      if (!ev.parentID || ev.action === 'OBSERVE') continue;
-      captured.add(ev.parentID);
-      const children = entries(ev.childEPCs, ev.childQuantityList);
-      for (const child of children) {
-        captured.add(child.id);
-        link(ev.parentID, child.id, ev.eventID, 'aggregation', null);
-        link(child.id, ev.parentID, ev.eventID, 'aggregation', null);
-      }
-    } else {
-      for (const e of entries(ev.epcList, ev.quantityList)) captured.add(e.id);
-      if (ev.parentID) captured.add(ev.parentID);
-    }
-  }
-  for (const ev of h.effective) {
-    if (ev.type !== 'TransformationEvent') continue;
-    for (const input of entries(ev.inputEPCList, ev.inputQuantityList)) {
-      if (!captured.has(input.id) && input.id !== root && !excluded(input.id)) {
-        uncapturedInputs.push({ eventID: ev.eventID, input: input.id });
-      }
-    }
-  }
-  for (const edges of adjacency.values()) {
-    edges.sort((a, b) => compareText(a.to, b.to) || compareText(a.eventID, b.eventID));
+    if (ev.type === 'TransformationEvent') continue;
+    if (ev.parentID) captured.add(keyOf(ev.parentID));
+    for (const role of ['epc', 'child']) for (const x of things(ev, role)) captured.add(x.key);
   }
 
-  // Reachability first, with the same budget discipline as blastRadius.
-  const rootKind = identifierKind(root);
-  const seen = new Map([[root, { id: root, depth: 0,
-    tier: rootKind === 'serial' ? 'exact' : 'estimated', via: null, eventID: null, from: null }]]);
-  const queue = [root];
-  let truncated = false;
-  for (let qi = 0; qi < queue.length; qi++) {
-    const from = queue[qi];
-    const here = seen.get(from);
-    if (maxDepth !== null && here.depth >= maxDepth) continue;
-    for (const edge of adjacency.get(from) || []) {
-      if (seen.has(edge.to)) continue;
-      if (seen.size - 1 >= budget) { truncated = true; continue; }
-      seen.set(edge.to, { id: edge.to, depth: here.depth + 1,
-        tier: here.tier === 'exact' && edge.exact ? 'exact' : 'estimated',
-        via: edge.via, eventID: edge.eventID, from });
-      queue.push(edge.to);
+  const flows = new Map(), massBalance = [], commingling = [], uncapturedInputs = [], unitConversions = [], deprecatedUnits = [];
+  const unknown = new Set(unknownInputs(r).map(x => x.p));
+  for (const p of J.processes.values()) {
+    const taken = intake(p, reusable, unknown);
+    const serials = new Set(), sealed = p.outputs.some(x => reusable(x.key));
+    let entries = taken.entries;
+    let outputs = p.outputs.filter(x => !reusable(x.key) && (!x.serial || (!serials.has(x.key) && serials.add(x.key))))
+      .map(x => ({ key: x.key, quantity: amount(x.quantity), uom: x.uom || null, eventID: x.eventID }));
+    if (convertUnits) [entries, outputs] = convertProcess(entries, outputs, unitConversions, deprecatedUnits);
+    const inTotals = totalsByUom(entries), outTotals = totalsByUom(outputs);
+    const which = { transformationID: p.transformationID, eventIDs: p.events.map(e => e.eventID) };
+    for (const key of [...new Set([...inTotals.keys(), ...outTotals.keys()])].sort()) {
+      const inn = inTotals.get(key), out = outTotals.get(key);
+      const inKnown = inn && !inn.unknown && !taken.open, outKnown = out && !out.unknown && !sealed;
+      // 0.1 and 0.2 make 0.3 here: a difference that small is binary rounding.
+      const scale = inKnown && outKnown ? Math.max(inn.total, out.total) : 0, slack = (tolerance + 1e-12) * scale;
+      massBalance.push({ ...which, uom: key || null, input: inKnown ? round(inn.total) : null, output: outKnown ? round(out.total) : null,
+        status: !inKnown || !outKnown ? 'unknown' : Math.abs(inn.total - out.total) <= slack ? 'balanced' : 'imbalanced' });
+    }
+    const inputs = [...new Set(entries.map(e => e.key))].sort(compareText);
+    if (inputs.length > 1) commingling.push({ ...which, inputs, outputs: [...new Set(p.outputs.map(x => x.key))].sort(compareText) });
+    const gaps = p.inputs.filter(x => !captured.has(x.key) && !material.has(x.key) && !excluded(x.key));
+    for (const x of gaps) uncapturedInputs.push({ eventID: x.eventID, input: x.key });
+    // Homogeneous mixing: the output carries each input's share of the input
+    // quantity. Shares are only computed when every input is in one unit
+    // group; kilograms and plain counts are never converted, so a mixed-unit
+    // process leaves every share unknown.
+    const [group] = inTotals.values();
+    flows.set(p, { p, entries, outputs: [...outputs, ...p.outputs.filter(x => reusable(x.key)).map(x => ({ key: x.key, quantity: null, uom: null }))],
+      parts: taken.parts, containers: taken.containers, gap: gaps.length > 0,
+      total: inTotals.size === 1 && !group.unknown && group.total > 0 && !taken.open ? group.total : null });
+  }
+  const share = sharesOf(r, flows);
+
+  // Population collapse: when an input of a process was never captured, the
+  // documents cannot bound containment. That holds for everything made from its
+  // outputs, whichever path a search happens to find first.
+  const collapsed = new Set(), sinks = [...flows.values()].filter(f => f.gap).map(f => f.p), sunk = new Set(sinks);
+  const produced = new Set([...J.processes.values()].flatMap(p => p.outputs.map(x => x.key)));
+  for (const p of sinks) for (const out of p.outputs) {
+    // Serials of a lot share its gap unless a process of their own made them.
+    for (const key of [out.key, ...[...(J.lots.get(out.key)?.keys() || [])].filter(x => !produced.has(x))]) {
+      if (key === root || collapsed.has(key)) continue;
+      collapsed.add(key);
+      for (const use of r.uses.get(key) || []) if (!sunk.has(use.p)) { sunk.add(use.p); sinks.push(use.p); }
     }
   }
 
-  // Contribution fractions. A node's known share is the sum over incoming
-  // material edges of the source share times the edge coefficient, capped at 1.
-  // Aggregation and association are historical reachability, not mass transfer.
-  // An unknown coefficient or an unknown source share leaves a lower bound
-  // and marks the node unknown: the true share can be anything up to 1.
-  const share = new Map([[root, { known: 1, unknown: false }]]);
-  const order = [...seen.values()].sort((a, b) => a.depth - b.depth || compareText(a.id, b.id));
-  for (let pass = 0; pass <= order.length; pass++) {
-    let changed = false;
-    for (const node of order) {
-      if (node.id === root) continue;
-      let known = 0, unknown = false, reached = false;
-      for (const [from, edges] of adjacency) {
-        if (!seen.has(from)) continue;
-        for (const edge of edges) {
-          if (edge.via !== 'transformation' || edge.to !== node.id) continue;
-          const source = share.get(from);
-          if (!source) continue;
-          reached = true;
-          if (edge.coefficient === null || source.unknown) unknown = true;
-          else known += source.known * edge.coefficient;
-        }
-      }
-      if (!reached) continue;
-      const next = { known: Math.min(1, known), unknown };
-      const before = share.get(node.id);
-      if (!before || Math.abs(before.known - next.known) > 1e-12 || before.unknown !== next.unknown) {
-        share.set(node.id, next);
-        changed = true;
-      }
-    }
-    if (!changed) break;
-  }
-
-  // Population collapse: a transformation on a reached path whose other
-  // inputs are uncaptured means the documents cannot bound containment;
-  // every downstream share is then unknown, whatever the arithmetic says.
-  const collapseEvents = new Set(uncapturedInputs.map(x => x.eventID));
-  const collapsed = new Set();
-  for (const node of order) {
-    if (node.id === root) continue;
-    const viaCollapse = node.eventID !== null && collapseEvents.has(node.eventID);
-    if (viaCollapse || (node.from && collapsed.has(node.from))) collapsed.add(node.id);
-  }
-
-  const affected = order.filter(x => x.id !== root).map(node => {
-    const s = share.get(node.id) || { known: 0, unknown: true };
-    const unknown = s.unknown || collapsed.has(node.id);
+  const all = r.affected.map(node => {
+    const s = node.relation === 'material' ? share.get(node.id) : { low: 0, unknown: true };
+    const collapse = node.relation === 'material' && collapsed.has(node.id);
+    const open = s.unknown || collapse;
     return { ...node,
-      tier: unknown ? 'unknown' : node.tier,
-      fraction: unknown ? null : round(s.known),
-      fractionLowerBound: round(s.known),
-      fractionUpperBound: unknown ? 1 : round(s.known),
-      ...(collapsed.has(node.id) ? { populationCollapse: true } : {}) };
+      tier: open ? 'unknown' : node.tier,
+      fraction: open ? null : round(s.low),
+      fractionLowerBound: round(s.low),
+      fractionUpperBound: open ? 1 : round(s.low),
+      ...(collapse ? { populationCollapse: true } : {}) };
   });
-  const knownFractions = affected.filter(x => x.fraction !== null).length;
-  const model = affected.some(x => x.tier === 'unknown') ? 'unknown'
-    : commingling.some(c => c.outputs.some(id => seen.has(id))) ? 'mass-balance'
-    : affected.some(x => x.tier === 'estimated') ? 'segregation'
+  const { alerts, notices, omitted } = review(r);
+  if (all.some(x => x.populationCollapse)) {
+    notices.push(entry('UNCAPTURED_INPUTS', 'These inputs appear nowhere else in the documents. What was made from them has no known share.',
+      uncapturedInputs.map(({ eventID, input }) => ({ eventID, id: input }))));
+  }
+  const affected = all.slice(0, r.budget), reached = new Set([root, ...all.map(x => x.id)]);
+  // Nothing was reached, so there is nothing to grade: not a perfect record.
+  const model = !all.length ? null
+    : all.some(x => x.tier === 'unknown') ? 'unknown'
+    : commingling.some(c => c.outputs.some(id => reached.has(id))) ? 'mass-balance'
+    : all.some(x => x.tier === 'estimated') ? 'segregation'
     : 'identity-preservation';
   return {
-    schema: 'epcis/weighted-blast-radius/1.0',
-    root, rootKind, tolerance, maxDepth,
-    counts: {
-      affected: affected.length,
-      exact: affected.filter(x => x.tier === 'exact').length,
-      estimated: affected.filter(x => x.tier === 'estimated').length,
-      unknown: affected.filter(x => x.tier === 'unknown').length,
-      censusExcluded: censusExcluded.size,
-    },
-    budget, truncated,
+    schema: 'epcis/weighted-blast-radius/2.0',
+    root, rootKind: identifierKind(root), observed: r.observed, reviewRequired: alerts.length > 0, tolerance, maxDepth,
+    counts: { ...count(affected, ['exact', 'estimated', 'unknown']), censusExcluded: r.censusExcluded },
+    budget: r.budget, truncated: omitted > 0, omitted, depthLimited: r.depthLimited,
     custody: { model,
-      provenanceCoverage: affected.length ? round(knownFractions / affected.length) : 1 },
+      provenanceCoverage: all.length ? round(all.filter(x => x.fraction !== null).length / all.length) : null },
     commingling,
     uncapturedInputs,
     massBalance,
     ...(convertUnits ? { convertUnits: true, unitConversions, deprecatedUnits } : {}),
-    affected,
+    affected, aliases: aliases(r, affected), alerts, notices,
     limits: [
-      'A fraction assumes homogeneous mixing inside a transformation and the quantities the documents state; it is an accounting share, not a measurement of any single unit.',
+      'A fraction assumes homogeneous mixing inside a process and the quantities the documents state; it is an accounting share, not a measurement of any single unit.',
       'Physical links can establish historical reachability, not material contribution or current containment. Without a material path the fraction is unknown, not zero.',
       'Missing quantities or supply tiers can also leave the contribution unbounded below the whole population.',
       convertUnits
         ? 'Same-measurement extensive physical units were normalized to coherent SI units via pinned QUDT factors; cross-dimension, dimensionless and affine units are never converted.'
-        : 'Mass balance compares stated input and output quantities per unit; different units are never converted.',
+        : 'Mass balance compares stated input and output quantities per process and unit; different units are never converted.',
+      'Goods that went into a process inside a container count with their own amounts, and the container carries none. Custody covers everything that was reached, also what the budget left out.',
     ],
   };
 }
@@ -336,10 +360,12 @@ const DECISIONS = {
 };
 
 // Named profiles are local presets, not a standard. A caller may also
-// declare its own decisions under its own name.
+// declare its own decisions under its own name. None of them sets a sensor
+// threshold, because a judgment does not evaluate sensor reports: strict
+// carried a 3 until v0.14.1 that nothing ever used.
 const UNIVERSES = {
   baseline: { tolerance: 0.01, masking: 'none', graphDepth: null, sensorThreshold: null },
-  strict: { tolerance: 0, masking: 'identifiers', graphDepth: null, sensorThreshold: 3 },
+  strict: { tolerance: 0, masking: 'identifiers', graphDepth: null, sensorThreshold: null },
   recall: { tolerance: 0.05, masking: 'none', graphDepth: null, sensorThreshold: null },
 };
 
@@ -364,6 +390,16 @@ function declareProfile(input = 'baseline') {
   return { ...profile, digest: digestOf(profile) };
 }
 
+// A bare number says neither what was measured nor in which unit, so no sensor
+// report can be compared with it. Say that instead of recording it in silence.
+const SENSOR_NOTICE = { reason: 'SENSOR_THRESHOLD_NOT_EVALUATED',
+  detail: 'The profile declares a sensor threshold, and a judgment does not evaluate sensor reports. Use contracts sensorTraceAnomaly for them.' };
+
+// A masked judgment keeps what kind of gap there is and how many, without the
+// identifiers it is about.
+const withoutIdentifiers = ({ reason, count, budget, omitted, maxDepth, detail }) => Object.fromEntries(
+  Object.entries({ reason, count, budget, omitted, maxDepth, detail }).filter(([, v]) => v !== undefined));
+
 function judge(documents, options = {}) {
   check(Array.isArray(documents) && documents.length > 0, 'documents', 'supply at least one document');
   const profile = declareProfile(options.profile === undefined ? 'baseline' : options.profile);
@@ -375,17 +411,25 @@ function judge(documents, options = {}) {
     { ...(profile.decisions.masking === 'identifiers' ? { mask: true } : {}),
       ...(options.rulesetOverrides ? { rulesetOverrides: options.rulesetOverrides } : {}) });
   const willSign = options.signKey !== undefined || options.privateKey !== undefined;
+  const threshold = profile.decisions.sensorThreshold !== null;
+  const shown = list => (profile.decisions.masking === 'identifiers' ? list.map(withoutIdentifiers) : list);
   const judgment = {
-    schema: 'epcis/judgment/1.0',
+    schema: 'epcis/judgment/2.0',
     profile,
-    root: options.root,
+    root: lineage.root,
+    reviewRequired: lineage.reviewRequired,
     inputs: documents.map(digestOf),
     inputDigest: digestOf(documents.map(digestOf)),
     rulesetDigest: receipt.ruleset.digest,
     receiptDigest: receipt.digest,
     verdict: { valid, errors, warnings },
-    lineage: { calculation: LINEAGE_CALCULATION, counts: lineage.counts, custody: lineage.custody,
-      massBalance: lineage.massBalance.map(({ eventID, uom, status }) => ({ eventID, uom, status })) },
+    lineage: { calculation: LINEAGE_CALCULATION, observed: lineage.observed, counts: lineage.counts,
+      budget: lineage.budget, truncated: lineage.truncated, omitted: lineage.omitted, depthLimited: lineage.depthLimited,
+      custody: lineage.custody,
+      massBalance: lineage.massBalance.map(({ eventIDs, uom, status }) => ({ eventIDs, uom, status })) },
+    notEvaluated: threshold ? ['sensorThreshold'] : [],
+    alerts: shown(lineage.alerts),
+    notices: shown([...lineage.notices, ...(threshold ? [SENSOR_NOTICE] : [])]),
     limits: [
       'A judgment records the profile, inputs and ruleset it was made under; it does not prove the recorded movement happened.',
       'Stale means the inputs, ruleset or lineage calculation changed since the judgment. Judge again on the current inputs.',
@@ -413,7 +457,7 @@ function checkJudgment(judgment, options = {}) {
   const pubKey = (options.verifyKey !== undefined || options.publicKey !== undefined)
     ? loadPublicKey(options.publicKey ?? options.verifyKey) : null;
   object(judgment, 'judgment');
-  check(judgment.schema === 'epcis/judgment/1.0', 'judgment.schema', 'unsupported judgment version');
+  check(['epcis/judgment/1.0', 'epcis/judgment/2.0'].includes(judgment.schema), 'judgment.schema', 'unsupported judgment version');
   const { digest, proof, ...content } = judgment;
   const reasons = [];
   if (digest !== digestOf(content)) reasons.push('seal-mismatch');
@@ -461,10 +505,17 @@ function checkJudgment(judgment, options = {}) {
       reasons.push('signature-invalid');
     }
   }
+  // Current is not the same as complete: repeat what the judgment said about itself.
+  const notices = [];
+  if (Array.isArray(judgment.alerts) && judgment.alerts.length) {
+    notices.push({ reason: 'JUDGMENT_HAS_ALERTS', alerts: [...new Set(judgment.alerts.map(x => x?.reason))].sort(),
+      detail: 'The judgment itself says that its lineage may be incomplete.' });
+  }
+  if ((profile?.decisions.sensorThreshold ?? null) !== null) notices.push(SENSOR_NOTICE);
   return {
     schema: 'epcis/judgment-staleness/1.0',
     status: reasons.length ? 'stale' : 'current',
-    reasons, checks,
+    reasons, checks, notices,
     judgmentDigest: digest ?? null,
     profile: profile ? { name: profile.name, digest: profile.digest } : null,
     claimedRulesetDigest: judgment.rulesetDigest ?? null,
