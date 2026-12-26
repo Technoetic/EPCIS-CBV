@@ -4,6 +4,8 @@ import argparse
 import hashlib
 import json
 import re
+import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -25,8 +27,18 @@ def read(name, folder):
     if folder:
         raw = (folder / name).read_bytes()
     else:
-        with urllib.request.urlopen(url, timeout=45) as response:
-            raw = response.read(5_000_000)
+        for attempt in range(3):
+            try:
+                with urllib.request.urlopen(url, timeout=45) as response:
+                    raw = response.read(5_000_000)
+                break
+            except urllib.error.HTTPError as error:
+                if error.code not in (408, 429, 500, 502, 503, 504) or attempt == 2:
+                    raise
+            except (TimeoutError, urllib.error.URLError):
+                if attempt == 2:
+                    raise
+            time.sleep(1 + attempt)
     if hashlib.sha256(raw).hexdigest() != digest:
         raise ValueError(f"Reference changed: {name}")
     return raw.decode("utf-8")
