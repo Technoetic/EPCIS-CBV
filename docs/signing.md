@@ -129,6 +129,7 @@ node scripts/epcis.cjs contracts verifyTransparency --consistency consistency.js
 node scripts/epcis.cjs contracts verifyTransparency --entry dte.json --receipt inclusion.json --root <따로 받아 둔 rootHash> --tree-size 3
 ```
 
+<!-- check: x -->
 거래처와 `rootHash`를 정해진 날마다 주고받아 두면 한쪽이 몰래 로그를 바꿀 수 없습니다. 로그의 시각 가운데 서명으로 보호되는 것은 `treeHeadTimestamp`입니다.
 
 <a id="mask"></a>

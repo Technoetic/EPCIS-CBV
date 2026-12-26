@@ -69,6 +69,8 @@ node scripts/epcis.cjs cbv validate --file kits/full/examples/cbv/base.json --fi
 | 1 | 사용법, 읽기, JSON 구문 또는 정규화 실패. 입력을 확인한 뒤 다시 실행 |
 | 2 | CBV 검사 오류, 정확한 조회 실패 또는 당사자 연결 보류. 원본을 보존하고 원인 확인 |
 
+다른 명령까지 포함한 종료 코드의 뜻은 [결과 읽는 법](results.md#exit-codes)에 있습니다.
+
 `--file`은 로컬 `.json` 또는 `.jsonld` 일반 파일이며 파일마다 최대 4 MiB입니다. 검사는 1~16개 문서, 정규화와 소유자 대조는 1개 사건 문서를 받습니다. 표준 컨텍스트와 `ext` 또는 `x_name` 확장 사전만 받습니다. 같은 이름을 다른 의미로 재정의한 컨텍스트, 중복 키와 잘못된 UTF-8은 거부합니다.
 
 <a id="receipt"></a>

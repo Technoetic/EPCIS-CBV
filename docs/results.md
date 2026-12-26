@@ -67,6 +67,7 @@ node scripts/epcis.cjs trace --file kits/full/examples/epcis/r7.json --root http
 <!-- check: t1 t2 h x c -->
 종료 코드 3과 아래의 `--fail-on-review`는 v0.15.0에서 생깁니다. 그 전 버전은 0, 1, 2만 씁니다.
 
+<!-- check: t1 t2 -->
 자동화에서는 종료 코드만 보고 넘기지 말고 `--fail-on-review`를 붙이세요. 검토할 것이 있으면 `trace`, `blastRadius`, `weightedBlastRadius`가 2로 끝납니다. 이때 표준 오류에 이유를 한 줄로 냅니다.
 
 <!-- check: t1 -->

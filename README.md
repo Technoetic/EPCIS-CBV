@@ -132,6 +132,7 @@ node scripts/epcis.cjs trace --file 내-문서.json --file 정정-문서.json --
 | 종료 코드 2 | 검사 결과가 "아니오"입니다. 해시나 서명이 맞지 않는 경우입니다. |
 | 종료 코드 3 | 확인한 것이 없거나 너무 적어 판단하지 않았습니다. |
 
+<!-- check: t1 t2 -->
 자동화에는 `--fail-on-review`를 붙이면 검토할 것이 있을 때 2로 끝납니다. [이유별 설명과 오류 코드](docs/results.md)
 
 > [!TIP]
@@ -183,6 +184,7 @@ node scripts/epcis.cjs scaffold --project ../my-mes-db --profile full --out trac
 node scripts/epcis.cjs check --project ../my-mes-db --profile full --fail-on-finding
 ```
 
+<!-- check: c -->
 복사한 뒤에 할 일은 결과 폴더의 `README.md`에 있습니다. 대상 폴더의 `.pg-traceability/manifest.json`에는 복사한 파일의 크기와 SHA-256이 남습니다. 같은 이름의 파일이 있으면 멈추며, 덮어쓰려면 `--force`를 줍니다.
 
 > [!WARNING]
@@ -456,7 +458,7 @@ EPCIS-CBV/
 EPCIS & CBV is an offline command-line tool and agent plugin for GS1 EPCIS 2.0 event files. It checks the vocabulary (CBV 2.0), traces a material lot through transformation, packing and shipping, and provides PostgreSQL 17 schemas for manufacturing traceability. It needs Node.js 22.16 or later and has no npm dependencies. The guides are in Korean; commands, field names and the agent skills are in English.
 
 - **Try it:** clone the repository as shown under [설치](#install), then run `node scripts/epcis.cjs demo`.
-- **Your file:** `node scripts/epcis.cjs validate --file your.json`, then `node scripts/epcis.cjs trace --file your.json --root <identifier>`.
+- **Your file:** `node scripts/epcis.cjs validate --file <your-file.json>`, then `node scripts/epcis.cjs trace --file <your-file.json> --root <identifier>`.
 - **Read the result:** if `reviewRequired` is `true`, the answer may be wrong or incomplete. Look at `alerts`. A zero with an alert does not mean "none".
 - **Limits:** JSON and JSON-LD only, no XML. No GS1 certification. The HTTP server is a local lab, not a multi-user repository. A valid result does not prove that a recorded movement took place.
 
