@@ -18,8 +18,7 @@ function excludedAtCutoff(state, id) { return excludedRecords.get(state)?.get(id
 // are at or before that cutoff. Original event IDs and error declarations are
 // never modified and missing replacements are never fabricated.
 const { createHash } = require('node:crypto');
-const { isDeepStrictEqual } = require('node:util');
-const { PINNED, check, byTime, context, instant } = require('./profile.cjs');
+const { PINNED, check, byTime, context, instant, sameContent } = require('./profile.cjs');
 const { validateDocument } = require('./validate.cjs');
 const { contentKey } = require('./hash.cjs');
 
@@ -61,12 +60,12 @@ function foldState(documents, options = {}) {
         row = { data };
         rows.set(eventID, row);
       }
-      check(isDeepStrictEqual(row.data, data), 'eventID', 'different content for the same ID', 'Conflict');
+      check(sameContent(row.data, data), 'eventID', 'different content for the same ID', 'Conflict');
       const slot = errorDeclaration ? 'declaration' : 'original';
       const recordKey = slot + 'RecordTime';
       const at = recordTime === undefined ? null : instant(recordTime, 'recordTime');
       if (row[slot]) {
-        check(isDeepStrictEqual(row[slot].errorDeclaration, errorDeclaration),
+        check(sameContent(row[slot].errorDeclaration, errorDeclaration),
           'errorDeclaration', 'cannot replace a declaration', 'Conflict');
         replayed++;
         if (at !== null && (row[recordKey] === null || at < row[recordKey])) row[recordKey] = at;

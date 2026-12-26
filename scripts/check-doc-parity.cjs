@@ -15,6 +15,24 @@ function readText(rel) {
   return fs.readFileSync(path.join(ROOT, rel), 'utf8');
 }
 
+// Every live PostgreSQL check that is written down, as its full name.
+function writtenChecks() {
+  const source = fs.readdirSync(path.join(ROOT, 'scripts')).filter(name => /^verify-.*\.cjs$/.test(name))
+    .map(name => readText('scripts/' + name)).join('\n');
+  return [...source.matchAll(/checks\.push\('((?:full|lite)\.\d+_[^']*)'/g)].map(m => m[1]);
+}
+
+// A check that quietly stopped running must not leave the live job green.
+function compareLive(report, written = writtenChecks()) {
+  const ran = (report.profiles || []).flatMap(profile => profile.checks);
+  return {
+    written: written.length,
+    ran: ran.length,
+    notRun: written.filter(name => !ran.includes(name)),
+    unknown: ran.filter((name, i) => !written.includes(name) || ran.indexOf(name) !== i),
+  };
+}
+
 function checkParity() {
   const errors = [];
   const pkg = readJson('package.json');
@@ -121,8 +139,7 @@ function checkParity() {
   if (!releaseBadge.includes('v' + pkg.version) || !readme.includes(repo + '/releases/tag/v' + pkg.version)) {
     errors.push('Release badge and README release URL must match the manifests');
   }
-  const checks = readText('scripts/verify-postgres.cjs') + '\n' + readText('scripts/verify-scenarios.cjs') + '\n' + readText('scripts/verify-epcis.cjs');
-  const ids = [...checks.matchAll(/checks\.push\('((?:full|lite)\.\d+)_/g)].map(m => m[1]);
+  const ids = writtenChecks().map(name => name.split('_')[0]);
   const full = ids.filter(id => id.startsWith('full.')).length;
   const lite = ids.length - full;
   if (new Set(ids).size !== ids.length || !full || !lite) errors.push('Missing or duplicate scenario IDs');
@@ -167,7 +184,15 @@ function checkParity() {
   };
 }
 
-if (require.main === module) {
+if (require.main === module && process.argv[2] === '--live') {
+  // Run after verify-postgres.cjs --profile both --integration-python --upgrade-test --json.
+  const live = compareLive(JSON.parse(fs.readFileSync(process.argv[3], 'utf8')));
+  const complete = live.written > 0 && !live.notRun.length && !live.unknown.length;
+  console.log(`Live PostgreSQL checks: ${live.ran} ran, ${live.written} are written`);
+  for (const name of live.notRun) console.error('  - written but did not run: ' + name);
+  for (const name of live.unknown) console.error('  - ran twice or is not written: ' + name);
+  if (!complete) process.exitCode = 1;
+} else if (require.main === module) {
   const report = checkParity();
   if (process.argv.includes('--json')) {
     console.log(JSON.stringify(report, null, 2));
@@ -179,4 +204,4 @@ if (require.main === module) {
   if (!report.ok) process.exitCode = 1;
 }
 
-module.exports = { checkParity };
+module.exports = { checkParity, writtenChecks, compareLive };

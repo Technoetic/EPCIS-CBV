@@ -92,7 +92,7 @@ async function inspect(call, release, commit) {
     'See docs/releasing.md before touching the tag.');
 }
 
-async function requireChecks(call, commit, { wait = 40 * 60000, pause = 15000, log = console.log } = {}) {
+async function requireChecks(call, commit, { wait = 60 * 60000, pause = 15000, log = console.log } = {}) {
   for (const end = Date.now() + wait; ; await sleep(pause)) {
     const { workflow_runs: runs } = await call('GET',
       `/actions/workflows/verify.yml/runs?head_sha=${commit}&event=push&branch=main&per_page=100`);
@@ -135,21 +135,26 @@ async function compareDraft(call, id, release, commit, assets) {
   if (wrong.length) throw new Error('The draft differs from what was sent: ' + wrong.join(', '));
 }
 
-async function publish(call, release, commit, assets, { log = console.log, ...checks } = {}) {
+// Drafts are visible only to people with write access. A draft that a person made is never touched.
+async function findDrafts(call, release) {
+  const found = [];
+  for (let page = 1; ; page++) {
+    const list = await call('GET', `/releases?per_page=100&page=${page}`);
+    found.push(...list.filter(r => r.draft && r.tag_name === release.tag));
+    if (list.length < 100) break;
+  }
+  if (found.some(r => r.author?.login !== BOT.name)) throw new Error(`Someone else's draft uses ${release.tag}. Publish or delete it first.`);
+  return found;
+}
+
+// First half: the files are in a draft. The workflow then signs the provenance of the same files.
+async function makeDraft(call, release, commit, assets, { log = console.log, ...checks } = {}) {
   if (await inspect(call, release, commit) === 'published') return log(`${release.tag} is already published. Nothing changed.`);
   await requireChecks(call, commit, { log, ...checks });
   await requireCurrent(call, release, commit);
 
-  // Start clean: remove what an earlier run of this workflow left, and stop at anything a person made.
-  // Drafts are visible only to people with write access.
-  const left = [];
-  for (let page = 1; ; page++) {
-    const list = await call('GET', `/releases?per_page=100&page=${page}`);
-    left.push(...list.filter(r => r.draft && r.tag_name === release.tag));
-    if (list.length < 100) break;
-  }
-  if (left.some(r => r.author?.login !== BOT.name)) throw new Error(`Someone else's draft uses ${release.tag}. Publish or delete it first.`);
-  for (const { id } of left) {
+  // Start clean: remove what an earlier run of this workflow left.
+  for (const { id } of await findDrafts(call, release)) {
     const now = await call('GET', `/releases/${id}`, { allow404: true });
     if (now && !now.draft) throw new Error(`${release.tag} was published by hand during this run`);
     await call('DELETE', `/releases/${id}`, { allow404: true });
@@ -168,6 +173,21 @@ async function publish(call, release, commit, assets, { log = console.log, ...ch
   }
   await compareDraft(call, draft.id, release, commit, assets);
   log(`Draft ${draft.id} matches the notes and all ${assets.length} files`);
+}
+
+// Second half: nothing becomes public unless attested() accepts the files. The release is complete before it
+// is published and never changed afterwards, so it can be immutable.
+async function publishDraft(call, release, commit, assets, attested, { log = console.log } = {}) {
+  const state = await inspect(call, release, commit);
+  if (state === 'published') return log(`${release.tag} is already published. Nothing changed.`);
+  const [draft, ...more] = await findDrafts(call, release);
+  if (state !== 'absent' || !draft || more.length) {
+    throw new Error(`Expected one draft and no tag for ${release.tag}. Re-run this job from the start.`);
+  }
+  await attested();
+  log(`The provenance of all ${assets.length} files is signed and verified`);
+  await requireCurrent(call, release, commit);
+  await compareDraft(call, draft.id, release, commit, assets);
 
   // The tag object is not visible until a ref points at it.
   const { sha } = await call('POST', '/git/tags', { json: { tag: release.tag, message: `${release.title}\n`,
@@ -203,6 +223,93 @@ async function undo(call, release, id, sha, placed, log) {
   return false;
 }
 
+// The command that docs/releasing.md gives to users, on the files that were uploaded. A new attestation can take
+// a moment to be found, so it is tried a few times.
+async function requireAttestations(dir, version, commit, repo, { run = execFileSync, tries = 5, pause = 10000 } = {}) {
+  for (const name of assetNames(version)) {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        run('gh', ['attestation', 'verify', path.join(dir, name), '--repo', repo,
+          '--signer-workflow', `${repo}/.github/workflows/release.yml`, '--source-digest', commit],
+        { stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf8', timeout: 120000 });
+        break;
+      } catch (error) {
+        if (attempt >= tries) {
+          throw new Error(`No valid provenance for ${name}, so nothing is published: ${String(error.stderr || error.message).trim()}`);
+        }
+      }
+      await sleep(pause * attempt);
+    }
+  }
+}
+
+// The keys of a job and of its steps, for workflows in the plain style of this repository. The lines below a key are
+// joined to its value. Everything else (quoted keys, {...}, other indentation) is an error, so that no key is missed.
+function readJob(text, name) {
+  const job = { steps: [] };
+  // Many YAML readers also end a line, and with it a comment, at these. A key behind one would look like a comment here.
+  if (/\r(?!\n)|[\x85\u2028\u2029]/.test(text)) throw new Error('a line ends with a character other than LF or CRLF');
+  let inside = false, inSteps = false, step = null, open = null;
+  const add = (to, key, value = '', indent) => {
+    if (Object.hasOwn(to, key)) throw new Error(`${key} is there twice in job ${name}`);
+    to[key] = value;
+    open = { to, key, indent };
+  };
+  for (const line of text.replace(/\r\n/g, '\n').split('\n')) {
+    if (/^ {0,2}[^ #]/.test(line)) { inside = line === `  ${name}:`; continue; }
+    if (!inside || /^\s*(#|$)/.test(line)) continue;
+    const ofJob = /^ {4}([\w-]+):(?: (.*))?$/.exec(line);
+    const ofStep = inSteps && /^ {6}(- | {2})([\w-]+):(?: (.*))?$/.exec(line);
+    if (ofJob) {
+      inSteps = ofJob[1] === 'steps';
+      if (inSteps) open = step = null;
+      else add(job, ofJob[1], ofJob[2], 4);
+    } else if (ofStep && (ofStep[1] === '- ' || step)) {
+      if (ofStep[1] === '- ') job.steps.push(step = {});
+      add(step, ofStep[2], ofStep[3], 8);
+    } else if (open && line.search(/\S/) > open.indent) open.to[open.key] += '\n' + line.trim();
+    else throw new Error(`cannot read this line of job ${name}: ${line.trim()}`);
+  }
+  return job;
+}
+
+// A pull request has no permission to sign, so all it can show is that publishing cannot skip the signature.
+// Only what is known to be harmless is accepted: a key such as if, shell or defaults can switch a step off.
+function signingStep(text = fs.readFileSync(path.join(ROOT, '.github/workflows/release.yml'), 'utf8')) {
+  const need = (ok, why) => {
+    if (!ok) throw new Error(`release.yml must build, draft, sign the provenance of every file and publish, in that order: ${why}`);
+  };
+  const only = (keys, known, where) => {
+    const other = keys.filter(key => !known.includes(key));
+    need(!other.length, `${where} has ${other.join(', ')}`);
+  };
+  only([...text.matchAll(/^([^\s#][^:\r\n]*)/gm)].map(m => m[1]), ['name', 'on', 'permissions', 'concurrency', 'jobs'], 'the workflow');
+  let job;
+  try { job = readJob(text, 'publish'); } catch (error) { need(false, error.message); }
+  only(Object.keys(job), ['name', 'needs', 'if', 'timeout-minutes', 'runs-on', 'environment', 'permissions', 'steps'], 'the job');
+  for (const step of job.steps) {
+    const where = `the step "${step.name || step.run || step.uses}"`;
+    only(Object.keys(step), ['name', 'id', 'uses', 'with', 'env', 'run', 'timeout-minutes'], where);
+    need([undefined, '\nGITHUB_TOKEN: ${{ github.token }}'].includes(step.env), `${where} sets other variables`);
+  }
+  // The whole list: any other action could use the write access of this job. The version of an action may change.
+  const action = step => /^actions\/([\w-]+)@[0-9a-f]{40} # v[\d.]+$/.exec(step.uses)?.[1];
+  const found = job.steps.map(step => step.run === undefined ? `uses ${action(step) ?? 'another action, ' + step.uses}` : `run ${step.run}`);
+  const command = name => `run node scripts/release.cjs ${name} "$RUNNER_TEMP/release"`;
+  const wanted = ['uses checkout', 'uses setup-node', command('build'), command('draft'), 'uses attest-build-provenance', command('publish')];
+  need(found.join('\n') === wanted.join('\n'), `the steps are ${found.join(' | ') || 'missing'}`);
+  const [checkout, node, build, draft, sign, publish] = job.steps.map(step => step.with?.replace(/(^|\s+)#.*$/gm, ''));
+  need(sign === '\nsubject-path: ${{ runner.temp }}/release/*', 'not every file is signed');
+  need(checkout === '\npersist-credentials: false', 'the checkout is not the plain one of this commit');
+  need(/^\nnode-version: (["']?)[\d.x]+\1$/.test(node), 'setup-node sets more than the version');
+  need([build, draft, publish].every(value => value === undefined), 'a command has a with');
+  for (const name of ['id-token', 'attestations']) need(`${job.permissions}\n`.match(`\n${name}: write( #.*)?\n`), `${name}: write is missing`);
+  // Another job that can write could publish without any of these steps. An alias (*x) could stand for the same.
+  const writes = part => part.replace(/(^|\s)#.*$/gm, '$1').match(/:\s*(?:(["']?)write(?:-all)?\1\s*(?:$|[,}])|\*\w)/gm)?.length;
+  need(writes(text) === writes(job.permissions), 'another job has write access');
+  return job.steps[4].uses.replace('actions/', '');
+}
+
 async function compareBaseline(call, tag) {
   const { version } = describe(tag.slice(1));
   const { assets } = await call('GET', `/releases/tags/${tag}`);
@@ -220,6 +327,7 @@ async function compareBaseline(call, tag) {
     return { rows, same: rows.every(r => r.same) && assets.length === rows.length };
   } finally {
     git(['worktree', 'remove', '--force', tree]);
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 }
 
@@ -234,11 +342,13 @@ async function forecast(call, version, base) {
   return `**Merging this publishes ${tag} to everyone.**${blocked}`;
 }
 
-async function main([command, value], env = process.env, fetch = globalThis.fetch) {
+// The last argument is for tests: head() is the commit that is checked out, gh the options of requireAttestations.
+async function main([command, value], env = process.env, fetch = globalThis.fetch,
+  { head = () => git(['rev-parse', 'HEAD']), gh } = {}) {
   const commit = env.GITHUB_SHA;
   const call = github({ token: env.GITHUB_TOKEN, repo: env.GITHUB_REPOSITORY, fetch });
   const report = text => { console.log(text); if (env.GITHUB_STEP_SUMMARY) fs.appendFileSync(env.GITHUB_STEP_SUMMARY, text + '\n'); };
-  const requireCheckout = () => { if (git(['rev-parse', 'HEAD']) !== commit) throw new Error('The checkout is not GITHUB_SHA'); };
+  const requireCheckout = () => { if (head() !== commit) throw new Error('The checkout is not GITHUB_SHA'); };
   if (command === 'check') {
     requireCheckout();
     const named = describe(packageVersion());
@@ -254,22 +364,33 @@ async function main([command, value], env = process.env, fetch = globalThis.fetc
   } else if (command === 'build') {
     build(ROOT, readRelease().version, path.resolve(value));
     process.stdout.write(fs.readFileSync(path.join(value, 'SHA256SUMS'), 'utf8'));
-  } else if (command === 'publish') {
+  } else if (command === 'draft' || command === 'publish') {
     requireCheckout();
     const release = readRelease();
-    await publish(call, release, commit, readAssets(value, release.version), { log: report });
+    const assets = readAssets(value, release.version);
+    if (command === 'draft') await makeDraft(call, release, commit, assets, { log: report });
+    else {
+      await publishDraft(call, release, commit, assets,
+        () => requireAttestations(path.resolve(value), release.version, commit, env.GITHUB_REPOSITORY, gh), { log: report });
+    }
   } else if (command === 'trial') {
     const { version } = readRelease();
-    const out = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'epcis-trial-')), 'out');
-    build(ROOT, version, out);
-    report(await forecast(call, version, env.GITHUB_BASE_REF));
-    report('\nTrial build of this change:\n\n```\n' + fs.readFileSync(path.join(out, 'SHA256SUMS'), 'utf8') + '```\n');
+    const signing = signingStep();
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'epcis-trial-'));
+    try {
+      build(ROOT, version, path.join(dir, 'out'));
+      report(await forecast(call, version, env.GITHUB_BASE_REF));
+      report('\nTrial build of this change:\n\n```\n' + fs.readFileSync(path.join(dir, 'out', 'SHA256SUMS'), 'utf8') + '```\n');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+    report(`Before publishing, \`${signing}\` signs the provenance of these files. This trial can only read, so nothing was signed here.\n`);
     const { rows, same } = await compareBaseline(call, value);
     report(`Rebuilt from tag ${value} and compared with the published files:\n\n| File | Built here | Published | Same |\n|---|---|---|---|`);
     report(rows.map(r => `| ${r.name} | \`${r.built}\` | \`${r.published}\` | ${r.same ? 'yes' : '**no**'} |`).join('\n'));
     if (!same) throw new Error(`The build no longer reproduces ${value}`);
   } else {
-    throw new Error('Usage: release.cjs check | build <dir> | publish <dir> | trial <tag>');
+    throw new Error('Usage: release.cjs check | build <dir> | draft <dir> | publish <dir> | trial <tag>');
   }
 }
 
@@ -281,4 +402,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { describe, readRelease, assetNames, github, inspect, requireChecks, requireCurrent, publish, forecast, main, BOT };
+module.exports = { describe, readRelease, assetNames, github, inspect, requireChecks, requireCurrent, makeDraft, publishDraft, requireAttestations, readJob, signingStep, forecast, main, BOT };

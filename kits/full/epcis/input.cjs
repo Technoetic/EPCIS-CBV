@@ -12,7 +12,7 @@ const MAX_BYTES = 4 * 1024 * 1024;
 // Native JSON.parse and PostgreSQL jsonb both keep the last duplicate key.
 // Reject ambiguity before parsing, including escaped spellings of a key.
 function parseJSON(bytes, limit = MAX_BYTES) {
-  check(bytes.length <= limit, 'JSON', 'input byte limit exceeded', 'TooLarge');
+  check(bytes.length <= limit, 'JSON', bytes.length + ' bytes, this tool reads up to ' + limit + ' at once', 'TooLarge');
   let text;
   try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
   catch { throw new ProfileError('JSON', 'invalid UTF-8'); }
@@ -66,31 +66,56 @@ function decimalKey(value) {
   return (base.startsWith('-') ? '-' : '') + digits.slice(0, end) + 'e' + (Number(power) - fraction.length + digits.length - end);
 }
 
-function readLimited(file, limit) {
+function readLimited(file, limit, advice) {
   check(typeof file === 'string' && ['.json', '.jsonld'].includes(path.extname(file).toLowerCase()), 'file', 'supply a local .json or .jsonld file');
   const stat = fs.lstatSync(file);
-  check(stat.isFile() && stat.size <= limit, 'file', 'expected a regular JSON file of at most ' + limit / 1024 / 1024 + ' MiB');
+  check(stat.isFile(), 'file', 'expected a regular JSON file');
+  check(stat.size <= limit, 'file', path.basename(file) + ' has ' + (stat.size / 1024 / 1024).toFixed(1) + ' MiB, this tool reads a file of at most ' +
+    limit / 1024 / 1024 + ' MiB. ' + advice, 'TooLarge');
   return parseJSON(fs.readFileSync(file), limit);
 }
 
+const SPLIT = 'Split the eventList by time or by lot into several documents and give each with its own --file';
+
 // Callers pass readJSON to map(), so it takes no second argument.
 function readJSON(file) {
-  return readLimited(file, MAX_BYTES);
+  return readLimited(file, MAX_BYTES, SPLIT);
 }
 
 // A masked receipt repeats every event with longer identifiers, so it can be
 // larger than the documents it was issued for.
 const MAX_RECEIPT_BYTES = 16 * MAX_BYTES;
 function readReceipt(file) {
-  return readLimited(file, MAX_RECEIPT_BYTES);
+  return readLimited(file, MAX_RECEIPT_BYTES, 'Issue it for fewer documents at a time');
 }
 
 // Refuse to issue what readReceipt could not read back.
-function receiptText(value) {
-  const text = JSON.stringify(value, null, 2);
-  check(Buffer.byteLength(text) < MAX_RECEIPT_BYTES, 'receipt',
-    'larger than ' + MAX_RECEIPT_BYTES / 1024 / 1024 + ' MiB, issue receipts for fewer documents at a time or without the masked events', 'TooLarge');
+function receiptText(value, what = 'receipt', advice = 'issue receipts for fewer documents at a time or without the masked events') {
+  const fits = ok => check(ok, what, 'larger than ' + MAX_RECEIPT_BYTES / 1024 / 1024 + ' MiB, ' + advice, 'TooLarge');
+  let text;
+  // Node holds no string of more than about 512 MB.
+  try { text = JSON.stringify(value, null, 2); }
+  catch (e) { fits(!(e instanceof RangeError)); throw e; }
+  // Windows PowerShell saves it with a mark of three bytes and longer line ends.
+  let bytes = Buffer.byteLength(text) + 5;
+  for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) bytes++;
+  fits(bytes <= MAX_RECEIPT_BYTES);
   return text;
+}
+
+// One line on stderr, so that a report on stdout is not read past its alerts.
+function reviewLine(report) {
+  const reasons = [...new Set((report.alerts || []).map(a => a.reason))];
+  if (report.reviewRequired) console.error('epcis: review required — ' + reasons.length + ' reason(s): ' + reasons.join(', '));
+}
+
+// The database keeps one row for each class in a list.
+function oneLinePerClass(event, path) {
+  for (const k of ['quantityList', 'childQuantityList', 'inputQuantityList', 'outputQuantityList']) {
+    const all = (event[k] || []).map(q => q.epcClass);
+    check(new Set(all).size === all.length, path + '.' + k, 'the same lot or class is on two lines. EPCIS allows it and the file commands ' +
+      'add the lines up, but the database keeps one line. Add the amounts up into one line', 'Unsupported');
+  }
 }
 
 async function capture(store, doc, policy = 'rollback', cbv) {
@@ -105,6 +130,7 @@ async function capture(store, doc, policy = 'rollback', cbv) {
       const path = 'eventList[' + index + ']';
       if (cbv) enforce(event, ext, path, cbv);
       else validateEvent(event, ext, path);
+      oneLinePerClass(event, path);
       indices.push(index);
       accepted.push(event);
     } catch (e) {
@@ -118,4 +144,4 @@ async function capture(store, doc, policy = 'rollback', cbv) {
   return { ...stats, rejected: errors.length, errors: errors.sort((a, b) => a.index - b.index) };
 }
 
-module.exports = { MAX_BYTES, parseJSON, readJSON, readReceipt, receiptText, MAX_RECEIPT_BYTES, capture };
+module.exports = { MAX_BYTES, parseJSON, readJSON, readReceipt, receiptText, reviewLine, MAX_RECEIPT_BYTES, capture };

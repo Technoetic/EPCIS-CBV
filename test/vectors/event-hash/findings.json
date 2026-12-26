@@ -1,0 +1,454 @@
+[
+ {
+  "name": "no extension",
+  "event": {
+   "type": "ObjectEvent",
+   "eventID": "urn:uuid:3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+   "eventTime": "2026-12-01T10:00:00.000+09:00",
+   "eventTimeZoneOffset": "+09:00",
+   "action": "OBSERVE",
+   "epcList": [
+    "https://id.gs1.org/01/09521234567899/21/1001"
+   ],
+   "bizStep": "shipping",
+   "readPoint": {
+    "id": "https://id.gs1.org/414/9521234567899"
+   }
+  },
+  "ext": {
+   "ext": "https://ns.example.com/epcis/"
+  },
+  "preHash": "eventType=ObjectEventeventTime=2026-12-01T01:00:00.000ZeventTimeZoneOffset=+09:00epcListepc=https://id.gs1.org/01/09521234567899/21/1001action=OBSERVEbizStep=https://ref.gs1.org/cbv/BizStep-shippingreadPointid=https://id.gs1.org/414/9521234567899",
+  "hash": "ni:///sha-256;b88c68c45a66f611e00a1512b609a2321e18418648da464f93d0b3455cdd7e73?ver=CBV2.0"
+ },
+ {
+  "name": "event extension",
+  "event": {
+   "type": "ObjectEvent",
+   "eventID": "urn:uuid:3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+   "eventTime": "2026-12-01T10:00:00.000+09:00",
+   "eventTimeZoneOffset": "+09:00",
+   "action": "OBSERVE",
+   "epcList": [
+    "https://id.gs1.org/01/09521234567899/21/1001"
+   ],
+   "bizStep": "shipping",
+   "readPoint": {
+    "id": "https://id.gs1.org/414/9521234567899"
+   },
+   "ext:gate": "G2"
+  },
+  "ext": {
+   "ext": "https://ns.example.com/epcis/"
+  },
+  "preHash": "eventType=ObjectEventeventTime=2026-12-01T01:00:00.000ZeventTimeZoneOffset=+09:00epcListepc=https://id.gs1.org/01/09521234567899/21/1001action=OBSERVEbizStep=https://ref.gs1.org/cbv/BizStep-shippingreadPointid=https://id.gs1.org/414/9521234567899{https://ns.example.com/epcis/}gate=G2",
+  "hash": "ni:///sha-256;36edf2dda1cc7fcec1de9e135e706c351aa05d38b443d03dc9ac2e5b0ee661a7?ver=CBV2.0"
+ },
+ {
+  "name": "readPoint extension",
+  "event": {
+   "type": "ObjectEvent",
+   "eventID": "urn:uuid:3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+   "eventTime": "2026-12-01T10:00:00.000+09:00",
+   "eventTimeZoneOffset": "+09:00",
+   "action": "OBSERVE",
+   "epcList": [
+    "https://id.gs1.org/01/09521234567899/21/1001"
+   ],
+   "bizStep": "shipping",
+   "readPoint": {
+    "id": "https://id.gs1.org/414/9521234567899",
+    "ext:gate": "G2"
+   }
+  },
+  "ext": {
+   "ext": "https://ns.example.com/epcis/"
+  },
+  "preHash": "eventType=ObjectEventeventTime=2026-12-01T01:00:00.000ZeventTimeZoneOffset=+09:00epcListepc=https://id.gs1.org/01/09521234567899/21/1001action=OBSERVEbizStep=https://ref.gs1.org/cbv/BizStep-shippingreadPointid=https://id.gs1.org/414/9521234567899readPoint{https://ns.example.com/epcis/}gate=G2",
+  "hash": "ni:///sha-256;850ee837b7a6394773f3cc867fb853e011825b852b35b2f5b065209b831f6381?ver=CBV2.0"
+ },
+ {
+  "name": "bizLocation extension",
+  "event": {
+   "type": "ObjectEvent",
+   "eventID": "urn:uuid:3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+   "eventTime": "2026-12-01T10:00:00.000+09:00",
+   "eventTimeZoneOffset": "+09:00",
+   "action": "OBSERVE",
+   "epcList": [
+    "https://id.gs1.org/01/09521234567899/21/1001"
+   ],
+   "bizStep": "shipping",
+   "readPoint": {
+    "id": "https://id.gs1.org/414/9521234567899"
+   },
+   "bizLocation": {
+    "id": "https://id.gs1.org/414/9521234567899",
+    "ext:zone": "cold"
+   }
+  },
+  "ext": {
+   "ext": "https://ns.example.com/epcis/"
+  },
+  "preHash": "eventType=ObjectEventeventTime=2026-12-01T01:00:00.000ZeventTimeZoneOffset=+09:00epcListepc=https://id.gs1.org/01/09521234567899/21/1001action=OBSERVEbizStep=https://ref.gs1.org/cbv/BizStep-shippingreadPointid=https://id.gs1.org/414/9521234567899bizLocationid=https://id.gs1.org/414/9521234567899bizLocation{https://ns.example.com/epcis/}zone=cold",
+  "hash": "ni:///sha-256;654ebeedd7d8954eed8fa976fe783be73e89cc4467d490ca29f868b01ca2f009?ver=CBV2.0"
+ },
+ {
+  "name": "sensorElement extension",
+  "event": {
+   "type": "ObjectEvent",
+   "eventID": "urn:uuid:3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+   "eventTime": "2026-12-01T10:00:00.000+09:00",
+   "eventTimeZoneOffset": "+09:00",
+   "action": "OBSERVE",
+   "epcList": [
+    "https://id.gs1.org/01/09521234567899/21/1001"
+   ],
+   "bizStep": "shipping",
+   "readPoint": {
+    "id": "https://id.gs1.org/414/9521234567899"
+   },
+   "sensorElementList": [
+    {
+     "sensorReport": [
+      {
+       "type": "Temperature",
+       "value": 4.5,
+       "uom": "CEL"
+      }
+     ],
+     "ext:probe": "P1"
+    }
+   ]
+  },
+  "ext": {
+   "ext": "https://ns.example.com/epcis/"
+  },
+  "preHash": "eventType=ObjectEventeventTime=2026-12-01T01:00:00.000ZeventTimeZoneOffset=+09:00epcListepc=https://id.gs1.org/01/09521234567899/21/1001action=OBSERVEbizStep=https://ref.gs1.org/cbv/BizStep-shippingreadPointid=https://id.gs1.org/414/9521234567899sensorElementsensorReporttype=https://ref.gs1.org/voc/Temperaturevalue=4.5uom=CELsensorElement{https://ns.example.com/epcis/}probe=P1",
+  "hash": "ni:///sha-256;aa990c3befcdf915daad3808d0c997669c50fa5734a1051d5f161773dc0bf016?ver=CBV2.0"
+ },
+ {
+  "name": "sensorMetadata extension",
+  "event": {
+   "type": "ObjectEvent",
+   "eventID": "urn:uuid:3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+   "eventTime": "2026-12-01T10:00:00.000+09:00",
+   "eventTimeZoneOffset": "+09:00",
+   "action": "OBSERVE",
+   "epcList": [
+    "https://id.gs1.org/01/09521234567899/21/1001"
+   ],
+   "bizStep": "shipping",
+   "readPoint": {
+    "id": "https://id.gs1.org/414/9521234567899"
+   },
+   "sensorElementList": [
+    {
+     "sensorMetadata": {
+      "deviceID": "urn:epc:id:giai:9521234.77",
+      "ext:probe": "P1"
+     },
+     "sensorReport": [
+      {
+       "type": "Temperature",
+       "value": 4.5,
+       "uom": "CEL"
+      }
+     ]
+    }
+   ]
+  },
+  "ext": {
+   "ext": "https://ns.example.com/epcis/"
+  },
+  "preHash": "eventType=ObjectEventeventTime=2026-12-01T01:00:00.000ZeventTimeZoneOffset=+09:00epcListepc=https://id.gs1.org/01/09521234567899/21/1001action=OBSERVEbizStep=https://ref.gs1.org/cbv/BizStep-shippingreadPointid=https://id.gs1.org/414/9521234567899sensorElementsensorMetadatadeviceID=https://id.gs1.org/8004/952123477sensorReporttype=https://ref.gs1.org/voc/Temperaturevalue=4.5uom=CELsensorElementsensorMetadata{https://ns.example.com/epcis/}probe=P1",
+  "hash": "ni:///sha-256;1d7577fb9698c045b4ba68f5bf617bc258c6a8fc405fe434315650ce14a6e411?ver=CBV2.0"
+ },
+ {
+  "name": "sensorReport extension",
+  "event": {
+   "type": "ObjectEvent",
+   "eventID": "urn:uuid:3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+   "eventTime": "2026-12-01T10:00:00.000+09:00",
+   "eventTimeZoneOffset": "+09:00",
+   "action": "OBSERVE",
+   "epcList": [
+    "https://id.gs1.org/01/09521234567899/21/1001"
+   ],
+   "bizStep": "shipping",
+   "readPoint": {
+    "id": "https://id.gs1.org/414/9521234567899"
+   },
+   "sensorElementList": [
+    {
+     "sensorReport": [
+      {
+       "type": "Temperature",
+       "value": 4.5,
+       "uom": "CEL",
+       "ext:probe": "P1"
+      }
+     ]
+    }
+   ]
+  },
+  "ext": {
+   "ext": "https://ns.example.com/epcis/"
+  },
+  "preHash": "eventType=ObjectEventeventTime=2026-12-01T01:00:00.000ZeventTimeZoneOffset=+09:00epcListepc=https://id.gs1.org/01/09521234567899/21/1001action=OBSERVEbizStep=https://ref.gs1.org/cbv/BizStep-shippingreadPointid=https://id.gs1.org/414/9521234567899sensorElementsensorReporttype=https://ref.gs1.org/voc/Temperaturevalue=4.5uom=CELsensorElementsensorReport{https://ns.example.com/epcis/}probe=P1",
+  "hash": "ni:///sha-256;012e0d30a92650690cd07c6d715bbdf30289ee77209c6f64787da0ad8a76b9b8?ver=CBV2.0"
+ },
+ {
+  "name": "extensions everywhere",
+  "event": {
+   "type": "ObjectEvent",
+   "eventID": "urn:uuid:3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+   "eventTime": "2026-12-01T10:00:00.000+09:00",
+   "eventTimeZoneOffset": "+09:00",
+   "action": "OBSERVE",
+   "epcList": [
+    "https://id.gs1.org/01/09521234567899/21/1001"
+   ],
+   "bizStep": "shipping",
+   "readPoint": {
+    "id": "https://id.gs1.org/414/9521234567899",
+    "ext:gate": "G2"
+   },
+   "bizLocation": {
+    "id": "https://id.gs1.org/414/9521234567899",
+    "ext:zone": "cold"
+   },
+   "ext:run": 7,
+   "sensorElementList": [
+    {
+     "sensorMetadata": {
+      "ext:probe": "P1"
+     },
+     "sensorReport": [
+      {
+       "type": "Temperature",
+       "value": 4.5,
+       "uom": "CEL",
+       "ext:raw": true
+      }
+     ],
+     "ext:unit": "U"
+    }
+   ]
+  },
+  "ext": {
+   "ext": "https://ns.example.com/epcis/"
+  },
+  "preHash": "eventType=ObjectEventeventTime=2026-12-01T01:00:00.000ZeventTimeZoneOffset=+09:00epcListepc=https://id.gs1.org/01/09521234567899/21/1001action=OBSERVEbizStep=https://ref.gs1.org/cbv/BizStep-shippingreadPointid=https://id.gs1.org/414/9521234567899bizLocationid=https://id.gs1.org/414/9521234567899sensorElementsensorReporttype=https://ref.gs1.org/voc/Temperaturevalue=4.5uom=CELreadPoint{https://ns.example.com/epcis/}gate=G2bizLocation{https://ns.example.com/epcis/}zone=coldsensorElementsensorMetadata{https://ns.example.com/epcis/}probe=P1sensorReport{https://ns.example.com/epcis/}raw=true{https://ns.example.com/epcis/}unit=U{https://ns.example.com/epcis/}run=7",
+  "hash": "ni:///sha-256;234a6354cc645d53cd06f4e11601d4bf9c87caae3502a4d8cc432e892ba507e8?ver=CBV2.0"
+ },
+ {
+  "name": "transformationID as a GDTI URN",
+  "event": {
+   "type": "TransformationEvent",
+   "eventID": "urn:uuid:3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+   "eventTime": "2026-12-01T10:00:00.000+09:00",
+   "eventTimeZoneOffset": "+09:00",
+   "bizStep": "shipping",
+   "readPoint": {
+    "id": "https://id.gs1.org/414/9521234567899"
+   },
+   "transformationID": "urn:epc:id:gdti:9521234.55555.1234",
+   "inputEPCList": [
+    "https://id.gs1.org/01/09521234567899/21/1001"
+   ],
+   "outputEPCList": [
+    "https://id.gs1.org/01/09521234567899/21/1002"
+   ]
+  },
+  "ext": {
+   "ext": "https://ns.example.com/epcis/"
+  },
+  "preHash": "eventType=TransformationEventeventTime=2026-12-01T01:00:00.000ZeventTimeZoneOffset=+09:00inputEPCListepc=https://id.gs1.org/01/09521234567899/21/1001outputEPCListepc=https://id.gs1.org/01/09521234567899/21/1002transformationID=https://id.gs1.org/253/95212345555511234bizStep=https://ref.gs1.org/cbv/BizStep-shippingreadPointid=https://id.gs1.org/414/9521234567899",
+  "hash": "ni:///sha-256;1e6e84ed675131fe76e9c1013254ce535609f7aac5fe7f56ca85193f88a95b33?ver=CBV2.0"
+ },
+ {
+  "name": "transformationID on a custom domain",
+  "event": {
+   "type": "TransformationEvent",
+   "eventID": "urn:uuid:3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+   "eventTime": "2026-12-01T10:00:00.000+09:00",
+   "eventTimeZoneOffset": "+09:00",
+   "bizStep": "shipping",
+   "readPoint": {
+    "id": "https://id.gs1.org/414/9521234567899"
+   },
+   "transformationID": "https://example.com/253/95212345555511234?x=1",
+   "inputEPCList": [
+    "https://id.gs1.org/01/09521234567899/21/1001"
+   ],
+   "outputEPCList": [
+    "https://id.gs1.org/01/09521234567899/21/1002"
+   ]
+  },
+  "ext": {
+   "ext": "https://ns.example.com/epcis/"
+  },
+  "preHash": "eventType=TransformationEventeventTime=2026-12-01T01:00:00.000ZeventTimeZoneOffset=+09:00inputEPCListepc=https://id.gs1.org/01/09521234567899/21/1001outputEPCListepc=https://id.gs1.org/01/09521234567899/21/1002transformationID=https://id.gs1.org/253/95212345555511234bizStep=https://ref.gs1.org/cbv/BizStep-shippingreadPointid=https://id.gs1.org/414/9521234567899",
+  "hash": "ni:///sha-256;1e6e84ed675131fe76e9c1013254ce535609f7aac5fe7f56ca85193f88a95b33?ver=CBV2.0"
+ },
+ {
+  "name": "extension value as an SGTIN URN",
+  "event": {
+   "type": "ObjectEvent",
+   "eventID": "urn:uuid:3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+   "eventTime": "2026-12-01T10:00:00.000+09:00",
+   "eventTimeZoneOffset": "+09:00",
+   "action": "OBSERVE",
+   "epcList": [
+    "https://id.gs1.org/01/09521234567899/21/1001"
+   ],
+   "bizStep": "shipping",
+   "readPoint": {
+    "id": "https://id.gs1.org/414/9521234567899"
+   },
+   "ext:item": "urn:epc:id:sgtin:9521234.056789.7"
+  },
+  "ext": {
+   "ext": "https://ns.example.com/epcis/"
+  },
+  "preHash": "eventType=ObjectEventeventTime=2026-12-01T01:00:00.000ZeventTimeZoneOffset=+09:00epcListepc=https://id.gs1.org/01/09521234567899/21/1001action=OBSERVEbizStep=https://ref.gs1.org/cbv/BizStep-shippingreadPointid=https://id.gs1.org/414/9521234567899{https://ns.example.com/epcis/}item=https://id.gs1.org/01/09521234567899/21/7",
+  "hash": "ni:///sha-256;a73426167f26fdf5a56b113e1936178ee017e635ff717918f4959e1e3b00a988?ver=CBV2.0"
+ },
+ {
+  "name": "extension value as a custom Digital Link",
+  "event": {
+   "type": "ObjectEvent",
+   "eventID": "urn:uuid:3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+   "eventTime": "2026-12-01T10:00:00.000+09:00",
+   "eventTimeZoneOffset": "+09:00",
+   "action": "OBSERVE",
+   "epcList": [
+    "https://id.gs1.org/01/09521234567899/21/1001"
+   ],
+   "bizStep": "shipping",
+   "readPoint": {
+    "id": "https://id.gs1.org/414/9521234567899"
+   },
+   "ext:item": "https://example.com/01/09521234567899/10/L1/21/7?17=271231"
+  },
+  "ext": {
+   "ext": "https://ns.example.com/epcis/"
+  },
+  "preHash": "eventType=ObjectEventeventTime=2026-12-01T01:00:00.000ZeventTimeZoneOffset=+09:00epcListepc=https://id.gs1.org/01/09521234567899/21/1001action=OBSERVEbizStep=https://ref.gs1.org/cbv/BizStep-shippingreadPointid=https://id.gs1.org/414/9521234567899{https://ns.example.com/epcis/}item=https://id.gs1.org/01/09521234567899/21/7",
+  "hash": "ni:///sha-256;a73426167f26fdf5a56b113e1936178ee017e635ff717918f4959e1e3b00a988?ver=CBV2.0"
+ },
+ {
+  "name": "deviceMetadata with a query",
+  "event": {
+   "type": "ObjectEvent",
+   "eventID": "urn:uuid:3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+   "eventTime": "2026-12-01T10:00:00.000+09:00",
+   "eventTimeZoneOffset": "+09:00",
+   "action": "OBSERVE",
+   "epcList": [
+    "https://id.gs1.org/01/09521234567899/21/1001"
+   ],
+   "bizStep": "shipping",
+   "readPoint": {
+    "id": "https://id.gs1.org/414/9521234567899"
+   },
+   "sensorElementList": [
+    {
+     "sensorMetadata": {
+      "deviceMetadata": "https://id.gs1.org/8004/952123477?x=1"
+     },
+     "sensorReport": [
+      {
+       "type": "Temperature",
+       "value": 4.5,
+       "uom": "CEL"
+      }
+     ]
+    }
+   ]
+  },
+  "ext": {
+   "ext": "https://ns.example.com/epcis/"
+  },
+  "preHash": "eventType=ObjectEventeventTime=2026-12-01T01:00:00.000ZeventTimeZoneOffset=+09:00epcListepc=https://id.gs1.org/01/09521234567899/21/1001action=OBSERVEbizStep=https://ref.gs1.org/cbv/BizStep-shippingreadPointid=https://id.gs1.org/414/9521234567899sensorElementsensorMetadatadeviceMetadata=https://id.gs1.org/8004/952123477sensorReporttype=https://ref.gs1.org/voc/Temperaturevalue=4.5uom=CEL",
+  "hash": "ni:///sha-256;5d4ce95c0069c64e4da169c957727b402779360d1f4ff01ef61e3cdd87389819?ver=CBV2.0"
+ },
+ {
+  "name": "epcList on a custom domain",
+  "event": {
+   "type": "ObjectEvent",
+   "eventID": "urn:uuid:3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+   "eventTime": "2026-12-01T10:00:00.000+09:00",
+   "eventTimeZoneOffset": "+09:00",
+   "action": "OBSERVE",
+   "epcList": [
+    "https://example.com/01/09521234567899/10/L1/21/1001?17=271231"
+   ],
+   "bizStep": "shipping",
+   "readPoint": {
+    "id": "https://id.gs1.org/414/9521234567899"
+   }
+  },
+  "ext": {
+   "ext": "https://ns.example.com/epcis/"
+  },
+  "preHash": "eventType=ObjectEventeventTime=2026-12-01T01:00:00.000ZeventTimeZoneOffset=+09:00epcListepc=https://id.gs1.org/01/09521234567899/21/1001action=OBSERVEbizStep=https://ref.gs1.org/cbv/BizStep-shippingreadPointid=https://id.gs1.org/414/9521234567899",
+  "hash": "ni:///sha-256;b88c68c45a66f611e00a1512b609a2321e18418648da464f93d0b3455cdd7e73?ver=CBV2.0"
+ },
+ {
+  "name": "sensor exception and reference system",
+  "event": {
+   "type": "ObjectEvent",
+   "eventID": "urn:uuid:3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+   "eventTime": "2026-12-01T10:00:00.000+09:00",
+   "eventTimeZoneOffset": "+09:00",
+   "action": "OBSERVE",
+   "epcList": [
+    "https://id.gs1.org/01/09521234567899/21/1001"
+   ],
+   "bizStep": "shipping",
+   "readPoint": {
+    "id": "https://id.gs1.org/414/9521234567899"
+   },
+   "sensorElementList": [
+    {
+     "sensorReport": [
+      {
+       "type": "Dimensionless",
+       "exception": "ALARM_CONDITION",
+       "coordinateReferenceSystem": "https://example.org/crs/4326"
+      }
+     ]
+    }
+   ]
+  },
+  "ext": {
+   "ext": "https://ns.example.com/epcis/"
+  },
+  "preHash": "eventType=ObjectEventeventTime=2026-12-01T01:00:00.000ZeventTimeZoneOffset=+09:00epcListepc=https://id.gs1.org/01/09521234567899/21/1001action=OBSERVEbizStep=https://ref.gs1.org/cbv/BizStep-shippingreadPointid=https://id.gs1.org/414/9521234567899sensorElementsensorReporttype=https://ref.gs1.org/voc/Dimensionlessexception=https://ref.gs1.org/voc/ALARM_CONDITIONcoordinateReferenceSystem=https://example.org/crs/4326",
+  "hash": "ni:///sha-256;cbb689f8641fcbcf833e4c77a047b69a8d6a63d11015fc31a0b1653a0f07d082?ver=CBV2.0"
+ },
+ {
+  "name": "four fractional digits",
+  "event": {
+   "type": "ObjectEvent",
+   "eventID": "urn:uuid:3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+   "eventTime": "2026-12-01T01:00:00.1235Z",
+   "eventTimeZoneOffset": "+09:00",
+   "action": "OBSERVE",
+   "epcList": [
+    "https://id.gs1.org/01/09521234567899/21/1001"
+   ],
+   "bizStep": "shipping",
+   "readPoint": {
+    "id": "https://id.gs1.org/414/9521234567899"
+   }
+  },
+  "ext": {
+   "ext": "https://ns.example.com/epcis/"
+  },
+  "preHash": "eventType=ObjectEventeventTime=2026-12-01T01:00:00.124ZeventTimeZoneOffset=+09:00epcListepc=https://id.gs1.org/01/09521234567899/21/1001action=OBSERVEbizStep=https://ref.gs1.org/cbv/BizStep-shippingreadPointid=https://id.gs1.org/414/9521234567899",
+  "hash": "ni:///sha-256;a79edc1c56ef9153c2edb2bfff3e11c16b31cbe1026bf87eb613b63f2aaf58e2?ver=CBV2.0"
+ }
+]

@@ -69,12 +69,14 @@ node scripts/epcis.cjs cbv validate --file kits/full/examples/cbv/base.json --fi
 | 1 | 사용법, 읽기, JSON 구문 또는 정규화 실패. 입력을 확인한 뒤 다시 실행 |
 | 2 | CBV 검사 오류, 정확한 조회 실패 또는 당사자 연결 보류. 원본을 보존하고 원인 확인 |
 
+다른 명령까지 포함한 종료 코드의 뜻은 [결과 읽는 법](results.md#exit-codes)에 있습니다.
+
 `--file`은 로컬 `.json` 또는 `.jsonld` 일반 파일이며 파일마다 최대 4 MiB입니다. 검사는 1~16개 문서, 정규화와 소유자 대조는 1개 사건 문서를 받습니다. 표준 컨텍스트와 `ext` 또는 `x_name` 확장 사전만 받습니다. 같은 이름을 다른 의미로 재정의한 컨텍스트, 중복 키와 잘못된 UTF-8은 거부합니다.
 
 <a id="receipt"></a>
-### 검증 영수증 확인하기
+### 검증 기록(receipt) 확인하기
 
-`cbv validate --receipt`는 판정에 영수증(`epcis/validation-receipt/1.1`)을 붙입니다. 옵션을 생략한 기본 출력은 그대로입니다.
+`cbv validate --receipt`는 판정에 검증 기록(receipt, `epcis/validation-receipt/1.1`, `--mask`를 쓰면 `1.2`)을 붙입니다. 어떤 문서를 어떤 규칙으로 검사해 무슨 결과가 나왔는지 해시로 남긴 것입니다. 옵션을 생략한 기본 출력은 그대로입니다. Windows PowerShell 5.1에서는 `>` 대신 [Out-File로 저장](results.md#save)하세요.
 
 ```sh
 node scripts/epcis.cjs cbv validate --file kits/full/examples/epcis/r7.json --profile compatible --receipt > receipt.json
@@ -82,29 +84,39 @@ node scripts/epcis.cjs contracts verifyReceipt --receipt receipt.json
 node scripts/epcis.cjs contracts verifyReceipt --receipt receipt.json --file kits/full/examples/epcis/r7.json
 ```
 
-| 영수증 필드 | 고정하는 내용 | 어긋나면 표시되는 `mismatches` |
+| 검증 기록 필드 | 고정하는 내용 | 어긋나면 표시되는 `mismatches` |
 |---|---|---|
 | `documents` | 문서마다 내용의 SHA-256. 키 순서와 공백은 무시하고 문서 순서는 구별 | `documents` (`--file` 필요) |
 | `verdict` | 판정 건수, 보고된 규칙 코드별 건수, 전체 보고서의 해시 | `verdict` (`--file` 필요), `report` |
 | `ruleset.components` | 어휘, 단위표, 적합성 케이스, `review.cjs`가 불러오는 코드 7개 파일 | `terms`, `unitTable`, `conformanceCases`, `code`. 바뀐 파일은 `changedCode`에 표시 |
 | `masked` | `--mask`로 가린 사건 | `masked` (`--file` 필요) |
-| `digest` | 영수증의 나머지 필드 전체 | `seal` |
+| `digest` | 검증 기록의 나머지 필드 전체 | `seal` |
 
-`--file`을 주면 문서 해시를 대조하고 **지금 설치된 규칙으로 검사를 다시 실행**합니다. `code`가 바뀌었지만 `checks.verdict`가 `reproduced`이면 새 코드에서도 이 문서의 판정은 같다는 뜻입니다. 주석만 고쳐도 파일 해시는 달라집니다. 정해진 필드 밖의 내용이 섞인 영수증은 `unknownField`로 거절합니다. `limits`는 안내문이라 원본과 대조하지 않습니다. 일치하면 종료 코드 0, 하나라도 어긋나면 2입니다.
+`--file`을 주면 문서 해시를 대조하고 **지금 설치된 규칙으로 검사를 다시 실행**합니다. 검증 기록은 검사 코드의 해시도 담으므로 **그 코드가 바뀐 버전에서 확인하면 `code`로 어긋나고 종료 코드 2입니다.** 이때 `checks.verdict`가 `reproduced`이면 지금 버전에서도 이 문서의 판정은 같다는 뜻입니다. 주석만 고쳐도 파일 해시는 달라집니다. 정해진 필드 밖의 내용이 섞인 검증 기록은 `unknownField`로 거절합니다. `limits`는 안내문이라 원본과 대조하지 않습니다. 일치하면 종료 코드 0, 하나라도 어긋나면 2입니다.
 
-**해시로 알 수 없는 것도 있습니다.** 영수증에는 서명이 없어서 내용을 고친 사람이 `digest`까지 다시 계산할 수 있습니다. 이런 영수증은 `--file` 없이는 통과합니다. 발행자와 발행 시각도 증명하지 않습니다. `--mask`를 쓰면 식별자는 가려지지만, 같은 원본을 가진 사람은 문서 해시로 원본이 맞는지 확인할 수 있습니다.
+검증 기록에 적힌 합격 여부는 `verifyReceipt`의 `verdict.valid`에 나옵니다. 기록은 온전한데 판정이 불합격이면 `RECORDED_VERDICT_FAILED`로 알리고, 종료 코드는 0입니다.
 
-영수증을 포함한 출력은 64 MiB까지 발행하고 읽습니다. `--mask`는 사건 전체를 다시 담으므로 큰 파일을 여러 개 묶으면 넘을 수 있습니다. 이때는 발행을 거절하니 문서를 나눠 발행하세요.
+**해시로 알 수 없는 것도 있습니다.** 기본은 서명이 없어서 내용을 고친 사람이 `digest`까지 다시 계산할 수 있습니다. 이렇게 고친 검증 기록은 `--file` 없이는 `valid: true`이고 종료 코드 0입니다. 그래서 원본도, 확인한 서명도 없으면 `RECEIPT_NOT_CONFIRMED`로 검토를 요청합니다. 서명은 `contracts validationReceipt --sign-key`로 붙이고 `contracts verifyReceipt --verify-key`로 확인합니다([사용법](signing.md#sign)). `cbv validate --receipt`는 서명 옵션을 받지 않습니다.
 
-v0.10.0이 발행한 `1.0` 영수증에는 문서와 코드 해시가 없습니다. 기본으로 `legacyFormat`을 표시하고 거절합니다. 그대로 받아들이면 새 영수증의 버전 표시만 바꿔 검사를 피할 수 있기 때문입니다. 원본이 있으면 영수증을 새로 발행하세요. 원본이 없어 이전 수준의 규칙 대조만 필요하면 `--allow-legacy`를 붙입니다. 이때도 어휘, 단위표, 적합성 케이스가 발행 당시와 달라졌다면 `terms`, `unitTable`, `conformanceCases`를 표시하고 거절합니다. 적합성 케이스를 추가하기만 해도 달라지므로, 판정이 여전히 같은지는 `--file`을 준 결과의 `checks.verdict`로 확인하세요.
+`--mask`를 쓰면 식별자를 가리고, 확장 필드와 직접 정한 측정 종류의 센서값은 지웁니다([남는 것과 지우는 것](signing.md#mask)). 짐작한 번호를 넣어 알아내지 못하도록 비밀값이 필요합니다([만드는 법](signing.md#mask)). 원본과 비밀값을 가진 사람은 원본이 맞는지 확인할 수 있습니다. 비밀값이 없는 거래처에는 [`receipt` 부분만 보내세요](signing.md#mask). 출력 전체를 비밀값 없이 확인하면 비교하지 못한 필드를 `REPORT_NOT_COMPARED`로 알립니다. v0.14.1까지 `--mask`로 만든 검증 기록은 가린 방법이 달라 원본과 비교할 수 없으므로 `legacyMask`로 표시하고 거절합니다. 새로 발행하세요. `--allow-legacy`는 이 비교만 건너뜁니다. 코드가 바뀌었다는 `code`는 그대로 남습니다.
+
+검증 기록을 포함한 출력은 64 MiB까지 발행하고 읽습니다. `--mask`는 사건 전체를 다시 담으므로 큰 파일을 여러 개 묶으면 넘을 수 있습니다. 이때는 발행을 거절하니 문서를 나눠 발행하세요.
+
+v0.10.0이 발행한 `1.0` 검증 기록에는 문서와 코드 해시가 없습니다. 기본으로 `legacyFormat`을 표시하고 거절합니다. 그대로 받아들이면 새 검증 기록의 버전 표시만 바꿔 검사를 피할 수 있기 때문입니다. 원본이 있으면 검증 기록을 새로 발행하세요. 원본이 없어 이전 수준의 규칙 대조만 필요하면 `--allow-legacy`를 붙입니다. 이때도 어휘, 단위표, 적합성 케이스가 발행 당시와 달라졌다면 `terms`, `unitTable`, `conformanceCases`를 표시하고 거절합니다. 적합성 케이스를 추가하기만 해도 달라지므로, 판정이 여전히 같은지는 `--file`을 준 결과의 `checks.verdict`로 확인하세요.
 
 <a id="withdrawals"></a>
 ### 틀린 규칙을 철회하고 옛 판정 찾기
 
-규칙을 고치면 새 판정은 바로잡히지만 이미 발행한 영수증은 그대로 남습니다. [철회 기록](../kits/full/epcis/cbv/withdrawals.json)은 어떤 규칙이 왜 틀렸는지 남기고, `withdrawalImpact`는 그 규칙에 기댄 영수증을 찾습니다. 배포본의 기록은 비어 있습니다. 거래처나 현장에서 따로 관리하는 기록은 `--withdrawals`로 더합니다.
+규칙을 고치면 새 판정은 바로잡히지만 이미 발행한 검증 기록은 그대로 남습니다. [철회 기록](../kits/full/epcis/cbv/withdrawals.json)은 어떤 규칙이 왜 틀렸는지 남기고, `withdrawalImpact`는 그 규칙에 기댄 검증 기록을 찾습니다. 배포본의 기록은 비어 있습니다. 거래처나 현장에서 따로 관리하는 기록은 `--withdrawals`로 더합니다.
 
 ```sh
-node scripts/epcis.cjs contracts withdrawalImpact --receipt a.json --receipt b.json --withdrawals withdrawals.json
+node scripts/epcis.cjs contracts withdrawalImpact --receipt receipt.json
+```
+
+보관한 파일이 여럿이면 `--receipt`를 반복하고, 따로 관리하는 기록은 다음처럼 더합니다. 파일 이름은 여러분 것으로 바꾸세요.
+
+```text
+node scripts/epcis.cjs contracts withdrawalImpact --receipt 내-검증기록-1.json --receipt 내-검증기록-2.json --withdrawals 내-철회기록.json
 ```
 
 아래는 형식을 보여 주는 가상의 기록입니다. 실제로 철회한 규칙이 아닙니다.
@@ -127,43 +139,55 @@ node scripts/epcis.cjs contracts withdrawalImpact --receipt a.json --receipt b.j
 |---|---|
 | `subject` | 규칙 하나는 `rule:<코드>`, 표는 `data:terms`나 `data:unitTable`, 코드 파일은 `code:cbv/units.cjs`처럼 적습니다. 표와 파일을 철회하면 거기에 기댄 규칙까지 함께 따라갑니다. |
 | `effect` | 정상을 문제로 보고했으면 `over-reported`, 문제를 놓쳤으면 `under-reported`, 둘 다면 `both`입니다. |
-| `rulesets` | 틀린 규칙셋의 해시입니다. 영수증 맨 끝의 `digest`가 아니라 `ruleset.digest`를 적습니다. 생략하면 모든 규칙셋을 뜻합니다. |
-| `correctedRulesets` | 규칙을 고친 뒤의 규칙셋 해시입니다. 여기에 적은 규칙셋의 영수증만 제외합니다. 어느 목록에도 없으면 지금 설치된 규칙셋이라도 후보로 남기므로, 고친 버전을 낼 때마다 추가하세요. |
+| `rulesets` | 틀린 규칙셋의 해시입니다. 검증 기록 맨 끝의 `digest`가 아니라 `ruleset.digest`를 적습니다. 생략하면 모든 규칙셋을 뜻합니다. |
+| `correctedRulesets` | 규칙을 고친 뒤의 규칙셋 해시입니다. 여기에 적은 규칙셋의 검증 기록만 제외합니다. 어느 목록에도 없으면 지금 설치된 규칙셋이라도 후보로 남기므로, 고친 버전을 낼 때마다 추가하세요. |
 | `replacement` | 고친 버전이나 대체 규칙에 대한 설명입니다. 선택 사항입니다. |
 
 | 결과 `tier` | 뜻 |
 |---|---|
-| `exact` | 철회한 규칙이 그 영수증에서 실제로 무언가를 보고했습니다. |
-| `estimated` | 영수증만으로는 제외할 수 없는 후보입니다. 규칙이 문제를 놓친 경우, 목록에 없는 규칙셋, 건수나 해시의 앞뒤가 맞지 않는 영수증, 규칙 코드가 없는 v0.10.0 영수증이 여기에 들어갑니다. 이유는 `because`에 표시합니다. |
+| `exact` | 철회한 규칙이 그 검증 기록에서 실제로 무언가를 보고했습니다. |
+| `estimated` | 검증 기록만으로는 제외할 수 없는 후보입니다. 규칙이 문제를 놓친 경우, 목록에 없는 규칙셋, 건수나 해시의 앞뒤가 맞지 않는 검증 기록, 규칙 코드가 없는 v0.10.0 검증 기록이 여기에 들어갑니다. 이유는 `because`에 표시합니다. |
 | `null` | 기록된 철회에 기대지 않았습니다. 규칙이 옳다는 뜻은 아닙니다. |
 
-다시 볼 영수증이 있으면 종료 코드 2를 반환합니다. 옛 영수증은 고치지 않습니다. 영수증에는 서명이 없어서, 앞뒤가 맞게 고친 영수증은 이 명령으로 가려낼 수 없습니다. 원본 문서로 `cbv validate --receipt`를 다시 실행해 새로 발행하세요. 전달한 영수증만 찾으므로, 영수증 없이 `--cbv`로 저장한 사건은 나오지 않습니다.
+다시 볼 검증 기록이 있으면 종료 코드 2를 반환합니다. 옛 검증 기록은 고치지 않습니다. `--verify-key`를 주면 서명도 확인하고, 맞지 않는 검증 기록은 후보로 남깁니다(`doubtful`). 서명이 없는 검증 기록은 앞뒤가 맞게 고쳤을 때 가려내지 못합니다. 기본은 서명이 없고 `contracts validationReceipt --sign-key`로 붙입니다. 원본 문서로 `cbv validate --receipt`를 다시 실행해 새로 발행하세요. 전달한 검증 기록만 찾으므로, 검증 기록 없이 `--cbv`로 저장한 사건은 나오지 않습니다.
 
 <a id="weighted-lineage"></a>
 ### 수량 가중 계보와 판정 프로파일
 
-`weightedBlastRadius`는 blast radius의 도달 범위에 기여 분율을 더합니다. 혼합 변환에서는 출력이 각 입력의 수량 비율을 이어받는 균일 혼합을 가정하고, 변환마다 단위별 입력·출력 합계를 질량 수지로 검사합니다. `--tolerance`는 상대 허용오차입니다.
+`blastRadius`는 회수 대상이 될 수 있는 물건을 찾고, `weightedBlastRadius`는 거기에 원료가 차지하는 비율(기여 분율)을 더합니다. 혼합 변환에서는 출력이 각 입력의 수량 비율을 이어받는 균일 혼합을 가정하고, 공정마다 단위별 입력·출력 합계를 질량 수지로 검사합니다. `transformationID`가 같은 사건은 한 공정으로 봅니다. 용기째 투입한 원료는 포장 기록에 적힌 수량으로 셈합니다. `--tolerance`는 상대 허용오차입니다.
 
 ```sh
 node scripts/epcis.cjs contracts weightedBlastRadius --file kits/full/examples/epcis/r7.json --root https://id.gs1.org/01/09520123456795/10/R7 --tolerance 0.01
 ```
 
+찾은 물건마다 어떤 관계인지 `relation`에 표시합니다. 관계가 강한 것부터 찾으므로 `--budget`으로 출력 수를 제한해도 강한 관계가 먼저 남습니다. 한도를 넘어 잘렸으면 `alerts`로 알립니다.
+
+| `relation` | 뜻 |
+|---|---|
+| `material` | 대상으로 만든 것입니다. 대상이 로트면 그 로트의 일련번호도 들어갑니다. |
+| `contents` | 대상이나 대상으로 만든 것 안에 들어 있던 것입니다. |
+| `container` | 영향받은 물건이 담겼던 용기입니다. 부품을 끼운 제품도 여기에 들어갑니다. |
+| `co-packed` | 영향받은 물건과 같은 때 같은 용기에 있었거나, 그런 이웃으로 만든 것입니다. 원료가 들어 있다는 뜻이 아닙니다. |
+
 | 결과 | 뜻 |
 |---|---|
+| `tier` | `exact`는 일련번호끼리만 이어진 `material`과 `contents`입니다. 나머지는 확인할 후보인 `estimated`입니다. |
 | `fraction` | 루트가 해당 노드의 몇 분율을 설명하는지. 회계상의 몫이며 개별 단위의 측정값이 아닙니다. |
-| `tier: unknown` | 입력 단위가 섞여 환산할 수 없거나, 공급 단계 하나가 문서에 없어 분율을 정할 수 없습니다. 하한만 `fractionLowerBound`에 남습니다. |
+| `tier: unknown` | 분율을 정할 수 없습니다. 단위가 섞였거나, 앞 단계 기록이나 용기의 내용물을 모르거나, 한 드럼을 여러 공정에 나눠 쓴 경우입니다. `container`와 `co-packed`는 늘 여기에 들어갑니다. 하한만 `fractionLowerBound`에 남습니다. |
 | `populationCollapse` | 미수집 입력 단계가 경로에 있어 포함 범위를 모집단 전체 아래로 좁힐 수 없습니다. |
 | `massBalance[].status` | 단위별 수지가 `balanced`, `imbalanced`, 수량을 알 수 없어 `unknown` 중 하나입니다. 서로 다른 단위는 환산하지 않습니다. |
-| `custody.model` | `identity-preservation`, `segregation`, `mass-balance`, `unknown` 중 하나와 분율이 알려진 노드의 비율인 `provenanceCoverage`를 함께 표시합니다. |
+| `custody.model` | `identity-preservation`, `segregation`, `mass-balance`, `unknown` 중 하나와 분율이 알려진 노드의 비율인 `provenanceCoverage`를 함께 표시합니다. 찾은 것이 없으면 둘 다 `null`입니다. |
 
-`judgmentProfile`은 판정 뒤의 선택을 선언으로 고정합니다. 결정은 허용오차(`tolerance`), 마스킹 수준(`masking`), 그래프 깊이(`graphDepth`), 센서 임계(`sensorThreshold`) 네 가지이며, 이름 있는 프로파일 `baseline`, `strict`, `recall` 중 하나를 고르거나 `--profile-file`로 네 결정을 모두 선언합니다. 일부만 선언하면 거절합니다. 판정에는 프로파일, 입력 문서, 규칙셋, 영수증의 해시가 남습니다.
+`judgmentProfile`은 판정 뒤의 선택을 선언으로 고정합니다. 결정은 허용오차(`tolerance`), 마스킹 수준(`masking`), 그래프 깊이(`graphDepth`), 센서 임계(`sensorThreshold`) 네 가지이며, 이름 있는 프로파일 `baseline`, `strict`, `recall` 중 하나를 고르거나 `--profile-file`로 네 결정을 모두 선언합니다. 일부만 선언하면 거절합니다. 결정이 다른 프로파일에 `baseline`, `strict`, `recall`이라는 이름을 붙여도 거절하니 다른 이름을 쓰세요. 판정에는 프로파일, 입력 문서, 규칙셋, 검증 기록의 해시와 함께, 결과가 한도에서 잘렸는지(`lineage.truncated`)와 확인할 이유(`alerts`)가 남습니다. 센서 임계는 적어 두기만 하고 평가하지 않습니다. 선언하면 `notEvaluated`에 `sensorThreshold`가 남으니 센서값은 `sensorTraceAnomaly`로 따로 확인하세요. `strict`는 판정 안의 식별자를 가리므로 `--secret-file`이 필요합니다([만드는 법](signing.md#mask)). 다시 확인할 때도 같은 비밀값을 줍니다.
 
 ```sh
-node scripts/epcis.cjs contracts judgmentProfile --file kits/full/examples/epcis/r7.json --root https://id.gs1.org/01/09520123456795/10/R7 --profile strict > judgment.json
+node scripts/epcis.cjs contracts judgmentProfile --file kits/full/examples/epcis/r7.json --root https://id.gs1.org/01/09520123456795/10/R7 --profile baseline > judgment.json
 node scripts/epcis.cjs contracts judgmentStaleness --judgment judgment.json --file kits/full/examples/epcis/r7.json
 ```
 
-`judgmentStaleness`는 입력이나 규칙셋이 판정 당시와 달라졌으면 `stale`과 이유(`inputs-changed`, `ruleset-changed`)를 표시하고 종료 코드 2를 반환합니다. stale은 판정이 틀렸다는 뜻이 아니라 지금 입력으로 다시 판정하라는 뜻입니다. 규칙이 틀려서 철회한 경우는 위의 `withdrawalImpact`가 찾습니다. 판정에도 서명은 없습니다.
+`judgmentStaleness`는 입력, 규칙셋, 계산 방식이 판정 당시와 달라졌으면 `stale`과 이유(`inputs-changed`, `ruleset-changed`, `lineage-calculation-changed`)를 표시하고 종료 코드 2를 반환합니다. `stale`은 판정이 틀렸다는 뜻이 아니라 지금 입력으로 다시 판정하라는 뜻입니다.
+
+원본을 함께 주면 판정에 적힌 기준으로 다시 계산해 비교합니다. 결과가 다르면 `differs`와 다른 항목을 표시하고 종료 코드 2를 반환합니다. 판정이 고쳐졌거나 다른 버전의 도구가 만들었다는 뜻이므로 **`differs`인 판정의 숫자는 쓰지 마세요.** 규칙이 틀려서 철회한 경우는 위의 `withdrawalImpact`가 찾습니다. 판정도 기본은 서명이 없고 `contracts judgmentProfile --sign-key`로 붙입니다. 확인할 때는 `judgmentStaleness`에 `--verify-key`를 줍니다([사용법](signing.md)). 판정이 `graphDepth`에서 멈췄으면 `JUDGMENT_DEPTH_LIMITED`로 알리고, 옛 판정이 기본 프로파일의 이름에 다른 결정을 담았으면 `PROFILE_NAME_TAKEN`으로 검토를 요청합니다.
 
 <a id="evidence-tiers"></a>
 ### 증거 층위와 표 보고서
@@ -179,12 +203,12 @@ node scripts/epcis.cjs contracts tableReport
 |---|---|---:|
 | `standard-clause` | EPCIS 2.0.1·CBV 2.0.0 본문이 규칙을 직접 정합니다. | 적합성 스위트 24개 |
 | `synthetic-fixture` | 이 프로젝트의 프로파일·정책 선택을 합성 케이스로 고정합니다. | 적합성 스위트 14개, 센서 벤치마크 18개 |
-| `planted-error` | 규칙 파일 사본에 오류를 하나씩 심고 검사가 알아채는지 봅니다. | 401개 |
+| `planted-error` | 규칙 파일 사본에 오류를 하나씩 심고 검사가 알아채는지 봅니다. | 409개 |
 | `external-reference` | 외부 표·등록부 스냅샷이 기대값을 정합니다. | 적합성 스위트 4개, 표준 스냅샷 대조 2건 |
 
 적합성 스위트 출력의 케이스마다 `evidenceTier`가 붙고, 층위별 합계가 `evidenceTiers`에 나옵니다. 심은 오류와 센서 벤치마크 수치는 레지스트리 기록이며, 시험이 실제 스크립트로 다시 세어 대조하므로 낡은 기록은 빌드에서 실패합니다. **층위는 근거의 출처이지 강도 등급이 아닙니다.** 합성 fixture가 지역 정책을 정확히 고정할 수도 있고, 표준 조항을 잘못 읽었을 수도 있습니다. 외부 참조 항목은 고정한 스냅샷을 가리킬 뿐 이 명령이 다시 받아 대조하지 않으므로, 원본이 그 뒤로 움직인 것은 드러나지 않습니다.
 
-`tableReport`는 판정이 기대는 두 표 자체를 검사합니다. 어휘표는 그룹별 개수와 합계 180개, 두 어휘에 같은 철자가 있는 경우, 한국어 라벨과 사건 필드가 빠진 항목을 보고합니다. 단위표는 측정 유형 72개, 단위 코드 112개, 검토한 조합 127개와 함께, 한 코드가 두 차원에 걸친 경우와 차원 벡터 모양이 틀린 경우를 찾습니다. 에너지와 토크처럼 차원이 같은 측정 유형 묶음도 표시하지만, 차원이 같다고 서로 바꿔 쓸 수 있는 것은 아닙니다. 두 표의 해시는 [검증 영수증](#receipt)이 고정하는 `terms`, `unitTable` 값과 같아서, 보고서가 어느 표를 검사했는지 영수증과 대조할 수 있습니다. 다만 이 보고서는 표를 자기 자신과 대조할 뿐 GS1·QUDT 원본과 다시 맞추지 않습니다. 원본 대조는 `verify-standards.py`와 `verify-unit-table.py`가 맡습니다. 무결성 발견이 있으면 종료 코드 2를 반환합니다.
+`tableReport`는 판정이 기대는 두 표 자체를 검사합니다. 어휘표는 그룹별 개수와 합계 180개, 두 어휘에 같은 철자가 있는 경우, 한국어 라벨과 사건 필드가 빠진 항목을 보고합니다. 단위표는 측정 유형 72개, 단위 코드 112개, 검토한 조합 127개와 함께, 한 코드가 두 차원에 걸친 경우와 차원 벡터 모양이 틀린 경우를 찾습니다. 에너지와 토크처럼 차원이 같은 측정 유형 묶음도 표시하지만, 차원이 같다고 서로 바꿔 쓸 수 있는 것은 아닙니다. 두 표의 해시는 [검증 기록](#receipt)이 고정하는 `terms`, `unitTable` 값과 같아서, 보고서가 어느 표를 검사했는지 검증 기록과 대조할 수 있습니다. 다만 이 보고서는 표를 자기 자신과 대조할 뿐 GS1·QUDT 원본과 다시 맞추지 않습니다. 원본 대조는 `verify-standards.py`와 `verify-unit-table.py`가 맡습니다. 무결성 발견이 있으면 종료 코드 2를 반환합니다.
 
 ## 3. 원본을 보존하며 표기 바꾸기
 
@@ -226,7 +250,7 @@ node scripts/epcis.cjs cbv normalize --file kits/full/examples/cbv/route.json --
 - 센서 측정 유형과 단위는 [검토한 조합](#unit-table)으로 확인합니다. 장비 교정 여부와 경보 기준은 별도 확인 사항입니다.
 - 경보에는 `booleanValue` 또는 `uriValue` 하나를 사용합니다. 배포 스키마에 맞춰 `exception`이 있어도 `type`은 필요합니다. 사설 측정량은 웹 URI 또는 선언된 접두사로 받고 경고합니다. JSON Schema의 URI 형식 검사와 호환되도록 전송 전에 `--to web`을 사용하세요.
 - 발신 검사에서 `chemicalSubstance`는 InChIKey URI, `microorganism`은 NCBI taxonomy URI 표기를 검사합니다. 등록 사실을 조회하지 않습니다. `coordinateReferenceSystem`은 URI 형식만 검사합니다.
-- `eventID` 형식 검사와 해시 일치 검사는 다릅니다. `hash`는 지원 범위에서 72개 표준 측정량과 14개 성분을 정규화합니다. [CBV 8.9절 96쪽](https://ref.gs1.org/standards/cbv/2.0.0/#page=96)의 해시 입력 순서에 없는 `exception`과 `coordinateReferenceSystem` 등은 계산을 중단합니다. 필드를 삭제해서 맞추지 마세요. 선언은 원 사건 ID를 유지합니다.
+- `eventID` 형식 검사와 해시 일치 검사는 다릅니다. `hash`는 CBV 2.0 8.9.2절의 규칙으로 표준 필드와 확장을 계산합니다. `exception`과 `coordinateReferenceSystem`은 표준의 [속성 순서](https://ref.gs1.org/standards/cbv/2.0.0/#page=96)에 없어서 공개 참조 구현의 자리를 따릅니다. `certificationInfo`와 `recordTime`은 해시에 들어가지 않으므로 바뀌어도 해시는 같습니다. 표준과 참조 구현 어느 쪽도 표기를 정하지 않은 값이 있으면 필드 이름을 알리고 멈춥니다. 필드를 삭제해서 맞추지 마세요. 선언은 원 사건 ID를 유지합니다.
 
 ```sh
 node scripts/epcis.cjs hash --file kits/full/examples/cbv/xyz.json --index 0
@@ -249,7 +273,7 @@ node scripts/epcis.cjs hash --file kits/full/examples/cbv/xyz.json --index 0
 
 [CBV 2.0 56~61쪽](https://ref.gs1.org/standards/cbv/2.0.0/#page=56)을 기준으로 사람이 조합을 검토했습니다. 58쪽의 `Exposure`는 빛에 대한 노광량으로 `B64`(럭스초)·`B63`(럭스시)을 받습니다. 에너지와 토크는 물리적 차원이 같아도 서로 바꿔 쓰지 않습니다. `B38`처럼 거래처가 용도를 확인해야 할 코드는 검토표 밖에 둡니다.
 
-```sh
+```text
 node --test test/v090.test.cjs
 python -B scripts/verify-unit-table.py --download
 ```
@@ -281,7 +305,7 @@ node scripts/epcis.cjs cbv party --file kits/full/examples/cbv/route.json --mapp
 
 ## 7. 시험 결과 재현하기
 
-```sh
+```text
 node scripts/verify-cbv.cjs
 python -m pip install -r test/requirements.txt
 python -B scripts/verify-standards.py --download --examples
@@ -301,7 +325,7 @@ python -B scripts/verify-standards.py --download --examples
 <a id="planted-errors"></a>
 ### 심은 오류로 시험을 시험하기
 
-```sh
+```text
 npm run verify:planted
 node scripts/verify-planted.cjs --kind rename --file cbv/review.cjs
 ```
@@ -311,13 +335,13 @@ node scripts/verify-planted.cjs --kind rename --file cbv/review.cjs
 | 심는 오류 | 예 | 심은 수 | v0.10.0 시험이 놓친 수 | 현재 놓친 수 |
 |---|---|---:|---:|---:|
 | `rename` 규칙 코드 이름 변경 | `CompletenessUse` → `Mutated` | 39 | 3 | 0 |
-| `silence` 검사 끄기 | `issue(...)`가 아무것도 보고하지 않음 | 79 | 17 | 0 |
+| `silence` 검사 끄기 | `issue(...)`가 아무것도 보고하지 않음 | 82 | 17 | 0 |
 | `severity` 오류와 경고 뒤집기 | `!strict` → `strict` | 14 | 5 | 0 |
 | `compare` 같음과 다름 뒤집기 | `===` → `!==` | 114 | 9 | 0 |
-| `logic` 그리고와 또는 뒤집기 | `&&` → `\|\|` | 105 | 18 | 0 |
-| `bound` 경계값 포함 여부 변경 | `<` → `<=` | 22 | 9 | 0 |
+| `logic` 그리고와 또는 뒤집기 | `&&` → `\|\|` | 109 | 18 | 0 |
+| `bound` 경계값 포함 여부 변경 | `<` → `<=` | 23 | 9 | 0 |
 | `negate` 조건의 부정 제거 | `if (!x)` → `if (x)` | 28 | 2 | 0 |
-| 합계 | | 401 | 63 | 0 |
+| 합계 | | 409 | 63 | 0 |
 
 적합성 스위트는 스캐폴드한 프로젝트에서도 실행되므로 규칙 코드의 이름, 보고 여부, 심각도가 바뀌면 스위트만으로 알아채야 합니다. 이 조건은 `npm test`에서 매번 확인합니다. 나머지는 [경계 시험](../test/rule-boundaries.test.cjs)과 기존 시험이 맡습니다.
 

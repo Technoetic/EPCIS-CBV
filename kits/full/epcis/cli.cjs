@@ -3,7 +3,7 @@
 const path = require('node:path');
 const { check, ProfileError } = require('./profile.cjs');
 const { history } = require('./history.cjs');
-const { readJSON, capture } = require('./input.cjs');
+const { readJSON, capture, reviewLine } = require('./input.cjs');
 const { compile, queryDocument } = require('./query.cjs');
 const { trace } = require('./trace.cjs');
 const { eventHash } = require('./hash.cjs');
@@ -11,6 +11,7 @@ const { database } = require('./postgres.cjs');
 const { envelope } = require('./validate.cjs');
 const { foldState } = require('./fold.cjs');
 const { queryWindowDisclosure, disclosureForLocalQuery } = require('./contracts.cjs');
+const { help } = require('./options.cjs');
 
 const HELP = [
   'EPCIS & CBV • GS1 EPCIS 2.0 • JSON to stdout',
@@ -18,13 +19,12 @@ const HELP = [
   '  epcis demo [--out new.html]',
   '  epcis validate --file document.json [--file another.json] [--target 1.2 | --cbv compliant|compatible]',
   '  epcis hash --file document.json [--index 0]',
-  '  epcis trace --root URI [--at instant] [--as-of-record-time instant] [--disclosure] [--single-parent] [--lead-time] (--file document.json ... | DB)',
+  '  epcis trace --root URI [--at instant] [--as-of-record-time instant] [--disclosure] [--single-parent] [--lead-time] [--fail-on-review] (--file document.json ... | DB)',
   '  epcis query [--where query.json] [--effective] [--disclosure] [--budget-milestones] (--file document.json ... | DB)',
   '  epcis fold --file document.json ... [--at instant] [--as-of-record-time instant]',
-  '  epcis dl translate --value IDENTIFIER --to dl|urn [--gcp-length N] [--gcp-prefix P=L]',
-  '  epcis dl validate --value IDENTIFIER [--gcp-length N]',
-  '  epcis dte wrap|verify|mask|prove [--help]',
-  '  epcis contracts lotCooccurrence|identifierRetirementChain|queryWindowDisclosure|sensorTraceAnomaly|lineageLeadTime|conformanceSuite|validationReceipt|verifyReceipt|withdrawalImpact|blastRadius|weightedBlastRadius|judgmentProfile|judgmentStaleness|evidenceCoverage|tableReport|signArtifact|verifyArtifact|transparencyLog|transparencyReceipt|transparencyConsistency|verifyTransparency|convertUnit|auditUnit|statusBasis',
+  '  epcis dl translate|validate|schemes [--help]',
+  '  epcis dte wrap|verify|secret|mask|prove [--help]',
+  '  epcis contracts --help    recall scope, judgments, receipts, signatures, units and analysis',
   '  epcis capture --file document.json [--policy rollback|proceed] [--cbv compliant|compatible] DB',
   '  epcis serve [--port 0] [--cbv compliant|compatible] DB',
   'DB = --db postgresql://user@127.0.0.1:port/database --plant ID [--pg-bin directory]',
@@ -35,7 +35,7 @@ const HELP = [
 
 const flags = {
   demo: ['out'], validate: ['file', 'target', 'cbv'], hash: ['file', 'index'],
-  trace: ['file', 'root', 'at', 'as-of-record-time', 'disclosure', 'single-parent', 'lead-time', 'envelope', 'budget-milestones'],
+  trace: ['file', 'root', 'at', 'as-of-record-time', 'disclosure', 'single-parent', 'lead-time', 'fail-on-review', 'envelope', 'budget-milestones'],
   query: ['file', 'where', 'effective', 'disclosure', 'envelope', 'budget-milestones'],
   capture: ['file', 'policy', 'cbv'], serve: ['port', 'cbv'],
 };
@@ -52,7 +52,7 @@ function options(command, args) {
     const key = arg.slice(2);
     check(arg.startsWith('--') && accepts.includes(key) && !(key in opts), 'epcis', 'invalid or repeated option');
     if (key === 'effective' || key === 'json' || key === 'disclosure' || key === 'envelope' ||
-        key === 'budget-milestones' || key === 'lead-time' || key === 'single-parent') opts[key] = true;
+        key === 'budget-milestones' || key === 'lead-time' || key === 'single-parent' || key === 'fail-on-review') opts[key] = true;
     else {
       const value = args[++i];
       check(value && !value.startsWith('--'), key, 'value required');
@@ -95,17 +95,39 @@ function legacyRisks(events) {
   });
 }
 
+// One row per event, so that one event nobody can hash does not hide the rest.
+function hashRow(event, ext, index) {
+  if (event?.errorDeclaration) {
+    return { index, status: 'declaration', reason: 'a declaration keeps the ID of the event it corrects, so there is nothing to compute' };
+  }
+  try {
+    const digest = eventHash(event, ext);
+    const foreign = digest.matches === null && /^ni:/i.test(event.eventID);
+    return { index, status: foreign ? 'unsupported' : digest.matches === null ? 'no-hash-id' : digest.matches ? 'match' : 'mismatch', ...digest,
+      ...(foreign && { path: 'eventID', reason: 'only SHA-256 IDs of CBV 2.0 can be compared. Ask for an ID that ends in ?ver=CBV2.0' }) };
+  } catch (e) {
+    if (!(e instanceof ProfileError)) throw e;
+    return { index, status: 'unsupported', code: e.code, path: e.path, reason: e.reason };
+  }
+}
+
+function hashExit(rows) {
+  if (rows.some(x => x.status === 'mismatch')) return 2;
+  return rows.some(x => x.status === 'unsupported') || rows.every(x => x.status === 'declaration') ? 3 : 0;
+}
+
 function output(value) {
   console.log(JSON.stringify(value, null, 2));
 }
 
 async function run(argv) {
   if (argv[0] === 'cbv') return require('./cbv/cli.cjs').run(argv.slice(1));
-  if (!argv.length || argv.includes('--help') || argv.includes('-h')) return console.log(HELP);
   const [command, ...args] = argv;
   if (['dl', 'fold', 'dte', 'contracts'].includes(command)) {
-    return require('./extras.cjs').runExtra(command, args);
+    const text = help(command, args);
+    return text === null ? require('./extras.cjs').runExtra(command, args) : console.log(text);
   }
+  if (!argv.length || argv.includes('--help') || argv.includes('-h')) return console.log(HELP);
   const { opts, files } = options(command, args);
   if (command === 'demo') {
     if (!opts.out) return output(example());
@@ -138,13 +160,13 @@ async function run(argv) {
     const { events, ext } = envelope(docs[0], true);
     if (opts.index !== undefined) {
       check(/^(0|[1-9]\d*)$/.test(opts.index) && Number(opts.index) < events.length, 'index', 'out of range');
-      const digest = eventHash(events[Number(opts.index)], ext);
-      if (digest.matches === false) process.exitCode = 2;
-      return output(digest);
+      const row = hashRow(events[Number(opts.index)], ext, Number(opts.index));
+      process.exitCode = hashExit([row]);
+      return output(row);
     }
-    const hashes = events.map(ev => eventHash(ev, ext));
-    if (hashes.some(x => x.matches === false)) process.exitCode = 2;
-    return output(hashes);
+    const rows = events.map((ev, i) => hashRow(ev, ext, i));
+    process.exitCode = hashExit(rows);
+    return output(rows);
   }
   if (command === 'query') {
     let where = opts.where ? readJSON(opts.where) : {};
@@ -197,13 +219,15 @@ async function run(argv) {
         eventWindow: opts.at !== undefined ? { at: opts.at } : null,
         recordWindow: asOfRecord !== undefined ? { at: asOfRecord } : null,
         effective: true, limits: {}, truncated: false, appliedBy: 'cli',
-        warnings: result.alerts.filter(a => ['UNKNOWN_RECORD_TIME', 'PACKING_PARENT_CONFLICT', 'PACKING_CYCLE'].includes(a.reason))
-          .map(({ reason, ...details }) => ({ code: reason, ...details })),
+        warnings: result.alerts.map(({ reason, ...details }) => ({ code: reason, ...details })),
         ...(opts.envelope ? { envelope: 'source-advisory' } : {}),
         ...(opts['budget-milestones'] ? { budgetMilestones: true } : {}),
       });
     }
-    return output(result);
+    output(result);
+    reviewLine(result);
+    if (result.reviewRequired && opts['fail-on-review']) process.exitCode = 2;
+    return undefined;
   }
   const result = { profile: 'pg-traceability/epcis/2.0', valid: true, documents: docs.length,
     assertionsAndDeclarations: h.raw.length, effective: h.effective.length, replayed: h.replayed,

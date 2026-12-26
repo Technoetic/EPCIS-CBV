@@ -133,7 +133,10 @@ test('M3/M6 only a wholly empty DELETE clears all children, removal wins at ship
   for (const e of [all, { ...all, childEPCs: [], childQuantityList: [] }]) {
     const out = events([make, pack, e, ship]);
     assert.deepEqual(out.shipped, []);
-    assert.equal(out.alerts[0].reason, 'DELETE_ALL');
+    // Unpacking everything is ordinary work, so it is only stated. A logistic
+    // unit that is shipped after it was emptied holds something nobody recorded.
+    assert.equal(out.notices[0].reason, 'DELETE_ALL');
+    assert.deepEqual(out.alerts.map(a => a.reason), ['NO_KNOWN_CONTENTS']);
   }
   assert.deepEqual(events([make, pack, { ...all, childQuantityList: [{ epcClass: lot }] }, ship]).shipped, [a, b]);
   assert.deepEqual(events([make, pack, { ...remove, action: 'OBSERVE' }, ship]).shipped, [a, b]);
@@ -231,7 +234,8 @@ test('CBV 2.0 hash vectors across all five types, measured quantities and scalar
   assert.equal(eventHash({ ...ship, readPoint: receive.readPoint }).matches, false);
   assert.equal(eventHash({ ...pack, childEPCs: [b, a] }).eventID, eventHash(pack).eventID);
   assert.throws(() => eventHash(rows(fix)[0]), /reuse/);
-  assert.throws(() => eventHash({ ...ship, eventTime: '2026-12-16T05:30:00.001001Z' }), /millisecond/);
+  assert.equal(eventHash({ ...ship, eventTime: '2026-12-16T05:30:00.001001Z' }).eventID,
+    eventHash({ ...ship, eventTime: '2026-12-16T05:30:00.001Z' }).eventID);
   assert.equal(identity('urn:epc:id:sgln:4012345.00011.987'), 'https://id.gs1.org/414/4012345000115/254/987');
   assert.equal(identity('urn:epc:id:pgln:0614141.00001'), 'https://id.gs1.org/417/0614141000012');
   assert.equal(identity('urn:epc:id:sgtin:9520123.045678.1001'), a);
@@ -308,7 +312,7 @@ test('mixed Digital Link and URN evidence is reconciled only for recalls, not ex
   assert.equal(count({ MATCH_anyEPC: [p] }, mixed), 5);
   assert.equal(count({ MATCH_anyEPC: [urn] }, mixed), 1);
   assert.equal(eventHash(mixed[5]).matches, true);
-  assert.throws(() => eventHash({ ...ship, epcList: [p.replace('id.gs1.org', 'id.gs1.org.example')] }));
+  assert.equal(eventHash({ ...ship, epcList: [p.replace('id.gs1.org', 'id.gs1.org.example')] }).matches, true);
   assert.throws(() => eventHash({ ...ship, epcList: [p.replace('id.gs1.org', 'id.gs1.org:8443')] }));
 });
 
@@ -377,7 +381,19 @@ test('offline HTML exercise derives each screen from the replay and refuses to o
   assert.equal(delayed[5].counts.shipped, 2);
   assert.equal(delayed[5].issue, true);
   assert.equal(corrected[5].dock, rows(fix)[1].readPoint.id);
+  assert.deepEqual([normal[5].alerts, normal[5].notices, normal[5].lots], [[], ['NOT_SEEN_LEAVING 1'], []]);
+  // The same pallet, after a lot left by amount and a load was only staged.
+  const more = JSON.parse(JSON.stringify(r7)), lot = 'https://id.gs1.org/01/09506000134352/10/F1';
+  rows(more)[0].outputQuantityList = [{ epcClass: lot, quantity: 50 }];
+  delete rows(more)[5].epcList;
+  rows(more)[5].quantityList = [{ epcClass: lot, quantity: 30 }];
+  rows(more)[5].bizStep = 'shipping';
+  rows(more)[6].bizStep = 'loading';
+  const busy = scenarios(more, more)[0];
+  assert.deepEqual([busy[5].lots, busy[5].counts.shippedLots], [['F1 30'], 1]);
+  assert.deepEqual(busy[6].alerts, ['PREPARED_NOT_SHIPPED 1']);
   const html = render(r7, fix);
+  assert.ok(html.indexOf('id="alerts"') < html.indexOf('id="dispatched"') && html.indexOf('id="dispatched"') < html.indexOf('id="notices"'));
   const script = /<script>([\s\S]+)<\/script>/.exec(html)[1];
   assert.ok(html.includes("script-src 'sha256-" + createHash('sha256').update(script).digest('base64') + "'"));
   assert.ok(html.includes("default-src 'none'"));
@@ -400,7 +416,6 @@ test('offline HTML exercise derives each screen from the replay and refuses to o
     assert.equal(fs.readFileSync(target, 'utf8'), html);
   } finally {
     assert.equal(path.dirname(target), tmp);
-    if (fs.existsSync(target)) fs.unlinkSync(target);
-    fs.rmdirSync(tmp);
+    fs.rmSync(tmp, { recursive: true, force: true });
   }
 });

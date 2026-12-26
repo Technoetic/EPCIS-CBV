@@ -374,7 +374,9 @@ test('independent CBV 2.0 digests cover party order, sensor components and web e
   assert.notEqual(eventHash(first(a)).eventID, eventHash(first(sample('xyz'))).eventID);
   v.type = 'ext:MyQuantity';
   assert.throws(() => eventHash(first(a), { ext: 'https://example.org/' }));
-  assert.throws(() => eventHash(first(sample('temp'))), /unsupported sensor/);
+  // An alarm in a sensor report. The value comes from the reference implementation.
+  assert.deepEqual(eventHash(first(sample('temp'))),
+    { eventID: 'ni:///sha-256;efd9beee3cdbfb17e4073dda795ca93b83942e1f65f0b30251ec4a467eeb0d73?ver=CBV2.0', bytes: 492, matches: null });
 });
 
 test('malformed input and large error counts do not echo private data or hide errors', () => {

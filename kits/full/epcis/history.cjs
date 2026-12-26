@@ -1,7 +1,6 @@
 'use strict';
 
-const { isDeepStrictEqual } = require('node:util');
-const { PINNED, check, byTime, context } = require('./profile.cjs');
+const { PINNED, check, byTime, context, sameContent } = require('./profile.cjs');
 const { validateDocument } = require('./validate.cjs');
 
 // An eventID has one assertion and at most one error declaration. A filtered
@@ -23,10 +22,10 @@ function history(documents) {
         row = { data };
         rows.set(eventID, row);
       }
-      check(isDeepStrictEqual(row.data, data), 'eventID', 'different content for the same ID', 'Conflict');
+      check(sameContent(row.data, data), 'eventID', 'different content for the same ID', 'Conflict');
       const slot = errorDeclaration ? 'declaration' : 'original';
       if (row[slot]) {
-        check(isDeepStrictEqual(row[slot].errorDeclaration, errorDeclaration),
+        check(sameContent(row[slot].errorDeclaration, errorDeclaration),
           'errorDeclaration', 'cannot replace a declaration', 'Conflict');
         replayed++;
       } else row[slot] = event;

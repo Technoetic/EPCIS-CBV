@@ -9,10 +9,11 @@
 //  2. FlashProve-style ruleset commitment: a validation receipt pins the
 //     hashes of the documents, the verdict and the rules and code that
 //     produced it, so a later change to any of them is detectable. This is
-//     an unsigned hash commitment, not a zk proof.
+//     a hash commitment, not a zk proof. It is unsigned unless a key is given.
 //  3. SpannerCG-style blast radius: deterministic graph reachability with
 //     exact/estimated accuracy tiers, census exclusion and an output
-//     budget. No external graph service is involved.
+//     budget. No external graph service is involved. The code is in
+//     blast.cjs; the names stay exported here.
 //  4. Evidence tiers (v0.13.0, after the verification-layer discipline in
 //     axionMultiPhysics): every conformance case names what its expectation
 //     was checked against, so a reader can tell a standard clause from a
@@ -21,14 +22,14 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
-const { check, uri, ProfileError } = require('./profile.cjs');
+const { check, ProfileError } = require('./profile.cjs');
 const { review } = require('./cbv/review.cjs');
-const { history } = require('./history.cjs');
+const { blastRadius, identifierKind } = require('./blast.cjs');
 const { canonicalJson, maskEvents } = require('./dte.cjs');
-const { signDataIntegrity, verifyDataIntegrity, loadPublicKey, SIGNING_LIMITS } = require('./signing.cjs');
+const { createMasker, secretIdOf } = require('./masking.cjs');
+const { signDataIntegrity, assessTrust, alertsFrom, entry, SIGNING_LIMITS } = require('./signing.cjs');
 
 const sha256Hex = text => createHash('sha256').update(text).digest('hex');
-const compareText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
 // ---------------------------------------------------------------------------
 // 1. Conformance suite
@@ -348,6 +349,9 @@ function runConformance() {
 
 const VALIDATOR_VERSION = 'epcis-assurance/1.0.0';
 const RECEIPT_SCHEMA = 'epcis/validation-receipt/1.1';
+// Holds the masked events, and digests that are keyed with the same secret: a
+// plain digest of a short document can be found by trying serial numbers.
+const MASKED_RECEIPT_SCHEMA = 'epcis/validation-receipt/1.2';
 const LEGACY_RECEIPT_SCHEMA = 'epcis/validation-receipt/1.0';
 const RECEIPT_LIMITS = [
   'The receipt proves which ruleset produced the verdict; it does not prove the recorded movement happened.',
@@ -358,6 +362,10 @@ const RECEIPT_LIMITS = [
 const SIGNED_RECEIPT_LIMITS = [
   ...RECEIPT_LIMITS.slice(0, 3),
   SIGNING_LIMITS[0],
+];
+const UNCHECKED_RECEIPT_LIMITS = [
+  ...RECEIPT_LIMITS.slice(0, 3),
+  'The receipt carries a signature that was not checked. Check it with --verify-key before relying on it.',
 ];
 
 // Every source file the verdict passes through: review.cjs and what it
@@ -404,11 +412,11 @@ const COUNTS = ['valid', 'documents', 'events', 'errors', 'warnings'];
 
 // The counts are for reading, codes names the rules that reported something,
 // and report pins the complete review output including findings and usage.
-function verdictSummary(report) {
+function verdictSummary(report, digest = digestOf) {
   const codes = {};
   for (const { code } of report.findings) codes[code] = (codes[code] || 0) + 1;
   return { ...Object.fromEntries(COUNTS.map(k => [k, report[k]])),
-    codes, omittedFindings: report.omittedFindings, report: digestOf(report) };
+    codes, omittedFindings: report.omittedFindings, report: digest(report) };
 }
 
 function sealOf(receipt) {
@@ -417,23 +425,28 @@ function sealOf(receipt) {
   return digestOf(content);
 }
 
+const maskedDigest = masker => value => masker.digest(canonicalJson(value));
+const isKeyed = receipt => [].concat(receipt.documents, receipt.verdict?.report)
+  .some(x => typeof x === 'string' && x.startsWith('hmac-sha256:'));
+
 function validationReceipt(documents, mode = 'compliant', options = {}) {
   const verdict = review(documents, mode);
   const willSign = options.signKey !== undefined || options.privateKey !== undefined;
+  const digest = options.mask === true ? maskedDigest(createMasker(options.maskOptions)) : digestOf;
   const receipt = {
-    schema: RECEIPT_SCHEMA,
+    schema: options.mask === true ? MASKED_RECEIPT_SCHEMA : RECEIPT_SCHEMA,
     profile: verdict.profile,
     ruleset: rulesetCommitment(options.rulesetOverrides),
     // Parsed content, so key order and whitespace do not matter. The order of
     // the documents does: findings refer to them by index.
-    documents: documents.map(digestOf),
-    verdict: verdictSummary(verdict),
+    documents: documents.map(digest),
+    verdict: verdictSummary(verdict, digest),
     limits: willSign ? SIGNED_RECEIPT_LIMITS : RECEIPT_LIMITS,
   };
   if (options.mask === true) {
     // Selective disclosure pairing: identifiers stay hashed while the
     // ruleset commitment and verdict remain checkable.
-    receipt.masked = maskEvents(documents, options.maskOptions || {});
+    receipt.masked = maskEvents(documents, options.maskOptions);
   }
   receipt.digest = sealOf(receipt);
   if (willSign) {
@@ -451,28 +464,46 @@ function validationReceipt(documents, mode = 'compliant', options = {}) {
 const LEGACY_FIELDS = ['schema', 'profile', 'ruleset', 'verdict', 'limits', 'masked'];
 const RECEIPT_FIELDS = [...LEGACY_FIELDS, 'documents', 'digest', 'proof'];
 const legacySummary = report => Object.fromEntries(COUNTS.map(k => [k, report[k]]));
-const sameSummary = (legacy, verdict, report) =>
-  canonicalJson(verdict) === canonicalJson(legacy ? legacySummary(report) : verdictSummary(report));
+const sameSummary = (legacy, verdict, report, digest) =>
+  canonicalJson(verdict) === canonicalJson(legacy ? legacySummary(report) : verdictSummary(report, digest));
+
+// What a receipt says in the open about the report around it: the profile, the
+// counts and the codes. The digest of the whole report is keyed.
+function agreesInTheOpen({ profile, verdict }, outer) {
+  if (!Array.isArray(outer.findings) || outer.profile !== profile) return false;
+  const { report, ...open } = verdict !== null && typeof verdict === 'object' ? verdict : {};
+  void report;
+  return canonicalJson(open) === canonicalJson(verdictSummary({ ...outer, findings: outer.findings.map(x => x ?? {}) }, () => undefined));
+}
 
 // Accepts a receipt or the whole `cbv validate --receipt` output, where the
-// report printed around the receipt must be the one it describes.
-function openReceipt(input) {
+// report printed around the receipt must be the one it describes. uncovered
+// names the parts of that report that could not be compared with the receipt.
+function openReceipt(input, digest) {
   const { receipt: inner, ...outer } = input && typeof input === 'object' ? input : {};
-  const wrapped = !!inner && typeof inner === 'object' && !outer.ruleset;
-  const receipt = wrapped ? inner : input;
+  const holds = !!inner && typeof inner === 'object' && !outer.ruleset;
+  // A receipt with nothing around it makes no claim beyond itself.
+  const wrapped = holds && Object.keys(outer).length > 0;
+  const receipt = holds ? inner : input;
   check(receipt && typeof receipt === 'object' && receipt.ruleset && typeof receipt.ruleset === 'object',
     'receipt', 'supply a validation receipt with a ruleset commitment');
   const legacy = receipt.schema === LEGACY_RECEIPT_SCHEMA;
-  check(legacy || receipt.schema === RECEIPT_SCHEMA, 'receipt.schema', 'unsupported validation receipt version');
-  const same = wrapped && (legacy ? sameSummary(legacy, receipt.verdict, outer) : receipt.verdict?.report === digestOf(outer));
-  // Five equal counts do not show that the rest of a v0.10.0 report is intact.
-  return { receipt, legacy, report: !wrapped || (legacy && same) ? 'not-checked' : same ? 'match' : 'mismatch',
+  check(legacy || [RECEIPT_SCHEMA, MASKED_RECEIPT_SCHEMA].includes(receipt.schema), 'receipt.schema', 'unsupported validation receipt version');
+  // A keyed digest can only be compared by somebody who has the secret.
+  const sealed = !legacy && isKeyed(receipt) && !digest;
+  const same = wrapped && (legacy ? sameSummary(legacy, receipt.verdict, outer)
+    : sealed ? agreesInTheOpen(receipt, outer) : receipt.verdict?.report === (digest || digestOf)(outer));
+  // Five equal counts do not show that the rest of a v0.10.0 report is intact,
+  // and equal codes do not show where the findings are or what they say.
+  const compared = legacy ? COUNTS : [...COUNTS, 'profile', 'omittedFindings', ...(outer.findings?.length === 0 ? ['findings'] : [])];
+  const uncovered = same && (legacy || sealed) ? Object.keys(outer).filter(k => !compared.includes(k)) : [];
+  return { receipt, legacy, uncovered, report: !wrapped || uncovered.length ? 'not-checked' : same ? 'match' : 'mismatch',
     seal: legacy ? 'absent' : receipt.digest === sealOf(receipt) ? 'match' : 'mismatch' };
 }
 
 function maskedMatches(masked, documents, maskOptions) {
   try {
-    return canonicalJson(masked) === canonicalJson(maskEvents(documents, maskOptions || {}));
+    return canonicalJson(masked) === canonicalJson(maskEvents(documents, maskOptions));
   } catch (e) {
     // Documents that cannot be masked were not the ones behind this receipt.
     if (!(e instanceof ProfileError)) throw e;
@@ -480,16 +511,57 @@ function maskedMatches(masked, documents, maskOptions) {
   }
 }
 
+// The secret of a masked receipt, checked before anything is compared with it:
+// a wrong secret must not look like a wrong document.
+function receiptMasker(receipt, options) {
+  const secret = options.maskOptions?.secret, keyed = isKeyed(receipt);
+  check(keyed || secret === undefined, 'secret', 'the receipt was made without a secret; leave --secret-file out');
+  if (!keyed) return null;
+  if (secret === undefined) {
+    check(options.documents === undefined, 'secret',
+      'the receipt was masked with a secret; supply it with --secret-file to compare the documents');
+    return null;
+  }
+  check(receipt.masked?.secretId === undefined || receipt.masked.secretId === secretIdOf(secret), 'secret',
+    'this is not the secret that the receipt was masked with');
+  return createMasker(options.maskOptions);
+}
+
+// What the receipt says about its documents. An intact receipt of a check that
+// failed must not read like a check that passed.
+function recordedVerdict({ profile, verdict }) {
+  const { valid = null, errors = null, warnings = null, codes } = verdict !== null && typeof verdict === 'object' ? verdict : {};
+  const shown = { profile: typeof profile === 'string' ? profile : null, valid, errors, warnings };
+  if (valid === true && errors === 0) return { shown, alerts: [] };
+  const failed = valid === false || (Number.isSafeInteger(errors) && errors > 0);
+  return { shown, alerts: [failed
+    ? entry('RECORDED_VERDICT_FAILED', 'the receipt records a check that the documents did not pass; valid is about the receipt, not about the documents',
+      { errors, ...(codes !== null && typeof codes === 'object' ? { codes: Object.keys(codes).slice(0, 5) } : {}) })
+    : entry('RECORDED_VERDICT_NOT_READABLE', 'the receipt does not say whether the documents passed')] };
+}
+
+const WHY = {
+  legacyFormat: 'the receipt was issued by v0.10.0 and holds no hash of the documents or the code',
+  legacyMask: 'the masked events were made by an older calculation and cannot be compared; issue the receipt again. --allow-legacy only leaves this comparison out',
+  code: 'the receipt was issued with other code, as by another version of this tool; checks.verdict says whether this version gives the same verdict for the documents you supply',
+  seal: 'the receipt was edited after it was issued', report: 'the report printed around the receipt is another one',
+  documents: 'the supplied documents are not the ones the receipt was issued for',
+  verdict: 'the review of the supplied documents gives another verdict',
+  masked: 'the masked events are not those of the supplied documents', unknownField: 'the receipt holds a field that nothing checks',
+};
+
 // Without options.documents only the receipt itself and the current ruleset
 // can be compared. With them the review runs again and must agree.
+// verifyKey, keyOwner and at are explained at assessTrust in signing.cjs.
 function verifyReceipt(input, overrides = {}, options = {}) {
   options = options || {};
-  const pubKey = (options.verifyKey !== undefined || options.publicKey !== undefined)
-    ? loadPublicKey(options.publicKey ?? options.verifyKey) : null;
-  const { receipt, legacy, report, seal } = openReceipt(input);
+  const withKey = options.verifyKey !== undefined || options.publicKey !== undefined;
+  const masker = receiptMasker(openReceipt(input).receipt, options);
+  const digest = masker ? maskedDigest(masker) : undefined;
+  const { receipt, legacy, report, uncovered, seal } = openReceipt(input, digest);
   const claimed = receipt.ruleset;
   const current = rulesetCommitment(overrides || {});
-  const mismatches = [];
+  const mismatches = [], alerts = [], notices = [];
 
   // v0.10.0 receipts hold no hash of the documents, the verdict or the code.
   // They fail unless the caller accepts that, or a current receipt could be
@@ -508,153 +580,86 @@ function verifyReceipt(input, overrides = {}, options = {}) {
   const changedCode = legacy ? [] : [...new Set([...Object.keys(oldCode), ...Object.keys(code)])]
     .filter(rel => oldCode[rel] !== code[rel]).sort();
 
-  const masked = receipt.masked === undefined ? 'absent' : 'not-checked';
+  // Receipts up to v0.14.1 were masked by a version that copied fields it did
+  // not know, so their masked events cannot be reproduced any more.
+  const oldMask = receipt.masked !== undefined && receipt.schema !== MASKED_RECEIPT_SCHEMA;
+  const masked = receipt.masked === undefined ? 'absent' : oldMask ? 'older-calculation' : 'not-checked';
   const checks = { ruleset: rulesetMatches ? 'match' : 'mismatch', seal, report,
     documents: legacy ? 'absent' : 'not-checked', verdict: 'not-checked', masked };
   if (seal === 'mismatch') mismatches.push('seal');
   if (report === 'mismatch') mismatches.push('report');
   // A field that nothing checks could carry any claim.
   if (!Object.keys(receipt).every(k => (legacy ? LEGACY_FIELDS : RECEIPT_FIELDS).includes(k))) mismatches.push('unknownField');
+  if (oldMask) {
+    alerts.push(entry('OLDER_MASK', 'the masked events were made by a version that could leave private fields readable; do not pass them on'));
+  }
+  if (uncovered.length) {
+    alerts.push(entry('REPORT_NOT_COMPARED', legacy
+      ? 'the report printed around the receipt was compared by its five counts only. Nothing covers the rest of it, so do not rely on what these fields say'
+      : 'the receipt was masked with a secret, so of the report printed around it only the profile, the counts and the codes were compared. ' +
+        'These fields can have been edited: read receipt.verdict instead, supply the secret with --secret-file, or check the receipt field as a file of its own',
+    { fields: uncovered.slice(0, 10).map(k => k.slice(0, 60)) }));
+  }
+  let content = 'not-checked';
   if (options.documents !== undefined) {
-    const { documents } = options;
+    const { documents } = options, before = mismatches.length;
     check(Array.isArray(documents) && documents.length > 0, 'documents', 'supply at least one document');
     const compare = (key, same, yes = 'match') => {
       checks[key] = same ? yes : 'mismatch';
       if (!same) mismatches.push(key);
     };
-    if (!legacy) compare('documents', canonicalJson(receipt.documents) === canonicalJson(documents.map(digestOf)));
+    if (!legacy) compare('documents', canonicalJson(receipt.documents) === canonicalJson(documents.map(digest || digestOf)));
     const mode = typeof receipt.profile === 'string' &&
       /^epcis\/cbv\/2\.0\/(compliant|compatible)$/.exec(receipt.profile)?.[1];
-    compare('verdict', !!mode && sameSummary(legacy, receipt.verdict, review(documents, mode)), 'reproduced');
-    if (masked !== 'absent') compare('masked', maskedMatches(receipt.masked, documents, options.maskOptions));
+    compare('verdict', !!mode && sameSummary(legacy, receipt.verdict, review(documents, mode), digest), 'reproduced');
+    if (!oldMask && (masked !== 'absent' || receipt.schema === MASKED_RECEIPT_SCHEMA)) {
+      compare('masked', maskedMatches(receipt.masked, documents,
+        { ...options.maskOptions, ...(masker ? {} : { allowGuessable: true }) }));
+    }
+    // A v0.10.0 receipt holds five counts, no digest of the documents. Events
+    // that were masked by the older calculation cannot be compared at all.
+    content = mismatches.length > before ? 'differs' : legacy || oldMask ? 'partial' : 'matches';
+    if (oldMask && options.allowLegacy !== true) mismatches.push('legacyMask');
   }
-  if (pubKey !== null || (!legacy && receipt.proof !== undefined)) {
-    if (pubKey !== null) {
-      if (receipt.proof === undefined) {
-        checks.signature = 'absent';
-        mismatches.push('signature');
-      } else {
-        const sigRes = verifyDataIntegrity(receipt, {
-          publicKey: pubKey,
-          expectedProofPurpose: options.expectedProofPurpose,
-          expectedVerificationMethod: options.expectedVerificationMethod,
-        });
-        checks.signature = sigRes.verified ? 'verified' : 'invalid';
-        if (!sigRes.verified) mismatches.push('signature');
-      }
-    } else if (receipt.proof !== null && typeof receipt.proof === 'object' && !Array.isArray(receipt.proof) &&
-        receipt.proof.type === 'DataIntegrityProof') {
-      checks.signature = 'unverified';
+
+  const recorded = recordedVerdict(receipt);
+  alerts.push(...recorded.alerts);
+  const own = [...mismatches];
+  const trust = assessTrust(receipt, options);
+  if (options.documents === undefined) {
+    // A signature that holds says who wrote the verdict. Otherwise nothing does.
+    if (trust.signature === 'verified') {
+      notices.push(entry('DOCUMENTS_NOT_COMPARED', 'only the receipt itself was checked; supply the original documents to repeat the review'));
     } else {
-      checks.signature = 'invalid';
-      mismatches.push('signature');
+      alerts.push(entry('RECEIPT_NOT_CONFIRMED', 'no documents were compared and no signature was verified. Anybody who edits a receipt can compute its digest again, ' +
+        'so nothing confirms the recorded verdict; supply the original documents with --file, or the key of a signed receipt with --verify-key'));
     }
   }
+  if (withKey || (!legacy && receipt.proof !== undefined)) {
+    checks.signature = trust.signature;
+    if (trust.signature === 'invalid' || (withKey && trust.signature !== 'verified')) mismatches.push('signature');
+    if (trust.errors.some(e => ['EXPIRED', 'NOT_YET_VALID', 'PROOF_EXPIRED', 'PROOF_FROM_FUTURE'].includes(e.code))) mismatches.push('validity');
+    if (trust.errors.some(e => e.code === 'SIGNER_NOT_ISSUER')) mismatches.push('signer');
+  }
+  const errors = [...own.map(key => ({ code: 'RECEIPT_MISMATCH', detail: key + ': ' + (WHY[key] || 'the rules or the code changed since the receipt was issued') })),
+    ...trust.errors];
+  const allAlerts = alertsFrom(errors, [...alerts, ...trust.alerts]);
+  const valid = mismatches.length === 0;
   return {
-    schema: 'epcis/receipt-verification/1.1',
-    valid: mismatches.length === 0,
+    schema: 'epcis/receipt-verification/1.2',
+    valid,
+    // The signature covers the receipt. It must not vouch for words around it.
+    authenticated: valid && trust.authenticated && !uncovered.length,
+    reviewRequired: allAlerts.length > 0,
+    verdict: recorded.shown,
+    signature: trust.signature, validity: trust.validity, signer: trust.signer, keyOwner: trust.keyOwner, content,
     receiptSchema: receipt.schema,
     mismatches, changedCode, checks,
+    errors, alerts: allAlerts, notices: [...notices, ...trust.notices],
     claimedDigest: claimed.digest ?? null,
     currentDigest: expected.digest,
-    limits: checks.signature === 'verified' ? SIGNED_RECEIPT_LIMITS : RECEIPT_LIMITS,
-  };
-}
-
-// ---------------------------------------------------------------------------
-// 3. Blast radius with accuracy tiers
-// ---------------------------------------------------------------------------
-
-function identifierKind(id) {
-  if (/^https:\/\/id\.gs1\.org\/01\/\d+\/(21|235)\//.test(id) ||
-      /^urn:epc:id:(sgtin|sscc|grai|giai):/i.test(id) ||
-      /^https:\/\/id\.gs1\.org\/(00|8004)\//.test(id)) return 'serial';
-  if (/^https:\/\/id\.gs1\.org\/01\/\d+\/10\//.test(id) ||
-      /^urn:epc:class:/i.test(id)) return 'lot';
-  return 'other';
-}
-
-function blastRadius(documents, options = {}) {
-  const root = options.root;
-  uri(root, 'root');
-  const budget = options.budget === undefined ? 1000 : options.budget;
-  check(Number.isSafeInteger(budget) && budget >= 1, 'budget', 'expected a positive integer output budget');
-  const exclude = options.exclude || [];
-  check(Array.isArray(exclude) && exclude.every(x => typeof x === 'string' && x),
-    'exclude', 'expected an array of identifier prefixes to exclude from the census');
-  const excluded = id => exclude.some(prefix => id.startsWith(prefix));
-  check(!excluded(root), 'root', 'the root identifier is excluded from the census');
-
-  const h = history(documents);
-  check(!h.unresolved.length, 'correctiveEventIDs',
-    'include the missing corrective events before computing a blast radius');
-
-  // Deterministic adjacency. An edge is exact only when both ends are
-  // serialised identifiers; any class/lot hop makes the path estimated.
-  const adjacency = new Map();
-  const censusExcluded = new Set();
-  function link(from, to, eventID, via) {
-    if (from === to) return;
-    for (const id of [from, to]) if (excluded(id)) censusExcluded.add(id);
-    if (excluded(from) || excluded(to)) return;
-    if (!adjacency.has(from)) adjacency.set(from, []);
-    adjacency.get(from).push({ to, eventID, via,
-      exact: identifierKind(from) === 'serial' && identifierKind(to) === 'serial' });
-  }
-  const serialsOf = (ev, key) => ev[key] || [];
-  const classesOf = (ev, key) => (ev[key] || []).map(q => q.epcClass);
-  for (const ev of h.effective) {
-    if (ev.type === 'TransformationEvent') {
-      const inputs = [...serialsOf(ev, 'inputEPCList'), ...classesOf(ev, 'inputQuantityList')];
-      const outputs = [...serialsOf(ev, 'outputEPCList'), ...classesOf(ev, 'outputQuantityList')];
-      for (const from of inputs) for (const to of outputs) link(from, to, ev.eventID, 'transformation');
-    } else if (ev.type === 'AggregationEvent' || ev.type === 'AssociationEvent') {
-      if (!ev.parentID || ev.action === 'OBSERVE') continue;
-      const children = [...serialsOf(ev, 'childEPCs'), ...classesOf(ev, 'childQuantityList')];
-      for (const child of children) {
-        link(ev.parentID, child, ev.eventID, 'aggregation');
-        link(child, ev.parentID, ev.eventID, 'aggregation');
-      }
-    }
-  }
-  for (const edges of adjacency.values()) {
-    edges.sort((a, b) => compareText(a.to, b.to) || compareText(a.eventID, b.eventID));
-  }
-
-  const rootKind = identifierKind(root);
-  const seen = new Map([[root, { id: root, depth: 0, tier: rootKind === 'serial' ? 'exact' : 'estimated',
-    via: null, eventID: null, from: null }]]);
-  const queue = [root];
-  let truncated = false;
-  for (let qi = 0; qi < queue.length; qi++) {
-    const from = queue[qi];
-    const here = seen.get(from);
-    for (const edge of adjacency.get(from) || []) {
-      if (seen.has(edge.to)) continue;
-      if (seen.size - 1 >= budget) { truncated = true; continue; }
-      seen.set(edge.to, { id: edge.to, depth: here.depth + 1,
-        tier: here.tier === 'exact' && edge.exact ? 'exact' : 'estimated',
-        via: edge.via, eventID: edge.eventID, from });
-      queue.push(edge.to);
-    }
-  }
-  const affected = [...seen.values()].filter(x => x.id !== root)
-    .sort((a, b) => a.depth - b.depth || compareText(a.id, b.id));
-  return {
-    schema: 'epcis/blast-radius/1.0',
-    root, rootKind,
-    counts: {
-      affected: affected.length,
-      exact: affected.filter(x => x.tier === 'exact').length,
-      estimated: affected.filter(x => x.tier === 'estimated').length,
-      censusExcluded: censusExcluded.size,
-    },
-    budget, truncated,
-    affected,
-    limits: [
-      'Exact means every hop joined serialised identifiers; estimated paths cross a lot/class boundary and name candidates, not confirmed units.',
-      'Reachability covers transformation and aggregation edges in the supplied documents only.',
-    ],
+    limits: trust.signature === 'verified' ? SIGNED_RECEIPT_LIMITS
+      : trust.signature === 'absent' ? RECEIPT_LIMITS : UNCHECKED_RECEIPT_LIMITS,
   };
 }
 

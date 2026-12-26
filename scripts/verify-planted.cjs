@@ -15,7 +15,7 @@ const FILES = ['cbv/review.cjs', 'cbv/fields.cjs', 'cbv/units.cjs', 'cbv/catalog
   'validate.cjs', 'profile.cjs', 'history.cjs'];
 // Fast and closest to the rules first. An error is caught by the first failure.
 const TESTS = ['rule-boundaries', 'cbv', 'epcis', 'v060', 'v090', 'v100', 'v080-hydra-via-align'];
-const TIMEOUT = 60000;
+const TIMEOUT = 60000; // more when the slowest clean check needs a quarter of it
 let timeouts = 0;
 
 // Each kind lists [pattern, replacement]. Patterns match the code style of
@@ -59,42 +59,57 @@ function allErrors(kinds, files = FILES) {
   return files.flatMap(file => plant(fs.readFileSync(path.join(ROOT, ENGINE, file), 'utf8'), file, kinds));
 }
 
-function passes(cwd, args) {
+// Resolves to 'passed', 'failed' or 'timeout'.
+function run(cwd, args, limit = TIMEOUT) {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, args, { cwd, stdio: 'ignore' });
     // A planted error may loop forever. Not finishing counts as noticed, and
     // is counted apart because a very slow machine looks the same.
     let expired = false;
-    const timer = setTimeout(() => { expired = true; timeouts++; child.kill('SIGKILL'); }, TIMEOUT);
+    const timer = setTimeout(() => { expired = true; timeouts++; child.kill('SIGKILL'); }, limit);
     child.on('error', reject);
-    child.on('exit', status => { clearTimeout(timer); resolve(status === 0 && !expired); });
+    child.on('exit', status => { clearTimeout(timer); resolve(expired ? 'timeout' : status === 0 ? 'passed' : 'failed'); });
   });
 }
 
 const SUITE = "const r = require('./" + ENGINE + "assurance.cjs').runConformance();" +
   'process.exit(r.baseValid && r.passed === r.cases ? 0 : 1);';
 
-async function verify({ kinds, files, workers = Math.max(1, Math.min(8, os.availableParallelism())), progress } = {}) {
+async function verify({ kinds, files, workers = Math.max(1, Math.min(8, os.availableParallelism())), progress, start = run } = {}) {
   const errors = allErrors(kinds, files);
   timeouts = 0;
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'epcis-planted-'));
   try {
-    let next = 0, done = 0;
+    let next = 0, done = 0, slowest = 0, limit = 10 * TIMEOUT, clean;
     await Promise.all(Array.from({ length: Math.min(workers, errors.length) }, async (_, w) => {
       const dir = path.join(scratch, String(w));
       for (const part of ['kits', 'lib', 'scripts', 'test', 'package.json']) {
         fs.cpSync(path.join(ROOT, part), path.join(dir, part), { recursive: true });
       }
-      const suite = () => passes(dir, ['-e', SUITE]);
+      const passes = async (name, args) => {
+        const begin = Date.now();
+        const result = await start(dir, args, limit);
+        slowest = Math.max(slowest, Date.now() - begin);
+        // Before anything is planted, not finishing says nothing about the checks.
+        if (result === 'timeout' && !next) throw new Error(`Time limit: ${name} did not finish within ${limit / 1000} s, before any error ` +
+          'was planted. No check failed. The computer is too slow or too busy at the moment, or this file never ends: run it alone.');
+        return result === 'passed';
+      };
+      const suite = () => passes('the conformance suite', ['-e', SUITE]);
       const tests = async () => {
-        for (const name of TESTS) if (!await passes(dir, ['test/' + name + '.test.cjs'])) return name;
+        for (const name of TESTS) if (!await passes('test/' + name + '.test.cjs', ['test/' + name + '.test.cjs'])) return name;
         return null;
       };
-      // Without a clean start every error would look caught.
+      // Without a clean start every error would look caught. The other workers wait for it, because its time is
+      // the measure for an error that never ends.
       if (w === 0) {
-        const failed = await suite() ? await tests() : 'conformance suite';
-        if (failed) throw new Error('The checks fail before any error is planted: ' + failed);
+        clean = (async () => {
+          const failed = await suite() ? await tests() : 'conformance suite';
+          if (failed) throw new Error('The checks fail before any error is planted: ' + failed);
+          limit = Math.max(TIMEOUT, 4 * slowest);
+        })();
       }
+      await clean;
       while (next < errors.length) {
         const error = errors[next++];
         const target = path.join(dir, ENGINE, error.file);
@@ -149,4 +164,4 @@ if (require.main === module) {
   }).catch(e => { console.error(e.message); process.exitCode = 1; });
 }
 
-module.exports = { KINDS, FILES, ENGINE, plant, allErrors, verify };
+module.exports = { KINDS, FILES, ENGINE, plant, allErrors, run, verify };

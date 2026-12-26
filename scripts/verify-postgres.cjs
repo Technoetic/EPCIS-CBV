@@ -324,7 +324,8 @@ function verifyRecallLogin(conn, pgBin, dbName, checks) {
     assert.equal(JSON.parse(query.stdout).epcisBody.queryResults.resultsBody.eventList.length, 1);
     const recall = cli('trace', '--root', root);
     assert.equal(recall.status, 0, recall.stderr);
-    assert.deepEqual(JSON.parse(recall.stdout).counts, { produced: 2, shipped: 1, received: 1, nonConformant: 1 });
+    assert.deepEqual(JSON.parse(recall.stdout).counts, { produced: 2, producedLots: 0, shipped: 1, shippedLots: 0,
+      received: 1, receivedLots: 0, nonConformant: 1 });
     const denied = cli('capture', '--file', example('r7.json'));
     assert.equal(denied.status, 1);
     assert.match(denied.stderr, /42501/);

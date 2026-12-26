@@ -6,6 +6,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -16,6 +17,8 @@ const {
 const { blastRadius } = require('../kits/full/epcis/assurance.cjs');
 
 const ROOT = path.join(__dirname, '..');
+// A fixed secret, so that a run can be repeated. Real ones come from: dte secret
+const SECRET = createHash('sha256').update('secret of this test file').digest('hex');
 const lot = name => 'https://id.gs1.org/01/09520123456795/10/' + name;
 const serial = n => 'https://id.gs1.org/01/09520123456788/21/' + n;
 let seq = 0;
@@ -118,7 +121,7 @@ test('weighted lineage keeps budget, depth and census discipline', () => {
   assert.equal(excluded.counts.censusExcluded, 1);
   assert.ok(!excluded.affected.some(x => x.id === serial(1001)));
   // The unweighted contract is untouched by the weighted layer.
-  assert.equal(blastRadius([d], { root: lot('A') }).schema, 'epcis/blast-radius/1.0');
+  assert.equal(blastRadius([d], { root: lot('A') }).schema, 'epcis/blast-radius/2.0');
 });
 
 test('profiles declare every decision and reject partial declarations', () => {
@@ -139,33 +142,35 @@ test('profiles declare every decision and reject partial declarations', () => {
 
 test('a judgment records profile, inputs and receipt, and goes stale on change', () => {
   const d = commingled();
-  const judgment = judge([d], { root: lot('A'), profile: 'strict' });
+  const maskOptions = { secret: SECRET };
+  const judgment = judge([d], { root: lot('A'), profile: 'strict', maskOptions });
   assert.equal(judgment.profile.name, 'strict');
   assert.match(judgment.inputDigest, /^sha256:[0-9a-f]{64}$/);
   assert.match(judgment.receiptDigest, /^sha256:[0-9a-f]{64}$/);
   assert.equal(judgment.lineage.counts.affected, 2);
 
-  const current = checkJudgment(judgment, { documents: [commingled()] });
+  const current = checkJudgment(judgment, { documents: [commingled()], maskOptions });
   assert.equal(current.status, 'current');
   assert.deepEqual(current.reasons, []);
 
   seq = 0;
   const changed = doc([observedLot(lot('A'), 31), observedLot(lot('B'), 10),
     transform([[lot('A'), 31], [lot('B'), 10]], [[lot('C'), 41]])]);
-  const staleInputs = checkJudgment(judgment, { documents: [changed] });
+  const staleInputs = checkJudgment(judgment, { documents: [changed], maskOptions });
   assert.equal(staleInputs.status, 'stale');
   assert.deepEqual(staleInputs.reasons, ['inputs-changed']);
 
   const staleRules = checkJudgment(judgment,
-    { documents: [commingled()], rulesetOverrides: { validator: 'epcis-assurance/9.9.9' } });
+    { documents: [commingled()], maskOptions, rulesetOverrides: { validator: 'epcis-assurance/9.9.9' } });
   assert.deepEqual(staleRules.reasons, ['ruleset-changed']);
 
   const tampered = { ...judgment, verdict: { valid: true, errors: 0, warnings: 0 } };
   assert.ok(checkJudgment(tampered, {}).reasons.includes('seal-mismatch'));
 });
 
-test('weighted lineage and judgment run through the CLI', () => {
+test('weighted lineage and judgment run through the CLI', t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'epcis-v120-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'doc.json');
   fs.writeFileSync(file, JSON.stringify(commingled()));
   const run = args => execFileSync(process.execPath,
@@ -194,6 +199,7 @@ test('CLI keeps historical packing neighbors separate from material shares and f
   const file = path.join(dir, 'events.json');
   const judgmentFile = path.join(dir, 'judgment.json');
   const pallet = 'urn:epc:id:sscc:0614141.1234567890';
+  const palletKey = 'https://id.gs1.org/00/106141412345678908';
   const sibling = serial(2002);
   const d = commingled();
   const run = (name, args = []) => JSON.parse(execFileSync(process.execPath,
@@ -204,10 +210,10 @@ test('CLI keeps historical packing neighbors separate from material shares and f
   const packing = (type, action, children) => event({ type, action, parentID: pallet, childEPCs: children });
   for (const [add, expectedPhysical] of [
     [null, []],
-    [packing('AggregationEvent', 'ADD', [serial(1001)]), [pallet]],
-    [packing('AggregationEvent', 'ADD', [sibling]), [pallet, sibling]],
-    [packing('AggregationEvent', 'DELETE', [serial(1001), sibling]), [pallet, sibling]],
-    [packing('AssociationEvent', 'OBSERVE', [serial(1001), serial(2003)]), [pallet, sibling]],
+    [packing('AggregationEvent', 'ADD', [serial(1001)]), [palletKey]],
+    [packing('AggregationEvent', 'ADD', [sibling]), [palletKey, sibling]],
+    [packing('AggregationEvent', 'DELETE', [serial(1001), sibling]), [palletKey, sibling]],
+    [packing('AssociationEvent', 'OBSERVE', [serial(1001), serial(2003)]), [palletKey, sibling]],
   ]) {
     if (add) events.push(add);
     fs.writeFileSync(file, JSON.stringify(d));

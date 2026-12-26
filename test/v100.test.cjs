@@ -2,6 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -14,6 +15,8 @@ const { review } = require('../kits/full/epcis/cbv/review.cjs');
 const r7 = require('../kits/full/examples/epcis/r7.json');
 const root = r7.epcisBody.eventList[0].inputQuantityList[0].epcClass;
 const serial = r7.epcisBody.eventList[0].outputEPCList[0];
+// A fixed secret, so that a run can be repeated. Real ones come from: dte secret
+const SECRET = createHash('sha256').update('secret of this test file').digest('hex');
 
 function cli(...args) {
   return JSON.parse(execFileSync(process.execPath,
@@ -60,7 +63,7 @@ test('ruleset commitment is deterministic and component-sensitive', () => {
 });
 
 test('masked receipt hides identifiers but keeps the verdict checkable', () => {
-  const result = validationReceipt([r7], 'compatible', { mask: true });
+  const result = validationReceipt([r7], 'compatible', { mask: true, maskOptions: { secret: SECRET } });
   const text = JSON.stringify(result.receipt.masked);
   assert.ok(!text.includes(serial));
   assert.equal(verifyReceipt(result.receipt).valid, true);
@@ -87,13 +90,15 @@ test('blast radius from a lot labels every downstream unit estimated', () => {
   assert.deepEqual(blastRadius([r7], { root }), result);
 });
 
-test('blast radius from a serial keeps exact tiers through aggregation', () => {
+test('blast radius from a serial names its container without calling it exact', () => {
   const result = blastRadius([r7], { root: serial });
   assert.equal(result.rootKind, 'serial');
   assert.ok(result.counts.affected > 0);
   const parent = result.affected.find(x => x.via === 'aggregation');
   assert.ok(parent, 'expected an aggregation hop');
-  assert.equal(parent.tier, 'exact');
+  // The container is affected for what it held, not made from the serial.
+  assert.equal(parent.relation, 'container');
+  assert.equal(parent.tier, 'estimated');
 });
 
 test('census exclusion removes synthetic identifiers before traversal', () => {
@@ -120,7 +125,7 @@ test('blast radius runs through the CLI with exclude and budget', () => {
     fs.writeFileSync(input, JSON.stringify(r7));
     const result = cli('contracts', 'blastRadius', '--file', input,
       '--root', root, '--budget', '2', '--exclude', serial);
-    assert.equal(result.schema, 'epcis/blast-radius/1.0');
+    assert.equal(result.schema, 'epcis/blast-radius/2.0');
     assert.equal(result.counts.censusExcluded, 1);
     assert.ok(result.counts.affected <= 2);
   } finally {

@@ -7,7 +7,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { review } = require('../kits/full/epcis/cbv/review.cjs');
 const { normalize } = require('../kits/full/epcis/cbv/fields.cjs');
-const { byTime, uri } = require('../kits/full/epcis/profile.cjs');
+const { byTime, sameContent, uri } = require('../kits/full/epcis/profile.cjs');
 const { validateDocument, validateEvent, envelope } = require('../kits/full/epcis/validate.cjs');
 const { history } = require('../kits/full/epcis/history.cjs');
 
@@ -170,6 +170,18 @@ test('a declaration follows its event and never names that event as the replacem
     e => e.code === 'Conflict' && /declaration/.test(e.reason));
 });
 
+test('a repeated event may write zero with or without a sign and nothing else may differ', () => {
+  const at = value => document(measured({ type: 'Temperature', value, uom: 'CEL' }));
+  assert.equal(history([at(-0), at(0)]).replayed, 1);
+  assert.equal(history([at(4), at(4)]).replayed, 1);
+  for (const other of [4, '0', false]) {
+    const changed = at(0);
+    changed.epcisBody.eventList[0].sensorElementList[0].sensorReport[0].value = other;
+    assert.equal(sameContent(at(-0), changed), false);
+  }
+  assert.throws(() => history([at(-0), at(4)]), e => e.code === 'Conflict');
+});
+
 test('events at one instant sort by ID with the original before its declaration', () => {
   const a = event(), b = event({ eventID: OTHER }), later = event({ eventTime: '2026-12-16T13:00:00.000001+09:00' });
   const declaration = { ...a, errorDeclaration: {} };
@@ -177,6 +189,21 @@ test('events at one instant sort by ID with the original before its declaration'
   assert.ok(byTime(a, b) < 0 && byTime(b, a) > 0);
   assert.ok(byTime(a, declaration) < 0 && byTime(declaration, a) > 0);
   assert.equal(byTime(a, a), 0);
+});
+
+test('a GS1 field is beyond this version only where the standard allows more fields', () => {
+  const problem = changes => { try { return void validateDocument(document(event(changes))); } catch (e) { return [e.code, /write ext:x$/.test(e.reason)]; } };
+  assert.equal(problem({}), undefined);
+  for (const field of ['gs1:x', 'cbvmda:x']) assert.deepEqual(problem({ [field]: 1 }), ['Unsupported', true]);
+  assert.deepEqual(problem({ 'nope:x': 1 }), ['InvalidInput', false]);
+  assert.deepEqual(problem({ quantityList: [{ epcClass: LOT, 'gs1:x': 1 }] }), ['InvalidInput', false]);
+});
+
+test('a term in its URN spelling is refused with the word that JSON uses', () => {
+  const step = bizStep => () => validateDocument(document(event({ bizStep })));
+  step('shipping')();
+  assert.throws(step('urn:epcglobal:cbv:bizstep:shipping'), /Write shipping,/);
+  assert.throws(step('urn:epcglobal:cbv:disp:in_transit'), e => !/Write/.test(e.reason));
 });
 
 test('a URI is bounded, parseable and correctly escaped', () => {

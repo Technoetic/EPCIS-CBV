@@ -6,7 +6,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const os = require('node:os');
-const { describe, readRelease, assetNames, github, inspect, requireChecks, publish, forecast, main, BOT } = require('../scripts/release.cjs');
+const { describe, readRelease, assetNames, github, inspect, requireChecks, makeDraft, publishDraft, requireAttestations,
+  signingStep, forecast, main, BOT } = require('../scripts/release.cjs');
 
 const COMMIT = 'c'.repeat(40);
 const OTHER = 'd'.repeat(40);
@@ -18,7 +19,7 @@ const quiet = { log() {}, wait: 0, pause: 0 };
 // 'after' (the change is made, the answer is lost) or nothing. compare is how COMMIT stands to the last change
 // of package.json on main, and onMain is the version there.
 function fake({ fault = () => {}, conclusion = 'success', jobs = ['success', 'success'], status = 'completed', compare = 'ahead', onMain = release.version } = {}) {
-  const hub = { fault, releases: [], refs: {}, tags: {}, files: {}, writes: [], next: 1,
+  const hub = { fault, compare, onMain, releases: [], refs: {}, tags: {}, files: {}, writes: [], next: 1,
     runs: [{ id: 5, run_number: 5, head_sha: COMMIT, event: 'push', head_branch: 'main', status, conclusion }] };
   const reply = (code, body) => ({ code, body });
   const byId = id => hub.releases.find(r => r.id === Number(id));
@@ -49,9 +50,9 @@ function fake({ fault = () => {}, conclusion = 'success', jobs = ['success', 'su
       hub.releases = hub.releases.filter(r => r !== byId(id));
       return reply(204);
     }],
-    ['GET', /^\/contents\/package\.json\?ref=main$/, () => reply(200, { content: Buffer.from(JSON.stringify({ version: onMain })).toString('base64') })],
+    ['GET', /^\/contents\/package\.json\?ref=main$/, () => reply(200, { content: Buffer.from(JSON.stringify({ version: hub.onMain })).toString('base64') })],
     ['GET', /^\/commits\?sha=main&path=package\.json&per_page=1$/, () => reply(200, [{ sha: 'e'.repeat(40) }])],
-    ['GET', /^\/compare\/e{40}\.\.\.[0-9a-f]{40}$/, () => reply(200, { status: compare })],
+    ['GET', /^\/compare\/e{40}\.\.\.[0-9a-f]{40}$/, () => reply(200, { status: hub.compare })],
     ['GET', /^\/git\/ref\/tags\/(.+)$/, ([tag]) => reply(hub.refs[tag] ? 200 : 404, { object: hub.refs[tag] })],
     ['GET', /^\/git\/tags\/(.+)$/, ([sha]) => reply(200, hub.tags[sha])],
     ['POST', /^\/git\/tags$/, (_, { message, tagger, object }) => {
@@ -77,7 +78,12 @@ function fake({ fault = () => {}, conclusion = 'success', jobs = ['success', 'su
   };
   hub.fetch = fetch;
   hub.call = github({ token: 't', repo: 'o/r', fetch, pause: 0 });
-  hub.publish = (commit = COMMIT) => publish(hub.call, release, commit, files, quiet);
+  // The two halves the workflow runs, with the signing step between them. attested stands for the check of the signature.
+  hub.attested = async () => {};
+  hub.publish = async (commit = COMMIT) => {
+    await makeDraft(hub.call, release, commit, files, quiet);
+    await publishDraft(hub.call, release, commit, files, () => hub.attested(), quiet);
+  };
   return hub;
 }
 
@@ -235,10 +241,14 @@ test('a pull request says what merging it does', async () => {
   assert.match(await forecast(hub.call, release.version, 'main'), /releases nothing/);
 });
 
-test('the check step asks to publish only an unpublished version', { skip: !fs.existsSync(path.join(__dirname, '../.git')) }, async () => {
+test('the check step asks to publish only an unpublished version', {
+  skip: fs.existsSync(path.join(__dirname, '../.git')) ? false : 'needs a Git checkout, and this is an unpacked copy',
+}, async t => {
   const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: __dirname, encoding: 'utf8' }).trim();
   const { version, tag } = readRelease();
-  const output = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'epcis-release-test-')), 'output');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'epcis-release-test-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const output = path.join(dir, 'output');
   const check = async (hub, sha = head) => {
     fs.writeFileSync(output, '');
     await main(['check'], { GITHUB_SHA: sha, GITHUB_REPOSITORY: 'o/r', GITHUB_OUTPUT: output }, hub.fetch);
@@ -252,7 +262,7 @@ test('the check step asks to publish only an unpublished version', { skip: !fs.e
   assert.equal(await check(done), 'publish=false\n');
   assert.deepEqual([absent.writes, done.writes], [[], []]);
   await assert.rejects(check(done, OTHER), /not GITHUB_SHA/);
-  await assert.rejects(main(['publish', 'x'], { GITHUB_SHA: OTHER }, absent.fetch), /not GITHUB_SHA/);
+  for (const step of ['draft', 'publish']) await assert.rejects(main([step, 'x'], { GITHUB_SHA: OTHER }, absent.fetch), /not GITHUB_SHA/);
   for (const options of [{ conclusion: 'failure' }, { compare: 'behind' }]) {
     const hub = fake({ onMain: version, ...options });
     hub.runs[0].head_sha = head;
@@ -295,6 +305,211 @@ test('nothing is written unless verify.yml passed for exactly this commit', asyn
   await assert.rejects(requireChecks(rerun.call, COMMIT, quiet), /ended as failure/);
 });
 
+test('without a valid signature the release stays a complete draft, and the next run publishes it', async () => {
+  const hub = fake();
+  hub.attested = async () => { throw new Error('no attestations found'); };
+  await assert.rejects(hub.publish(), /no attestations found/);
+  assert.deepEqual([hub.refs, hub.tags], [{}, {}], 'nothing is tagged before the signature is checked');
+  assert.deepEqual(hub.releases.map(r => [r.draft, r.assets.length]), [[true, files.length]]);
+  hub.attested = async () => { assert.deepEqual(hub.refs, {}); };
+  await hub.publish();
+  assertPublished(hub);
+});
+
+test('a draft that changed while it was being signed is not published', async () => {
+  const changes = [hub => { hub.files[hub.releases[0].assets[0].id] = Buffer.from('x'); }, hub => { hub.releases[0].body += 'x'; }];
+  for (const change of changes) {
+    const hub = fake();
+    hub.attested = async () => change(hub);
+    await assert.rejects(hub.publish(), /The draft differs/);
+    assert.deepEqual([hub.refs, hub.releases.every(r => r.draft)], [{}, true]);
+  }
+  const alone = fake();
+  await assert.rejects(publishDraft(alone.call, release, COMMIT, files, async () => {}, quiet), /Expected one draft/);
+  assert.deepEqual(alone.writes, []);
+});
+
+test('a version that is reverted on main while its files are being signed is not published', async () => {
+  for (const change of [{ onMain: '9.8.6' }, { onMain: '9.9.0' }, { compare: 'behind' }, { compare: 'diverged' }]) {
+    const hub = fake();
+    let drafted;
+    hub.attested = async () => { drafted = hub.writes.length; Object.assign(hub, change); };
+    await assert.rejects(hub.publish(), /package\.json on main .* has moved on/);
+    assert.deepEqual([hub.refs, hub.tags, hub.writes.length], [{}, {}, drafted], 'nothing is written after signing');
+    assert.deepEqual(hub.releases.map(r => [r.draft, r.assets.length]), [[true, files.length]]);
+  }
+  // main moves on without touching package.json: published as before.
+  const other = fake({ compare: 'identical' });
+  other.attested = async () => { other.compare = 'ahead'; };
+  await other.publish();
+  assertPublished(other);
+});
+
+test('every file is checked with the documented command, and a refusal is final after a few tries', async () => {
+  const seen = [];
+  await requireAttestations('out', '9.8.7', COMMIT, 'o/r', { run: (...call) => { seen.push(call); }, pause: 0 });
+  assert.deepEqual(seen.map(([tool, args]) => [tool, ...args]), assetNames('9.8.7').map(name => ['gh', 'attestation', 'verify',
+    path.join('out', name), '--repo', 'o/r', '--signer-workflow', 'o/r/.github/workflows/release.yml', '--source-digest', COMMIT]));
+  let tries = 0;
+  const late = () => { if (++tries < 3) throw new Error('not found yet'); };
+  await requireAttestations('out', '9.8.7', COMMIT, 'o/r', { run: late, pause: 0 });
+  assert.equal(tries, 2 + files.length);
+  tries = 0;
+  const refuse = () => { tries++; throw Object.assign(new Error('exit 1'), { stderr: 'HTTP 404: no attestations found\n' }); };
+  await assert.rejects(requireAttestations('out', '9.8.7', COMMIT, 'o/r', { run: refuse, tries: 4, pause: 0 }),
+    /No valid provenance for epcis-9\.8\.7\.zip, so nothing is published: HTTP 404/);
+  assert.equal(tries, 4);
+});
+
+test('the publish command itself asks gh about every file, and publishes nothing that gh rejects', async t => {
+  const { version, tag } = readRelease();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'epcis-release-test-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const names = assetNames(version);
+  for (const name of names) fs.writeFileSync(path.join(dir, name), 'content of ' + name);
+  const hub = fake({ onMain: version });
+  const asked = [];
+  let refused = '';
+  const run = (tool, args) => {
+    asked.push([tool, ...args]);
+    if (args[2].endsWith(refused)) throw Object.assign(new Error('exit 1'), { stderr: 'HTTP 404: no attestations found\n' });
+  };
+  const command = name => main([name, dir], { GITHUB_SHA: COMMIT, GITHUB_REPOSITORY: 'o/r' }, hub.fetch,
+    { head: () => COMMIT, gh: { run, tries: 1, pause: 0 } });
+  const expected = names.map(name => ['gh', 'attestation', 'verify', path.join(dir, name), '--repo', 'o/r',
+    '--signer-workflow', 'o/r/.github/workflows/release.yml', '--source-digest', COMMIT]);
+
+  await command('draft');
+  assert.deepEqual(asked, []);
+  const drafted = hub.writes.length;
+  for (const [index, name] of names.entries()) {
+    refused = name;
+    asked.length = 0;
+    await assert.rejects(command('publish'), /No valid provenance for .*, so nothing is published: HTTP 404/);
+    assert.deepEqual(asked, expected.slice(0, index + 1));
+    assert.deepEqual([hub.refs, hub.tags, hub.writes.length], [{}, {}, drafted], name);
+    assert.deepEqual(hub.releases.map(r => [r.tag_name, r.draft, r.assets.length]), [[tag, true, names.length]]);
+  }
+  refused = 'no such file';
+  asked.length = 0;
+  await command('publish');
+  assert.deepEqual(asked, expected);
+  assert.deepEqual(hub.releases.map(r => r.draft), [false]);
+  assert.equal(hub.tags[hub.refs[tag].sha].object.sha, COMMIT);
+});
+
+test('the trial notices a workflow that could publish without signing', () => {
+  const text = fs.readFileSync(path.join(__dirname, '../.github/workflows/release.yml'), 'utf8').replace(/\r\n/g, '\n');
+  assert.match(signingStep(text), /^attest-build-provenance@[0-9a-f]{40} # v\d/);
+  const step = /      - name: Sign where[^]+?(?=\n      - )/.exec(text)[0];
+  for (const broken of [
+    text.replace(step + '\n', ''),
+    text.replace(step, step.trimEnd() + '\n        continue-on-error: true\n'),
+    text.replace(step, step.trimEnd() + "\n        if: github.actor == 'x'\n"),
+    text.replace('/release/*', '/release/*.zip'),
+    text.replace('      id-token: write', '      id-token: none'),
+    text.replace(step + '\n', '') + '\n' + step + '\n',
+  ]) {
+    assert.notEqual(broken, text);
+    assert.throws(() => signingStep(broken), /in that order/);
+  }
+});
+
+test('the trial notices a step that is switched off, whichever way it is written', () => {
+  const text = fs.readFileSync(path.join(__dirname, '../.github/workflows/release.yml'), 'utf8').replace(/\r\n/g, '\n');
+  const change = (from, to) => {
+    assert.equal(text.split(from).length, 2, from);
+    return text.replace(from, () => to);
+  };
+  const sign = '      - name: Sign where these files were built\n';
+  const job = '    environment: release\n';
+  const command = name => `        run: node scripts/release.cjs ${name} "$RUNNER_TEMP/release"`;
+  const refused = {
+    'if as the first key': change(sign, '      - if: false\n        name: Sign\n'),
+    'continue-on-error as the first key': change(sign, '      - continue-on-error: true\n        name: Sign\n'),
+    'a quoted key': change(sign, sign + '        "if": false\n'),
+    'a space before the colon': change(sign, sign + '        if : false\n'),
+    'a step in braces': change(sign, '      - { if: false, name: Sign }\n' + sign),
+    'another shell': change(command('draft'), command('draft') + '\n        shell: "true {0}"'),
+    'other variables': change(sign, sign + '        env:\n          NODE_OPTIONS: --version\n'),
+    'defaults of the job': change(job, job + '    defaults:\n      run:\n        shell: "true {0}"\n'),
+    'defaults of the workflow': change('\njobs:\n', '\ndefaults:\n  run:\n    shell: "true {0}"\n\njobs:\n'),
+    'the job may fail': change(job, job + '    continue-on-error: true\n'),
+    'another command that publishes': change(sign, '      - run: gh release edit v1.0.0 --draft=false\n' + sign),
+    'some files unsigned': change('/release/*\n', '/release/*\n          subject-name: x\n'),
+  };
+  for (const name of ['build', 'draft', 'publish']) {
+    refused[name + ' || true'] = change(command(name), command(name) + ' || true');
+    refused[name + ' || true on the next line'] = change(command(name), command(name) + '\n          || true');
+    refused[name + ' in an echo'] = change(command(name), command(name).replace('run: ', 'run: echo '));
+    refused[name + ' as a block'] = change(command(name), command(name).replace('run: ', 'run: |\n          exit 0\n          '));
+  }
+  for (const [name, broken] of Object.entries(refused)) assert.throws(() => signingStep(broken), /in that order: ./, name);
+  for (const fine of [text.replace(/\n/g, '\r\n'), change(sign, '      # why\n\n      - name: Sign the files\n'),
+    text.replace(/(attest-build-provenance@).*/, '$1' + 'a'.repeat(40) + ' # v5.0.0'),
+    change('      id-token: write', '      # a comment\n      id-token: write')]) assert.match(signingStep(fine), /^attest-build-provenance@/);
+});
+
+test('the trial notices any other action, checkout or order in the job that publishes', () => {
+  const text = fs.readFileSync(path.join(__dirname, '../.github/workflows/release.yml'), 'utf8').replace(/\r\n/g, '\n');
+  const [head, job] = text.split(/(?<=\n)(?=  publish:\n)/);
+  const [front, ...steps] = job.replace(/^\s*(?:#.*)?\n/gm, '').trimEnd().split(/\n(?=      - )/);
+  assert.equal(steps.length, 6);
+  const build = list => [head + front, ...list].join('\n') + '\n';
+  assert.match(signingStep(build(steps)), /^attest-build-provenance@/);
+  const [checkout, node, , , sign] = steps;
+  const hash = 'a'.repeat(40);
+  const script = `      - uses: actions/github-script@${hash} # v8.0.0\n        with:\n          script: github.rest.repos.updateRelease({ draft: false })`;
+  const without = index => steps.filter((_, i) => i !== index);
+  const put = (index, ...more) => steps.toSpliced(index, 0, ...more);
+  const instead = (index, from, to) => { assert.ok(steps[index].includes(from), from); return steps.with(index, steps[index].replace(from, () => to)); };
+  const refused = {
+    'a second checkout': put(4, checkout), 'a second signature': put(5, sign), 'no checkout': without(0), 'no setup-node': without(1),
+    'an action of somebody else': put(2, `      - uses: someone/tool@${hash} # v1.0.0`), 'an action without a hash': put(2, '      - uses: actions/cache@v4'),
+    'an action of this repository': put(2, '      - uses: ./.github/actions/sign'), 'a container': put(2, '      - uses: docker://alpine:3'),
+    'setup-node before the checkout': [node, checkout, ...steps.slice(2)],
+    'the draft before the build': [checkout, node, steps[3], steps[2], ...steps.slice(4)],
+    'published before the signature': [...steps.slice(0, 4), steps[5], sign],
+    'a checkout of another ref': instead(0, 'persist-credentials: false', 'persist-credentials: false\n          ref: topic'),
+    'a checkout of another repository': instead(0, 'persist-credentials: false', 'repository: someone/copy\n          persist-credentials: false'),
+    'a checkout that keeps its token': instead(0, 'persist-credentials: false', 'persist-credentials: true'),
+    'a checkout with settings in braces': instead(0, 'with:\n          persist-credentials: false', 'with: { ref: topic }'),
+    'setup-node with another server': steps.with(1, node + '\n          mirror: https://example.org/node'),
+    'a tag in place of a hash': steps.with(0, checkout.replace(/@.*/, '@v7')),
+    'a name without its owner': steps.with(0, checkout.replace(/actions\/checkout.*/, 'checkout')),
+    'another action in place of the signature': instead(4, 'actions/attest-build-provenance', 'actions/attest-nothing'),
+    'a command with the name of the action': steps.with(4, '      - run: uses attest-build-provenance'),
+  };
+  for (let index = 0; index <= steps.length; index++) refused[`github-script at place ${index}`] = put(index, script);
+  for (const [name, list] of Object.entries(refused)) assert.throws(() => signingStep(build(list)), /^Error: release\.yml must .* in that order: ./, name);
+  const newer = build(steps).replace(/@[0-9a-f]{40} # v[\d.]+/g, `@${hash} # v9.0.0`);
+  assert.equal(signingStep(newer), `attest-build-provenance@${hash} # v9.0.0`);
+  for (const list of [steps.with(1, node.replace(/node-version: .*/, "node-version: '24.x' # the newest LTS")), instead(0, 'with:', 'with: # nothing else'), steps.with(0, checkout + '\n          # why\n')]) signingStep(build(list));
+});
+
+test('the trial notices another job that can write, and a key that only YAML sees', () => {
+  const text = fs.readFileSync(path.join(__dirname, '../.github/workflows/release.yml'), 'utf8').replace(/\r\n/g, '\n');
+  const job = permissions => `  early:\n    needs: check\n    runs-on: ubuntu-latest\n    permissions:${permissions}\n    steps:\n      - name: write\n        run: node scripts/release.cjs check\n\n`;
+  const before = more => text.replace('\n  publish:\n', () => '\n' + more + '  publish:\n'), after = more => text + '\n' + more;
+  for (const place of [before, after]) {
+    for (const permissions of ['\n      contents: write', '\n      contents: "write"', "\n      contents:  'write' # why", '\n      contents: # why\n        write',
+      ' write-all', ' "write-all"', ' { contents: write }', ' {contents: "write", actions: read}', ' *same']) {
+      assert.throws(() => signingStep(place(job(permissions)).replace('name: write', 'name: Early')), /in that order: another job has write access/, permissions);
+    }
+    // A job that reads, whatever its names and comments say.
+    signingStep(place(job('\n      contents: read # contents: write is only in the last job').replace('name: write', 'name: write the notes')));
+  }
+  assert.throws(() => signingStep(text.replace('\npermissions:\n  contents: read\n', '\npermissions: "write-all"\n')), /another job has write access/);
+
+  const sign = '      - name: Sign where these files were built\n';
+  assert.equal(text.split(sign).length, 2);
+  for (const end of ['\r', '\x85', '\u2028', '\u2029']) {
+    for (const hidden of ['if: false', 'continue-on-error: true']) {
+      assert.throws(() => signingStep(text.replace(sign, `${sign}        # why${end}        ${hidden}\n`)), /in that order: a line ends with/, hidden);
+    }
+  }
+});
+
 test('a draft that differs from what was sent is not published', async () => {
   const changes = [r => { r.body += 'x'; }, r => { r.name = 'x'; }, r => { r.tag_name = 'v0.0.1'; }, r => { r.target_commitish = OTHER; }, r => { r.assets.pop(); },
     r => { r.assets.push({ id: 1, name: 'extra' }); }, (r, hub) => { hub.files[r.assets[0].id] = Buffer.from('x'); }];
@@ -313,7 +528,7 @@ test('the workflow keeps write access and publishing in one job on main', () => 
   assert.match(head, /\npermissions:\n  contents: read\n/);
   assert.match(trial, /if: .*github\.event_name == 'pull_request'\n/);
   for (const part of [head, trial, check]) assert.doesNotMatch(part, /: write/);
-  assert.equal(last.match(/: write/g).length, 1);
+  assert.deepEqual(last.match(/\S+: write/g), ['contents: write', 'id-token: write', 'attestations: write']);
   for (const job of [check, last]) assert.match(job, /github\.event_name == 'push' && github\.ref == 'refs\/heads\/main'/);
   assert.match(last, /needs\.check\.outputs\.publish == 'true'/);
   for (const [, action] of text.matchAll(/uses: (.+)/g)) assert.match(action, /^actions\/[a-z-]+@[0-9a-f]{40} # v/);

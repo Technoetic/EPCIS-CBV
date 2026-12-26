@@ -2,25 +2,27 @@
 
 // Lightweight offline UNTP Digital Traceability Event (DTE) / W3C VC adapter.
 // Wraps unmodified EPCIS 2.0 events in a VC-shaped envelope and provides
-// deterministic structural verification, hash-URI masking for connectivity
-// proofs, salted SHA-256 field commitments, and opt-in offline eddsa-jcs-2022
-// signing/verification against a caller-supplied Ed25519 key. No URL, context,
-// DID document or remote key is fetched; without verifyKey, proofs remain unverified.
+// deterministic structural verification, masking with keyed hashes for
+// connectivity proofs, salted SHA-256 field commitments, and opt-in offline
+// eddsa-jcs-2022 signing/verification against a caller-supplied Ed25519 key.
+// No URL, context, DID document or remote key is fetched; without verifyKey a
+// signature is reported as present and not checked.
 const { createHash, randomBytes, timingSafeEqual } = require('node:crypto');
-const { isDeepStrictEqual } = require('node:util');
 const {
-  PINNED, CANONICAL, check, ProfileError, object, instant, uri, context,
+  PINNED, CANONICAL, TYPES, check, ProfileError, object, uri, context, sameContent,
 } = require('./profile.cjs');
-const { validateDocument, validateEvent, envelope } = require('./validate.cjs');
+const { validateDocument, validateEvent } = require('./validate.cjs');
+const { describe, keyOf } = require('./identity.cjs');
+const { signDataIntegrity, assessTrust, alertsFrom, moment, entry, SIGNING_LIMITS } = require('./signing.cjs');
 const {
-  signDataIntegrity, verifyDataIntegrity, loadPublicKey, SIGNING_LIMITS,
-} = require('./signing.cjs');
+  HASH_PREFIX, HASH_TAG, KEYED_PREFIX, hashUri, createMasker, maskEvent, hiddenValues, secretIdOf,
+} = require('./masking.cjs');
 
 const CREDENTIAL_CONTEXT = 'https://www.w3.org/ns/credentials/v2';
 const UNTP_CONTEXT = 'https://vocabulary.uncefact.org/untp/0.8.0/context/';
 const UNTP_CONTEXT_PATTERN = /^https:\/\/vocabulary\.uncefact\.org\/untp\/[^/?#]+\/context\/$/;
-const HASH_PREFIX = 'urn:gs1:vc:sha256:';
-const HASH_TAG = 'gs1-vc-connectivity-v1';
+const MASK_SCHEMA = 'epcis/dte-mask/2.0';
+const LEGACY_MASK_SCHEMA = 'epcis/dte-mask/1.0';
 
 function sha256Hex(text) {
   return createHash('sha256').update(text).digest('hex');
@@ -109,11 +111,11 @@ function wrapDte(documents, options = {}) {
   }
   let from = null, until = null;
   if (options.validFrom !== undefined) {
-    const t = instant(options.validFrom, 'validFrom'); from = t;
+    const t = moment(options.validFrom, 'validFrom'); from = t;
     credential.validFrom = options.validFrom;
   }
   if (options.validUntil !== undefined) {
-    const t = instant(options.validUntil, 'validUntil'); until = t;
+    const t = moment(options.validUntil, 'validUntil'); until = t;
     check(from === null || until >= from, 'validUntil', 'validUntil precedes validFrom', 'InvalidInput');
     credential.validUntil = options.validUntil;
   }
@@ -167,16 +169,10 @@ function credentialContext(credential) {
   return { epcisContext: ctx[idx], ext };
 }
 
-function verifyDte(credential, options = {}) {
-  const pubKey = (options.verifyKey !== undefined || options.publicKey !== undefined)
-    ? loadPublicKey(options.publicKey ?? options.verifyKey) : null;
-  const errors = [], warnings = [];
-  const err = (code, path, message) => errors.push({ code, path, message });
-  const warn = (code, path, message) => warnings.push({ code, path, message });
-  let ctxInfo = null;
-  let events = [];
-  let sourceComparison = null;
-  let signatureResult = null;
+// The shape of the envelope and its events. Nothing here says who signed it or
+// whether it is still valid.
+function readEnvelope(credential, err) {
+  const events = [];
   try {
     object(credential, 'credential');
     if (!Array.isArray(credential.type) || !credential.type.includes('DigitalTraceabilityEvent') ||
@@ -185,6 +181,7 @@ function verifyDte(credential, options = {}) {
     }
     try { uriCheck(credential.id, 'id'); }
     catch (e) { err('ID', 'id', e.reason || e.message); }
+    let ctxInfo = null;
     try { ctxInfo = credentialContext(credential); }
     catch (e) { err('CONTEXT', e.path || '@context', e.reason || e.message); }
     const issuer = credential.issuer;
@@ -207,11 +204,11 @@ function verifyDte(credential, options = {}) {
     }
     let from = null, until = null;
     if (credential.validFrom !== undefined) {
-      try { from = instant(credential.validFrom, 'validFrom'); }
+      try { from = moment(credential.validFrom, 'validFrom'); }
       catch (e) { err('VALID_FROM', 'validFrom', e.reason || e.message); }
     }
     if (credential.validUntil !== undefined) {
-      try { until = instant(credential.validUntil, 'validUntil'); }
+      try { until = moment(credential.validUntil, 'validUntil'); }
       catch (e) { err('VALID_UNTIL', 'validUntil', e.reason || e.message); }
     }
     if (from !== null && until !== null && until < from) {
@@ -231,75 +228,143 @@ function verifyDte(credential, options = {}) {
         }
       });
     }
-    if (options.documents !== undefined || options.sourceDocuments !== undefined) {
-      const sources = options.documents ?? options.sourceDocuments;
-      const sourceEvents = [];
-      try {
-        for (const doc of sources) sourceEvents.push(...validateDocument(doc, true));
-        const remaining = [...sourceEvents];
-        let matched = 0, modified = 0, extra = 0;
-        for (const event of (Array.isArray(credential.credentialSubject) ? credential.credentialSubject : [])) {
-          const index = remaining.findIndex(src => src.eventID === event.eventID);
-          if (index === -1) { extra++; err('EVENT_EXTRA', 'credentialSubject', 'subject event is absent from the source documents'); continue; }
-          if (isDeepStrictEqual(remaining[index], event)) { matched++; remaining.splice(index, 1); }
-          else { modified++; err('EVENT_MODIFIED', 'credentialSubject', 'subject event differs from the source event'); }
-        }
-        if (modified || extra) err('SOURCE_MISMATCH', 'credentialSubject', 'credential events do not match the original EPCIS events');
-        else if (remaining.length) warn('SOURCE_SUBSET', 'credentialSubject', 'some source events are not included in the credential');
-        sourceComparison = { matched, modified, extra, sourceCount: sourceEvents.length };
-      } catch (e) {
-        err(e.code || 'SOURCE', e.path || 'documents', e.reason || e.message);
-      }
-    }
-    const proofPresent = credential.proof !== undefined;
-    if (pubKey !== null) {
-      if (!proofPresent) {
-        err('PROOF_MISSING', 'proof', 'verifyKey was supplied, but credential has no proof');
-      } else {
-        signatureResult = verifyDataIntegrity(credential, {
-          publicKey: pubKey,
-          expectedProofPurpose: options.expectedProofPurpose,
-          expectedVerificationMethod: options.expectedVerificationMethod,
-        });
-        if (!signatureResult.verified) {
-          err('PROOF_INVALID', 'proof',
-            signatureResult.errors.map(e => `${e.code}: ${e.detail}`).join('; ') || 'signature verification failed');
-        }
-      }
-    } else if (proofPresent) {
-      warn('PROOF_NOT_VERIFIED', 'proof', 'offline structural verification does not validate signatures; supply a local verifier outside this adapter');
-    } else {
-      warn('UNSIGNED_ENVELOPE', 'credentialSubject', 'credential has no proof; authenticity is not established');
-    }
   } catch (e) {
-    if (e instanceof ProfileError) err(e.code || 'INVALID_CREDENTIAL', e.path || 'credential', e.reason || e.message);
-    else throw e;
+    if (!(e instanceof ProfileError)) throw e;
+    err(e.code || 'INVALID_CREDENTIAL', e.path || 'credential', e.reason || e.message);
   }
+  return events;
+}
+
+// What the prefixes in an event stand for, in extension names and in compact
+// addresses. ext:grade is another field when ext is another namespace. A colon
+// in free text means nothing.
+function namespacesIn(event, ext) {
+  const used = {};
+  const note = text => {
+    const prefix = /^(ext|x_[a-zA-Z0-9_]{1,30}):(?!\/\/)/.exec(text)?.[1];
+    if (prefix) used[prefix] = Object.hasOwn(ext, prefix) ? ext[prefix] : null;
+    return !!prefix;
+  };
+  const walk = value => {
+    if (typeof value === 'string') note(value);
+    else if (Array.isArray(value)) value.forEach(walk);
+    else if (value && typeof value === 'object') {
+      for (const [key, inner] of Object.entries(value)) if (!note(key) && key !== 'stringValue') walk(inner);
+    }
+  };
+  walk(event);
+  return used;
+}
+
+function compareSource(credential, sources, err) {
+  try {
+    // An event and its later error declaration share one event ID.
+    const byID = new Map();
+    let sourceCount = 0;
+    for (const doc of sources) {
+      const list = validateDocument(doc, true), ext = context(doc['@context']);
+      sourceCount += list.length;
+      for (const event of list) byID.set(event.eventID, [...(byID.get(event.eventID) || []), { event, ext }]);
+    }
+    let own = {};
+    try { own = credentialContext(credential).ext; } catch { /* reported with the shape of the envelope */ }
+    const renamed = new Set();
+    let matched = 0, modified = 0, extra = 0;
+    for (const event of (Array.isArray(credential?.credentialSubject) ? credential.credentialSubject : [])) {
+      const names = namespacesIn(event, own);
+      const candidates = byID.get(event?.eventID) || [];
+      const equal = candidates.filter(src => sameContent(src.event, event));
+      const hit = equal.find(src => sameContent(namespacesIn(src.event, src.ext), names));
+      if (hit) { matched++; candidates.splice(candidates.indexOf(hit), 1); }
+      else if (equal.length) {
+        modified++;
+        const before = namespacesIn(equal[0].event, equal[0].ext);
+        for (const prefix of Object.keys(names)) {
+          if (before[prefix] !== names[prefix]) renamed.add(`${prefix} stands for ${before[prefix] ?? 'nothing'} in the source and for ${names[prefix] ?? 'nothing'} in the envelope`);
+        }
+      } else if (candidates.length) {
+        modified++; err('EVENT_MODIFIED', 'credentialSubject', 'subject event differs from the source event');
+      } else { extra++; err('EVENT_EXTRA', 'credentialSubject', 'subject event is absent from the source documents'); }
+    }
+    for (const text of renamed) err('SOURCE_MISMATCH', '@context', 'the prefix ' + text);
+    if (modified || extra) err('SOURCE_MISMATCH', 'credentialSubject', 'credential events do not match the original EPCIS events');
+    return { matched, modified, extra, omitted: sourceCount - matched, sourceCount };
+  } catch (e) {
+    err(e.code || 'SOURCE', e.path || 'documents', e.reason || e.message);
+    return null;
+  }
+}
+
+/**
+ * options: documents (the source events), verifyKey, keyOwner, at,
+ * statusChecked, expectedProofPurpose, expectedVerificationMethod. The answers
+ * signature, validity, signer and authenticated are explained at assessTrust
+ * in signing.cjs. content says whether the events are those of the documents.
+ */
+function verifyDte(credential, options = {}) {
+  const errors = [], warnings = [];
+  const err = (code, path, message) => errors.push({ code, path, message });
+  const warn = (code, path, message) => warnings.push({ code, path, message });
+  const trust = assessTrust(credential, options);
+  const { signature, validity, signer, keyOwner, verification } = trust;
+  // A context added after signing is not the signer's. Read the events with
+  // the contexts that were signed.
+  const signed = signature === 'verified' && verification.unsignedContexts
+    ? { ...credential, '@context': [].concat(credential['@context']).slice(0, -verification.unsignedContexts) } : credential;
+  const events = readEnvelope(signed, err);
+  const sources = options.documents ?? options.sourceDocuments;
+  const comparison = sources === undefined ? undefined : compareSource(signed, sources, err);
+  const content = comparison === undefined ? 'not-checked' : comparison === null || comparison.modified || comparison.extra ? 'differs'
+    : comparison.omitted ? 'partial' : 'matches';
+  const alerts = [...trust.alerts], notices = [...trust.notices];
+  if (content === 'partial') {
+    warn('SOURCE_SUBSET', 'credentialSubject', 'some source events are not included in the credential');
+    alerts.push(entry('SOURCE_SUBSET', 'source events that are not included in the credential', { count: comparison.omitted }));
+  }
+
+  const proofErrors = trust.errors.filter(e => verification?.errors.includes(e));
+  if (signature === 'absent') {
+    if (verification) err('PROOF_MISSING', 'proof', 'verifyKey was supplied, but credential has no proof');
+    else {
+      warn('UNSIGNED_ENVELOPE', 'credentialSubject', 'credential has no proof; authenticity is not established');
+      notices.push(entry('UNSIGNED_ENVELOPE', 'the envelope carries no signature, so nothing shows who made it'));
+    }
+  } else if (proofErrors.length) {
+    err(signature === 'not-checked' ? 'PROOF_NOT_SUPPORTED' : 'PROOF_INVALID', 'proof', proofErrors.map(e => `${e.code}: ${e.detail}`).join('; '));
+  } else if (signature === 'not-checked') {
+    warn('PROOF_NOT_VERIFIED', 'proof', 'a signature is present and was not checked; check it with --verify-key');
+  }
+  const places = { EXPIRED: 'validUntil', NOT_YET_VALID: 'validFrom', SIGNER_NOT_ISSUER: 'issuer.id' };
+  for (const e of trust.errors) if (!proofErrors.includes(e)) err(e.code, places[e.code] || 'proof', e.detail);
+
   const valid = errors.length === 0;
-  const proofPresent = credential && typeof credential === 'object' && credential.proof !== undefined;
-  const signatureVerified = signatureResult !== null && signatureResult.verified === true;
-  const proofSummary = pubKey !== null && signatureResult !== null
+  const verified = signature === 'verified';
+  const allAlerts = alertsFrom(errors, alerts);
+  const proofPresent = credential !== null && typeof credential === 'object' && credential.proof !== undefined;
+  const proofSummary = verification
     ? {
-        present: proofPresent,
-        verified: signatureVerified,
-        cryptosuite: signatureResult.cryptosuite,
-        verificationMethod: signatureResult.verificationMethod,
-        ...(signatureVerified
-          ? { proofPurpose: signatureResult.proofPurpose, created: signatureResult.created }
-          : { errors: signatureResult.errors }),
+        present: proofPresent, verified,
+        cryptosuite: verification.cryptosuite,
+        verificationMethod: verification.verificationMethod,
+        ...(verified
+          ? { proofPurpose: verification.proofPurpose, created: verification.created }
+          : { errors: verification.errors }),
       }
     : { present: proofPresent, verified: false };
   const report = {
-    profile: 'epcis/dte/0.8-offline', valid, ok: valid, errors, warnings,
+    profile: 'epcis/dte/0.9-offline', valid, ok: valid,
+    // A failed check of any kind leaves nothing to rely on.
+    authenticated: valid && trust.authenticated,
+    reviewRequired: allAlerts.length > 0,
+    signature, validity, signer, keyOwner, content,
+    errors, warnings, alerts: allAlerts, notices,
     events: valid ? events.map(e => structuredClone(e)) : [],
     subjectCount: Array.isArray(credential?.credentialSubject) ? credential.credentialSubject.length : 0,
     issuer: credential?.issuer ?? null,
     id: credential?.id ?? null,
     proof: proofSummary,
-    authenticated: signatureVerified,
-    reviewRequired: !valid || (proofPresent && !signatureVerified),
-    ...(pubKey !== null ? { keyTrustCaveat: SIGNING_LIMITS[0] } : {}),
-    ...(sourceComparison ? { sourceComparison } : {}),
+    ...(verification ? { keyTrustCaveat: SIGNING_LIMITS[0] } : {}),
+    ...(comparison ? { sourceComparison: comparison } : {}),
   };
   if (options.budgetMilestones === true) {
     const budget = budgetBlock(1000, report.subjectCount);
@@ -311,7 +376,7 @@ function verifyDte(credential, options = {}) {
       .map(ev => ({ eventID: ev && typeof ev === 'object' ? ev.eventID ?? null : null,
         eventTime: ev && typeof ev === 'object' ? ev.eventTime ?? null : null }));
     return {
-      schema: 'epcis/dte-verify/2.0-source-advisory',
+      schema: 'epcis/dte-verify/3.0-source-advisory',
       source: { count: refs.length, eventRefs: refs },
       advisory: { kind: 'verification-result', profile, ok, ...rest },
       summary: { valid: report.valid, errors: report.errors.length, warnings: report.warnings.length,
@@ -321,149 +386,122 @@ function verifyDte(credential, options = {}) {
   return report;
 }
 
+// The events of an envelope whose shape is right. An expired one still holds
+// its events, so time and signature are not asked for here.
 function extractEvents(credential) {
-  const report = verifyDte(credential);
-  check(report.valid, 'credential', report.errors[0]?.message || 'invalid DigitalTraceabilityEvent credential', 'InvalidInput');
-  return report.events;
+  const errors = [];
+  const events = readEnvelope(credential, (code, path, message) => errors.push(message));
+  check(errors.length === 0, 'credential', errors[0] || 'invalid DigitalTraceabilityEvent credential', 'InvalidInput');
+  return events.map(e => structuredClone(e));
 }
 
 // ---------------------------------------------------------------------------
 // Hash URI masking (GS1 VC white paper style connectivity projection)
 // ---------------------------------------------------------------------------
 
-function hashUri(value, { tag = HASH_TAG } = {}) {
-  check(typeof value === 'string' && value.length > 0, 'identifier', 'expected a non-empty URI', 'InvalidInput');
-  return HASH_PREFIX + sha256Hex(tag + '\n' + value);
-}
-
-function collectInputEvents(input) {
-  const items = Array.isArray(input) ? input : [input];
-  const events = [];
-  for (const item of items) {
-    if (item && typeof item === 'object' &&
-        (item.type === 'EPCISDocument' || item.type === 'EPCISQueryDocument') && item.epcisBody) {
+// What was read, and which parts of the wrapping are not in the result.
+function readInputs(input) {
+  const events = [], removed = [];
+  const left = (path, value, kept, known) => {
+    for (const key of Object.keys(value)) {
+      if (!kept.includes(key)) removed.push(path + '.' + (known.includes(key) ? key : key.includes(':') ? '<extension>' : '<unknown>'));
+    }
+  };
+  (Array.isArray(input) ? input : [input]).forEach((item, i) => {
+    if (item?.type === 'EPCISDocument' || item?.type === 'EPCISQueryDocument') {
       events.push(...validateDocument(item, true));
-    } else if (item && typeof item === 'object' && item.credentialSubject) {
+      left('document', item, ['type', 'epcisBody'],
+        ['@context', 'schemaVersion', 'creationDate', 'id', 'sender', 'receiver', 'instanceIdentifier', 'epcisHeader']);
+      if (item.epcisBody.queryResults) left('document.queryResults', item.epcisBody.queryResults, ['resultsBody'], ['queryName', 'subscriptionID']);
+    } else if (item?.credentialSubject) {
       events.push(...extractEvents(item));
-    } else if (item && typeof item === 'object') {
+      left('envelope', item, ['credentialSubject'], ['@context', 'type', 'id', 'issuer', 'name', 'validFrom', 'validUntil', 'proof', 'budget']);
+    } else {
+      check(TYPES.includes(item?.type), 'input[' + i + ']',
+        'expected an EPCISDocument, an EPCISQueryDocument, a DigitalTraceabilityEvent envelope or one EPCIS event', 'InvalidInput');
       events.push(item);
     }
-  }
-  return events;
+  });
+  return { events, removed };
 }
 
+function partyLookup(partyMap) {
+  if (partyMap === undefined) return () => undefined;
+  const byKey = new Map(Object.entries(object(partyMap, 'partyMap')).map(([id, did]) => [keyOf(id), uri(did, 'partyMap')]));
+  return value => (Object.hasOwn(partyMap, value) ? partyMap[value] : byKey.get(keyOf(value)));
+}
+
+/**
+ * Events with every identifier replaced by a hash and everything unknown
+ * removed (masking.cjs says what may stay). options: secret, or
+ * allowGuessable for the unkeyed hash of earlier versions; partyMap from an
+ * identifier to the DID that may be shown instead.
+ */
 function maskEvents(input, options = {}) {
-  const events = collectInputEvents(input);
-  const partyMap = options.partyMap && typeof options.partyMap === 'object' ? options.partyMap : {};
-  const tag = options.tag || HASH_TAG;
-  const warnings = [], stats = { events: 0, hashedValues: 0, mappedParties: 0, unmappedParties: 0 };
-  const hash = value => { stats.hashedValues++; return hashUri(value, { tag }); };
-  function party(value, eventID, field) {
-    if (Object.hasOwn(partyMap, value)) {
-      stats.mappedParties++;
-      return partyMap[value];
+  const masker = createMasker(options);
+  const { events, removed } = readInputs(input);
+  const party = partyLookup(options.partyMap);
+  const masking = { kept: {}, hashed: {}, mapped: {}, removed: {} };
+  const count = (kind, path) => { masking[kind][path] = (masking[kind][path] || 0) + 1; };
+  for (const path of removed) count('removed', path);
+  const unmapped = {};
+  const sink = { count, hide(value, path, isParty) {
+    const shown = isParty ? party(value) : undefined;
+    if (shown !== undefined) {
+      count('mapped', path);
+      return shown;
     }
-    stats.unmappedParties++;
-    warnings.push({ code: 'UNMAPPED_PARTY', eventID, field });
-    return hash(value);
+    if (isParty) unmapped[path] = (unmapped[path] || 0) + 1;
+    count('hashed', path);
+    return masker.hash(value);
+  } };
+  const masked = events.map(ev => maskEvent(ev, sink));
+  const total = counts => Object.values(counts).reduce((a, b) => a + b, 0);
+  const summary = { events: masked.length, hashedValues: total(masking.hashed), mappedParties: total(masking.mapped),
+    unmappedParties: total(unmapped), removedFields: total(masking.removed) };
+  const alerts = [...masker.alerts], notices = [];
+  if (summary.unmappedParties) {
+    notices.push({ reason: 'UNMAPPED_PARTY', detail: 'places and parties without an entry in the party map were hashed',
+      count: summary.unmappedParties, examples: Object.keys(unmapped) });
   }
-  function maskEvent(original) {
-    const ev = structuredClone(original);
-    const eventID = ev.eventID;
-    for (const field of ['epcList', 'childEPCs', 'inputEPCList', 'outputEPCList']) {
-      if (Array.isArray(ev[field])) ev[field] = ev[field].map(v => hash(v));
-    }
-    if (typeof ev.parentID === 'string') ev.parentID = hash(ev.parentID);
-    for (const field of ['quantityList', 'childQuantityList', 'inputQuantityList', 'outputQuantityList']) {
-      if (Array.isArray(ev[field])) ev[field] = ev[field].map(q => ({ ...q, epcClass: hash(q.epcClass) }));
-    }
-    for (const field of ['readPoint', 'bizLocation']) {
-      if (ev[field] && typeof ev[field].id === 'string') {
-        ev[field] = { ...ev[field], id: party(ev[field].id, eventID, field + '.id') };
-      }
-    }
-    for (const [field, key] of [['sourceList', 'source'], ['destinationList', 'destination']]) {
-      if (Array.isArray(ev[field])) {
-        ev[field] = ev[field].map(row => ({ ...row, [key]: party(row[key], eventID, field + '.' + key) }));
-      }
-    }
-    if (Array.isArray(ev.bizTransactionList)) {
-      ev.bizTransactionList = ev.bizTransactionList.map(row => ({
-        ...row, bizTransaction: hash(row.bizTransaction),
-      }));
-    }
-    if (Array.isArray(ev.sensorElementList)) {
-      ev.sensorElementList = ev.sensorElementList.map(element => {
-        const copy = structuredClone(element);
-        if (copy.sensorMetadata && typeof copy.sensorMetadata.deviceID === 'string') {
-          copy.sensorMetadata.deviceID = hash(copy.sensorMetadata.deviceID);
-        }
-        if (Array.isArray(copy.sensorReport)) {
-          copy.sensorReport = copy.sensorReport.map(r => typeof r.deviceID === 'string'
-            ? { ...r, deviceID: hash(r.deviceID) } : r);
-        }
-        return copy;
-      });
-    }
-    stats.events++;
-    return ev;
-  }
-  const masked = events.map(maskEvent);
+  const head = { scheme: masker.scheme, hashTag: masker.tag, ...(masker.secretId ? { secretId: masker.secretId } : {}) };
   const result = {
-    schema: 'epcis/dte-mask/1.0', hashTag: tag,
-    events: masked, warnings, summary: stats,
+    schema: MASK_SCHEMA, ...head, reviewRequired: alerts.length > 0, alerts, notices,
+    events: masked, masking, summary,
   };
-  if (options.includeOriginal !== true) delete result.includeOriginal;
   if (options.budgetMilestones === true) {
     const budget = budgetBlock(1000, masked.length);
     if (budget) result.budget = budget;
   }
   if (envelopeWanted(options)) {
-    const { schema, summary, budget, ...rest } = result;
+    const { schema, summary: totals, ...rest } = result;
+    void schema;
     return {
-      schema: 'epcis/dte-mask/2.0-source-advisory',
-      source: { count: events.length, eventRefs: events.map(ev => ({ eventID: ev.eventID ?? null,
-        eventTime: ev.eventTime ?? null })) },
-      advisory: { kind: 'masked-projection', reviewRequired: warnings.length > 0, ...rest,
-        ...(budget ? { budget } : {}) },
-      summary: { events: stats.events, hashedValues: stats.hashedValues,
-        mappedParties: stats.mappedParties, unmappedParties: stats.unmappedParties,
-        digest: 'sha256:' + sha256Hex(canonicalJson(result)) },
+      schema: 'epcis/dte-mask/3.0-source-advisory',
+      // The masked event IDs: an event ID can be a hash of the hidden content.
+      source: { count: masked.length, eventRefs: masked.map(ev => ({ eventID: ev.eventID ?? null, eventTime: ev.eventTime ?? null })) },
+      advisory: { kind: 'masked-projection', ...rest },
+      summary: { ...totals, digest: 'sha256:' + sha256Hex(canonicalJson(result)) },
     };
   }
   return result;
 }
 
-function collectIdentifiers(input) {
-  const events = collectInputEvents(input);
-  const values = new Set();
-  const add = v => { if (typeof v === 'string' && v) values.add(v); };
-  for (const ev of events) {
-    for (const field of ['epcList', 'childEPCs', 'inputEPCList', 'outputEPCList']) {
-      for (const v of ev[field] || []) add(v);
-    }
-    add(ev.parentID);
-    for (const field of ['quantityList', 'childQuantityList', 'inputQuantityList', 'outputQuantityList']) {
-      for (const q of ev[field] || []) add(q.epcClass);
-    }
-    for (const field of ['readPoint', 'bizLocation']) if (ev[field]?.id) add(ev[field].id);
-    for (const [field, key] of [['sourceList', 'source'], ['destinationList', 'destination']]) {
-      for (const row of ev[field] || []) add(row[key]);
-    }
-    for (const row of ev.bizTransactionList || []) add(row.bizTransaction);
-    for (const element of ev.sensorElementList || []) {
-      if (element.sensorMetadata?.deviceID) add(element.sensorMetadata.deviceID);
-      for (const r of element.sensorReport || []) add(r.deviceID);
-    }
-  }
-  return [...values].sort();
+// The fields that version 1.0 of the masked file replaced.
+const LEGACY_FIELDS = /^(?:epcList|childEPCs|inputEPCList|outputEPCList)\[\]$|^parentID$|QuantityList\[\]\.epcClass$|^quantityList\[\]\.epcClass$|^(?:readPoint|bizLocation)\.id$|^(?:source|destination|bizTransaction)List\[\]\.(?:source|destination|bizTransaction)$|\.deviceID$/;
+
+// Every value that masking hashes: identifiers, event IDs, links and private
+// vocabulary.
+function collectIdentifiers(input, { legacy = false } = {}) {
+  const found = readInputs(input).events.flatMap(hiddenValues).filter(x => !legacy || LEGACY_FIELDS.test(x.path));
+  return [...new Set(found.map(x => x.value))].sort();
 }
 
 function collectHashOccurrences(events) {
   const found = new Map();
   const walk = (value, path, eventID) => {
     if (typeof value === 'string') {
-      if (value.startsWith(HASH_PREFIX)) {
+      if (value.startsWith(HASH_PREFIX) || value.startsWith(KEYED_PREFIX)) {
         if (!found.has(value)) found.set(value, { eventIDs: new Set(), fields: new Set() });
         const slot = found.get(value);
         if (eventID) slot.eventIDs.add(eventID);
@@ -481,22 +519,52 @@ function collectHashOccurrences(events) {
   return found;
 }
 
+// Where a masked file names goods or an event. Places, parties, devices and
+// orders are named elsewhere, and two unrelated deliveries can share them.
+const GOODS_OR_EVENT = /\.(?:epcList|childEPCs|inputEPCList|outputEPCList|correctiveEventIDs)\[\d+\]$|\.(?:parentID|epcClass|eventID|transformationID)$/;
+// A room can be the parent of the devices in it, and a product number without a
+// lot or a serial number stands on every delivery of that product.
+function namesGoodsOrEvent({ uri: value, fields: at }) {
+  const { scheme, level } = describe(value);
+  return at.some(f => GOODS_OR_EVENT.test(f)) && !at.some(f => /\.(?:readPoint|bizLocation)\.id$/.test(f)) &&
+    level !== 'class' && !['sgln', 'pgln', 'gsrn', 'gsrnp'].includes(scheme);
+}
+
+/**
+ * Which of the candidates (URIs, or the documents that hold them) occur in a
+ * masked file. A file that was masked with a secret can only be compared by
+ * somebody who has it, and a wrong secret is an error, not "not linked".
+ * goodsOrEventMatched says whether a match names goods (an item, a lot or a
+ * container) or an event. A whole document that only shares its places or its
+ * product numbers with the file needs a look.
+ */
 function verifyConnectivity(maskedInput, candidates, options = {}) {
-  const events = Array.isArray(maskedInput?.events) ? maskedInput.events
-    : Array.isArray(maskedInput?.advisory?.events) ? maskedInput.advisory.events
-    : Array.isArray(maskedInput) ? maskedInput : collectInputEvents(maskedInput);
-  const tag = options.tag || (maskedInput?.hashTag ?? maskedInput?.advisory?.hashTag ?? HASH_TAG);
+  const holder = maskedInput?.advisory ?? maskedInput;
+  const events = Array.isArray(holder?.events) ? holder.events
+    : Array.isArray(maskedInput) ? maskedInput : readInputs(maskedInput).events;
   const found = collectHashOccurrences(events);
-  const list = Array.isArray(candidates) ? candidates : collectIdentifiers(candidates);
+  const keyed = [...found.keys()].some(h => h.startsWith(KEYED_PREFIX));
+  check(found.size > 0, 'masked', 'the file holds no masked values', 'InvalidInput');
+  check(!keyed || ![...found.keys()].some(h => h.startsWith(HASH_PREFIX)), 'masked', 'the file mixes keyed and unkeyed hashes', 'InvalidInput');
+  check(!keyed || options.secret !== undefined, 'secret', 'the file was masked with a secret; supply it with --secret-file', 'InvalidInput');
+  check(keyed || options.secret === undefined, 'secret', 'the file was masked without a secret; leave --secret-file out', 'InvalidInput');
+  check(!keyed || holder?.secretId === undefined || holder.secretId === secretIdOf(options.secret), 'secret',
+    'this is not the secret that the file was masked with', 'InvalidInput');
+  const masker = createMasker({ tag: options.tag || holder?.hashTag, ...(keyed ? { secret: options.secret } : { allowGuessable: true }) });
+  const single = Array.isArray(candidates) && candidates.every(c => typeof c === 'string');
+  const list = single ? candidates : collectIdentifiers(candidates, { legacy: holder?.schema === LEGACY_MASK_SCHEMA });
   const matches = [], unmatched = [];
   for (const candidate of [...new Set(list)]) {
-    const h = hashUri(candidate, { tag });
-    if (found.has(h)) {
-      const slot = found.get(h);
-      matches.push({ uri: candidate, eventIDs: [...slot.eventIDs].sort(), fields: [...slot.fields].sort() });
-    } else unmatched.push(candidate);
+    const slot = found.get(masker.hash(candidate));
+    if (slot) matches.push({ uri: candidate, eventIDs: [...slot.eventIDs].sort(), fields: [...slot.fields].sort() });
+    else unmatched.push(candidate);
   }
-  return { schema: 'epcis/dte-connectivity/1.0', linked: matches.length > 0, ok: matches.length > 0,
+  const goodsOrEventMatched = matches.some(namesGoodsOrEvent);
+  const alerts = single || goodsOrEventMatched || !matches.length ? []
+    : [entry('NO_GOODS_OR_EVENT_MATCHED', 'the document and the masked file share only places, parties, product numbers without a lot or serial number or the like, and no goods and no event. That does not show that they are about the same delivery',
+      { count: matches.length, fields: [...new Set(matches.flatMap(m => m.fields.map(f => f.replace(/^events\[\d+\]\./, '').replace(/\[\d+\]/g, '[]'))))].slice(0, 5) })];
+  return { schema: 'epcis/dte-connectivity/1.1', scheme: masker.scheme, linked: matches.length > 0, ok: matches.length > 0, goodsOrEventMatched,
+    reviewRequired: alerts.length > 0, alerts,
     candidates: new Set(list).size, matches, unmatched };
 }
 
@@ -530,7 +598,7 @@ function verifyCommitment(value, commitment) {
 }
 
 module.exports = {
-  CREDENTIAL_CONTEXT, UNTP_CONTEXT, HASH_PREFIX, HASH_TAG,
+  CREDENTIAL_CONTEXT, UNTP_CONTEXT, HASH_PREFIX, HASH_TAG, KEYED_PREFIX, MASK_SCHEMA,
   wrapDte, verifyDte, extractEvents, credentialContext,
   hashUri, maskEvents, collectIdentifiers, verifyConnectivity,
   canonicalJson, commitValue, verifyCommitment, budgetBlock, BUDGET_THRESHOLDS,

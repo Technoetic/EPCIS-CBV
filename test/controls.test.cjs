@@ -299,7 +299,7 @@ groups:
   }
 });
 
-test('Hidden Unicode BiDi control characters are detected and symlinks are skipped safely', () => {
+test('Hidden Unicode BiDi control characters are detected and symlinks are skipped safely', t => {
   const bidiHits = scanHiddenUnicode('SELECT \u202E1;', 'bad.sql');
   assert.equal(bidiHits.length, 1);
   assert.equal(bidiHits[0].codePoint, 'U+202E');
@@ -309,8 +309,9 @@ test('Hidden Unicode BiDi control characters are detected and symlinks are skipp
   try {
     try {
       fs.symlinkSync(path.join(outside, 'secret.sql'), path.join(dir, 'link.sql'));
-    } catch {
-      // Windows without developer mode may disallow symlinks; skip symlink assertion only when OS blocks creation
+    } catch (error) {
+      // Windows without developer mode may refuse to create one.
+      t.diagnostic('The symbolic link part was skipped: ' + error.message);
     }
     const ws = scanWorkspace(dir);
     assert.equal(ws.unicodeFindings.length, 1);

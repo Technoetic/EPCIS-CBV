@@ -10,6 +10,7 @@
 
 const { check, object, list, distinct } = require('./profile.cjs');
 const { openReceipt, digestOf, RULE_FILES } = require('./assurance.cjs');
+const { assessTrust } = require('./signing.cjs');
 const shipped = require('./cbv/withdrawals.json');
 
 const SCHEMA = 'epcis/withdrawals/1.0';
@@ -101,7 +102,7 @@ function contradicts({ receipt, legacy, seal, report }) {
 // null: the receipt shows that it did not rely on the withdrawn rule.
 function reliance(withdrawal, { receipt, legacy, doubtful }) {
   const { effect, rules, wrong, corrected } = withdrawal;
-  if (doubtful) return { tier: 'estimated', because: 'receipt-inconsistent', codes: [] };
+  if (doubtful) return { tier: 'estimated', because: doubtful, codes: [] };
   const { verdict } = receipt;
   if (corrected.includes(receipt.ruleset.digest)) return null;
   const known = !wrong || wrong.includes(receipt.ruleset.digest);
@@ -118,22 +119,41 @@ function reliance(withdrawal, { receipt, legacy, doubtful }) {
   return { tier: 'estimated', because: known ? 'rule-may-have-missed' : 'ruleset-not-listed', codes };
 }
 
+// options: withdrawals (more ledgers), and verifyKey, keyOwner and at as in
+// verifyReceipt. With a key, a receipt whose signature does not hold cannot
+// clear a withdrawal either.
 function withdrawalImpact(receipts, options = {}) {
   list(receipts, 'receipts', 1);
   const ledgers = options?.withdrawals === undefined ? [] : list(options.withdrawals, 'withdrawals');
   const withdrawals = readLedgers([shipped, ...ledgers]);
+  const alerts = new Map();
+  const alert = ({ reason, detail }, index) => {
+    const hit = alerts.get(reason) || { reason, detail, count: 0, examples: [] };
+    alerts.set(reason, { ...hit, count: hit.count + 1, examples: [...hit.examples, index].slice(0, 3) });
+  };
+  let doubtful = 0;
   const results = receipts.map((input, index) => {
     const opened = openReceipt(input);
-    opened.doubtful = contradicts(opened);
+    const trust = assessTrust(opened.receipt, options || {});
+    const consistent = !contradicts(opened);
+    if (!consistent) alert({ reason: 'RECEIPT_INCONSISTENT', detail: 'the receipt contradicts itself and clears nothing' }, index);
+    if (trust.errors.length) alert({ reason: 'SIGNATURE_NOT_VALID', detail: 'the signature, its period or its signer does not hold; see verifyReceipt' }, index);
+    for (const a of trust.alerts) alert(a, index);
+    opened.doubtful = !consistent ? 'receipt-inconsistent' : trust.errors.length ? 'signature-not-valid' : null;
+    if (opened.doubtful) doubtful++;
     const matches = withdrawals.flatMap(w => {
       const hit = reliance(w, opened);
       return hit ? [{ withdrawal: w.id, subject: w.subject, ...hit }] : [];
     });
-    return { index, receipt: opened.receipt.digest ?? null, ruleset: opened.receipt.ruleset.digest ?? null, consistent: !opened.doubtful,
+    return { index, receipt: opened.receipt.digest ?? null, ruleset: opened.receipt.ruleset.digest ?? null, consistent,
+      signature: trust.signature, signer: trust.signer,
       tier: matches.some(m => m.tier === 'exact') ? 'exact' : matches.length ? 'estimated' : null, matches };
   });
   return {
-    schema: 'epcis/withdrawal-impact/1.0',
+    schema: 'epcis/withdrawal-impact/1.1',
+    reviewRequired: alerts.size > 0,
+    alerts: [...alerts.values()],
+    doubtful,
     withdrawals: withdrawals.map(({ rules, wrong, corrected, ...w }) => ({ ...w, dependentRules: rules.length === RULES.length ? 'all' : rules })),
     counts: { receipts: results.length, exact: results.filter(r => r.tier === 'exact').length,
       estimated: results.filter(r => r.tier === 'estimated').length, clear: results.filter(r => !r.tier).length },
@@ -141,7 +161,7 @@ function withdrawalImpact(receipts, options = {}) {
     limits: [
       'Exact means the withdrawn rule reported a finding in that receipt; estimated receipts are candidates that the receipt alone cannot clear.',
       'A clear receipt relied on no recorded withdrawal. It does not mean that its rules are right.',
-      'Receipts are not signed. One that was edited and hashed again consistently looks genuine here; verifyReceipt with the original documents tells them apart.',
+      'A signature is checked only with --verify-key. An unsigned receipt that was edited and hashed again consistently looks genuine here; verifyReceipt with the original documents tells them apart.',
       'Only the supplied receipts are searched. Captures and exports made with --cbv keep no receipt and are not found.',
       'Repeat the review on the original documents to replace a verdict.',
     ],

@@ -1,5 +1,7 @@
 'use strict';
 
+const { isDeepStrictEqual } = require('node:util');
+
 // Compact names in the EPCIS 2.0.1 context. verify-standards.py checks
 // every set against the digest-pinned public context. Never dereference input.
 const PINNED = 'https://ref.gs1.org/standards/epcis/2.0.1/epcis-context.jsonld';
@@ -21,6 +23,13 @@ function check(ok, path, reason, code) {
   if (!ok) throw new ProfileError(path, reason, code);
 }
 
+// Whether two parsed files say the same. JSON has one zero: a copy of -0.0
+// that passed through another program says 0, and RFC 8785 signs both as 0.
+function sameContent(a, b) {
+  const written = value => JSON.parse(JSON.stringify(value) ?? null);
+  return isDeepStrictEqual(a, b) || isDeepStrictEqual(written(a), written(b));
+}
+
 function object(value, path) {
   check(value !== null && typeof value === 'object' && !Array.isArray(value), path, 'expected an object');
   return value;
@@ -39,10 +48,11 @@ function distinct(values, path) {
 function instant(value, path = 'time') {
   // JS Date rounds to milliseconds and normalizes invalid calendar dates.
   // Validate the civil day first and compare using signed epoch microseconds.
-  const m = typeof value === 'string' && /^(\d{4}-\d\d-\d\d)T([01]\d|2[0-3]):([0-5]\d):([0-5]\d)(?:\.(\d{1,6}))?(Z|[+-]\d\d:\d\d)$/.exec(value);
+  const m = typeof value === 'string' && /^(\d{4}-\d\d-\d\d)T([01]\d|2[0-3]):([0-5]\d):([0-5]\d)(?:\.(\d+))?(Z|[+-]\d\d:\d\d)$/.exec(value);
   check(m && !value.startsWith('0000') && (m[6] === 'Z' || OFFSET.test(m[6])) &&
     Number.isFinite(Date.parse(value)) && new Date(m[1]).toISOString().slice(0, 10) === m[1],
-  path, 'expected a real date and time with an explicit offset and 0..6 fractional digits');
+  path, 'expected a real date and time with an explicit offset');
+  check(!(m[5]?.length > 6), path, 'the standard allows any number of fraction digits, but this version reads up to 6. If you write the document, use 6 or fewer', 'Unsupported');
   return BigInt(Date.parse(value)) * 1000n + BigInt((m[5] || '').padEnd(6, '0').slice(3));
 }
 
@@ -89,7 +99,10 @@ function uri(value, path = 'uri') {
 
 function term(kind, value, path = kind) {
   const hit = lookup(value);
-  if (hit?.entry.group === kind && hit.form !== 'urn') return hit.entry.term;
+  const ours = hit?.entry.group === kind;
+  if (ours && hit.form !== 'urn') return hit.entry.term;
+  // CBV 2.0 section 8.9.2 rule 15: JSON has the bare string.
+  check(!ours, path, 'the EPCIS JSON binding does not allow the URN spelling. Write ' + hit?.entry.term + ', or convert the document with cbv normalize');
   uri(value, path);
   // Keep the original EPCIS-only namespace policy for archives and queries.
   // Stricter binding and role checks are selected explicitly with --cbv.
@@ -111,5 +124,5 @@ function context(value) {
   return ext;
 }
 
-module.exports = { PINNED, CANONICAL, CBV, OFFSET, TYPES, TERMS, ProfileError, check, object, list, distinct,
+module.exports = { PINNED, CANONICAL, CBV, OFFSET, TYPES, TERMS, ProfileError, check, sameContent, object, list, distinct,
   instant, byTime, uri, term, context };

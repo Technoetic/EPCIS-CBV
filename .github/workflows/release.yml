@@ -41,7 +41,7 @@ jobs:
     if: >-
       github.repository == 'Technoetic/EPCIS-CBV' &&
       github.event_name == 'push' && github.ref == 'refs/heads/main'
-    timeout-minutes: 45
+    timeout-minutes: 65 # longer than the wait in release.cjs
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -70,7 +70,7 @@ jobs:
       github.repository == 'Technoetic/EPCIS-CBV' &&
       github.event_name == 'push' && github.ref == 'refs/heads/main' &&
       needs.check.outputs.publish == 'true'
-    timeout-minutes: 60
+    timeout-minutes: 75 # the checks are read again before drafting
     runs-on: ubuntu-latest
     # No approval step by default. Adding required reviewers to this environment
     # in the repository settings turns one on without changing this file.
@@ -78,6 +78,8 @@ jobs:
     permissions:
       contents: write # the only job that can write
       actions: read
+      id-token: write # proves to the signing service which workflow this is
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -90,7 +92,18 @@ jobs:
       - name: Build the release files
         run: node scripts/release.cjs build "$RUNNER_TEMP/release"
 
-      - name: Upload to a draft, compare, tag and publish
+      - name: Upload to a draft and compare
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/release.cjs draft "$RUNNER_TEMP/release"
+
+      # If this fails, the job stops here and the release stays a draft. Re-run the job to try again.
+      - name: Sign where these files were built
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/release/*
+
+      - name: Check the signature, tag and publish
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/release.cjs publish "$RUNNER_TEMP/release"

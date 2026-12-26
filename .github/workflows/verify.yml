@@ -42,6 +42,37 @@ jobs:
       - name: Audit bundled Lite kit (24 controls)
         run: node scripts/epcis.cjs check --project kits/lite --profile lite --fail-on-finding
 
+  platforms:
+    timeout-minutes: 30
+    name: Tests on ${{ matrix.os }}, Node ${{ matrix.node }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-15-intel]
+        node: ["22.16.0", "24"] # the lowest supported version (package.json) and the newest LTS
+        exclude:
+          - os: macos-15-intel # one macOS job. Intel, because an arm64 runner may not come at all
+            node: "22.16.0"
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Run Node.js unit tests
+        run: npm test
+
+      - name: Run Python edge Store-and-Forward tests
+        run: python -m unittest discover -s test -v
+
   postgres-17-live:
     timeout-minutes: 15
     name: Live PostgreSQL 17 Verification (Full 37 + Lite 8)
@@ -105,4 +136,23 @@ jobs:
             --integration-python python \
             --upgrade-test \
             --profile both \
-            --json
+            --json > "$RUNNER_TEMP/live.json"
+
+      - name: Compare the checks that ran with the checks that are written
+        run: node scripts/check-doc-parity.cjs --live "$RUNNER_TEMP/live.json"
+
+  # The one required check for main. A skipped or cancelled job counts as a failure here.
+  all-passed:
+    name: all-passed
+    if: always()
+    needs: [unit-and-parity, platforms, postgres-17-live]
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail unless every job succeeded
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Results: $RESULTS"
+          test -n "$RESULTS"
+          for result in $RESULTS; do test "$result" = success; done

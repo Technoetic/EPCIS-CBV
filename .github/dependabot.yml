@@ -1,0 +1,10 @@
+version: 2
+updates:
+  # The tool itself has no dependencies. Only the pinned actions in the workflows need updates.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
