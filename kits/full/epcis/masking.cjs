@@ -39,7 +39,7 @@ function loadSecret(input) {
   let secret = bytes;
   if (/^(?:[0-9a-f]{2})+$/i.test(text)) secret = Buffer.from(text, 'hex');
   else if (/^[A-Za-z0-9+/_-]+={0,2}$/.test(text)) secret = Buffer.from(text, 'base64');
-  else check(!/^[\x20-\x7e\s]*$/.test(text), 'secret', 'this is written text, not random bytes; ' + MAKE_ONE);
+  else check(!/^[\x20-\x7e\s]+$/.test(text), 'secret', 'this is written text, not random bytes; ' + MAKE_ONE);
   check(secret.length >= MIN_SECRET_BYTES, 'secret',
     `${secret.length} bytes, at least ${MIN_SECRET_BYTES} random bytes are needed; ` + MAKE_ONE);
   // 32 random bytes hold about 30 different values. Fewer than 16 does not
