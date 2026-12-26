@@ -152,39 +152,38 @@ node scripts/epcis.cjs contracts withdrawalImpact --receipt 내-검증기록-1.j
 <a id="weighted-lineage"></a>
 ### 수량 가중 계보와 판정 프로파일
 
-`blastRadius`는 회수 대상이 될 수 있는 물건을 찾고, `weightedBlastRadius`는 거기에 원료가 차지하는 비율(기여 분율)을 더합니다. 혼합 변환에서는 출력이 각 입력의 수량 비율을 이어받는 균일 혼합을 가정하고, 변환마다 단위별 입력·출력 합계를 질량 수지로 검사합니다. `--tolerance`는 상대 허용오차입니다.
+`blastRadius`는 회수 대상이 될 수 있는 물건을 찾고, `weightedBlastRadius`는 거기에 원료가 차지하는 비율(기여 분율)을 더합니다. 혼합 변환에서는 출력이 각 입력의 수량 비율을 이어받는 균일 혼합을 가정하고, 공정마다 단위별 입력·출력 합계를 질량 수지로 검사합니다. `transformationID`가 같은 사건은 한 공정으로 봅니다. 용기째 투입한 원료는 포장 기록에 적힌 수량으로 셈합니다. `--tolerance`는 상대 허용오차입니다.
 
 ```sh
 node scripts/epcis.cjs contracts weightedBlastRadius --file kits/full/examples/epcis/r7.json --root https://id.gs1.org/01/09520123456795/10/R7 --tolerance 0.01
 ```
 
-<!-- check: t2 -->
 찾은 물건마다 어떤 관계인지 `relation`에 표시합니다. 관계가 강한 것부터 찾으므로 `--budget`으로 출력 수를 제한해도 강한 관계가 먼저 남습니다. 한도를 넘어 잘렸으면 `alerts`로 알립니다.
 
-<!-- check: t2 -->
 | `relation` | 뜻 |
 |---|---|
-| `material` | 그 원료로 만든 것입니다. |
-| `contents` | 대상 용기 안에 들어 있던 것입니다. |
-| `container` | 대상이 담겼던 용기입니다. |
-| `co-packed` | 같은 때 같은 용기에 있었을 뿐입니다. 원료가 들어 있다는 뜻이 아닙니다. |
+| `material` | 대상으로 만든 것입니다. 대상이 로트면 그 로트의 일련번호도 들어갑니다. |
+| `contents` | 대상이나 대상으로 만든 것 안에 들어 있던 것입니다. |
+| `container` | 영향받은 물건이 담겼던 용기입니다. 부품을 끼운 제품도 여기에 들어갑니다. |
+| `co-packed` | 영향받은 물건과 같은 때 같은 용기에 있었거나, 그런 이웃으로 만든 것입니다. 원료가 들어 있다는 뜻이 아닙니다. |
 
 | 결과 | 뜻 |
 |---|---|
+| `tier` | `exact`는 일련번호끼리만 이어진 `material`과 `contents`입니다. 나머지는 확인할 후보인 `estimated`입니다. |
 | `fraction` | 루트가 해당 노드의 몇 분율을 설명하는지. 회계상의 몫이며 개별 단위의 측정값이 아닙니다. |
-| `tier: unknown` | 입력 단위가 섞여 환산할 수 없거나, 공급 단계 하나가 문서에 없어 분율을 정할 수 없습니다. 하한만 `fractionLowerBound`에 남습니다. |
+| `tier: unknown` | 분율을 정할 수 없습니다. 단위가 섞였거나, 앞 단계 기록이나 용기의 내용물을 모르거나, 한 드럼을 여러 공정에 나눠 쓴 경우입니다. `container`와 `co-packed`는 늘 여기에 들어갑니다. 하한만 `fractionLowerBound`에 남습니다. |
 | `populationCollapse` | 미수집 입력 단계가 경로에 있어 포함 범위를 모집단 전체 아래로 좁힐 수 없습니다. |
 | `massBalance[].status` | 단위별 수지가 `balanced`, `imbalanced`, 수량을 알 수 없어 `unknown` 중 하나입니다. 서로 다른 단위는 환산하지 않습니다. |
-| `custody.model` | `identity-preservation`, `segregation`, `mass-balance`, `unknown` 중 하나와 분율이 알려진 노드의 비율인 `provenanceCoverage`를 함께 표시합니다. |
+| `custody.model` | `identity-preservation`, `segregation`, `mass-balance`, `unknown` 중 하나와 분율이 알려진 노드의 비율인 `provenanceCoverage`를 함께 표시합니다. 찾은 것이 없으면 둘 다 `null`입니다. |
 
-`judgmentProfile`은 판정 뒤의 선택을 선언으로 고정합니다. 결정은 허용오차(`tolerance`), 마스킹 수준(`masking`), 그래프 깊이(`graphDepth`), 센서 임계(`sensorThreshold`) 네 가지이며, 이름 있는 프로파일 `baseline`, `strict`, `recall` 중 하나를 고르거나 `--profile-file`로 네 결정을 모두 선언합니다. 일부만 선언하면 거절합니다. 판정에는 프로파일, 입력 문서, 규칙셋, 검증 기록의 해시가 남습니다. `strict`는 판정 안의 식별자를 가리므로 `--secret-file`이 필요합니다([만드는 법](signing.md#mask)). 다시 확인할 때도 같은 비밀값을 줍니다.
+`judgmentProfile`은 판정 뒤의 선택을 선언으로 고정합니다. 결정은 허용오차(`tolerance`), 마스킹 수준(`masking`), 그래프 깊이(`graphDepth`), 센서 임계(`sensorThreshold`) 네 가지이며, 이름 있는 프로파일 `baseline`, `strict`, `recall` 중 하나를 고르거나 `--profile-file`로 네 결정을 모두 선언합니다. 일부만 선언하면 거절합니다. 판정에는 프로파일, 입력 문서, 규칙셋, 검증 기록의 해시와 함께, 결과가 한도에서 잘렸는지(`lineage.truncated`)와 확인할 이유(`alerts`)가 남습니다. 센서 임계는 적어 두기만 하고 평가하지 않습니다. 선언하면 `notEvaluated`에 `sensorThreshold`가 남으니 센서값은 `sensorTraceAnomaly`로 따로 확인하세요. `strict`는 판정 안의 식별자를 가리므로 `--secret-file`이 필요합니다([만드는 법](signing.md#mask)). 다시 확인할 때도 같은 비밀값을 줍니다.
 
 ```sh
 node scripts/epcis.cjs contracts judgmentProfile --file kits/full/examples/epcis/r7.json --root https://id.gs1.org/01/09520123456795/10/R7 --profile baseline > judgment.json
 node scripts/epcis.cjs contracts judgmentStaleness --judgment judgment.json --file kits/full/examples/epcis/r7.json
 ```
 
-`judgmentStaleness`는 입력이나 규칙셋이 판정 당시와 달라졌으면 `stale`과 이유(`inputs-changed`, `ruleset-changed`)를 표시하고 종료 코드 2를 반환합니다. `stale`은 판정이 틀렸다는 뜻이 아니라 지금 입력으로 다시 판정하라는 뜻입니다. 규칙이 틀려서 철회한 경우는 위의 `withdrawalImpact`가 찾습니다. 판정도 기본은 서명이 없고 `contracts judgmentProfile --sign-key`로 붙입니다. 확인할 때는 `judgmentStaleness`에 `--verify-key`를 줍니다([사용법](signing.md)).
+`judgmentStaleness`는 입력, 규칙셋, 계산 방식이 판정 당시와 달라졌으면 `stale`과 이유(`inputs-changed`, `ruleset-changed`, `lineage-calculation-changed`)를 표시하고 종료 코드 2를 반환합니다. `stale`은 판정이 틀렸다는 뜻이 아니라 지금 입력으로 다시 판정하라는 뜻입니다. 규칙이 틀려서 철회한 경우는 위의 `withdrawalImpact`가 찾습니다. 판정도 기본은 서명이 없고 `contracts judgmentProfile --sign-key`로 붙입니다. 확인할 때는 `judgmentStaleness`에 `--verify-key`를 줍니다([사용법](signing.md)).
 
 <a id="evidence-tiers"></a>
 ### 증거 층위와 표 보고서

@@ -9,7 +9,6 @@ Below, `epcis` stands for `node "${CLAUDE_PLUGIN_ROOT}/scripts/epcis.cjs"`: put 
 
 ## Exit codes and results
 
-<!-- check: c x -->
 0: finished. 1: wrong input or command line, or a format this tool does not read, such as EPCIS XML. 2: a finding needs review, or a link is on hold. 3: too little could be checked. Read `alerts` and `reviewRequired` before the counts; `notices` are normal facts. [Details](../../docs/results.md)
 
 Do not conclude:
@@ -44,9 +43,8 @@ Do not conclude:
 ## Receipts, only when asked for
 
 - Make one with `epcis cbv validate --file … --receipt`; sign one with `epcis contracts validationReceipt --file … --sign-key …` ([keys and signing](../../docs/signing.md)).
-<!-- check: x -->
 - Check it against the originals: `epcis contracts verifyReceipt --receipt "<receipt.json>" --file "<document.json>"`. Add `--verify-key` for a signature, and state whose key it is with `--key-owner`.
-- Do not add `--allow-legacy` unless the user accepts that a v0.10.0 receipt binds no document or code.
+- Do not add `--allow-legacy` unless the user accepts that a v0.10.0 receipt binds no document or code, or that identifiers in a receipt masked before v0.15.0 can be guessed.
 - When a rule turns out to be wrong: `epcis contracts withdrawalImpact --receipt "<receipt.json>" --withdrawals "<withdrawals.json>"`. Report `estimated` receipts as candidates. Never write a withdrawal record on your own judgement; reason and scope come from the user or the maintainer.
 
 ## Report

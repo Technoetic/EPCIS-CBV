@@ -30,13 +30,14 @@ node scripts/epcis.cjs trace --file kits/full/examples/epcis/r7.json --root http
 ```text
 "observed": false,
 "reviewRequired": true,
-"counts": { "produced": 0, "shipped": 0, "received": 0, "nonConformant": 0 },
-"alerts": [ { "reason": "ROOT_NOT_OBSERVED" } ]
+"counts": { "produced": 0, "producedLots": 0, "shipped": 0, "shippedLots": 0,
+            "received": 0, "receivedLots": 0, "nonConformant": 0 },
+"alerts": [ { "reason": "ROOT_NOT_OBSERVED", "candidates": [
+  { "id": "https://id.gs1.org/01/09520123456795/10/R7", "why": "same item" } ] } ]
 ```
 
-출하가 0건인 것이 아니라 찾는 로트가 문서에 없습니다.
+출하가 0건인 것이 아니라 찾는 로트가 문서에 없습니다. `candidates`에 같은 품목의 R7이 나오므로 번호를 잘못 친 것을 알 수 있습니다.
 
-<!-- check: t1 -->
 ### 출하 추적(`trace`)에서 자주 보는 이유
 
 | `reason` | 무슨 일인가 | 확인할 것 |
@@ -46,13 +47,35 @@ node scripts/epcis.cjs trace --file kits/full/examples/epcis/r7.json --root http
 | `UNKNOWN_INPUT_CONTENTS` | 용기째 공정에 넣었는데 용기의 내용물을 모릅니다. | 포장 기록, 투입 로트 |
 | `PREPARED_NOT_SHIPPED` | 상차나 출하 대기 기록은 있는데 출하 기록이 없습니다. | 출하 도크의 기록 |
 | `UNKNOWN_BUSINESS_STEP` | 표준에 없는 업무 단계가 대상 제품에 있습니다. 출하를 뜻할 수도 있습니다. | 그 값을 만든 시스템의 담당자 |
+| `OBSERVED_WITHOUT_STEP` | 업무 단계 없이 스캔했고 나간 기록이 없습니다. | 그 스캔이 출하인지 |
+| `POSSIBLE_SHIPMENT` | 운송 중이라는 표시는 있는데 출하 기록이 없습니다. | 출하 도크의 기록 |
+| `PACKED_AFTER_LEAVING` | 상자가 나간 뒤에 포장 기록이 적혔습니다. | 스캐너의 시계, 포장 순서 |
+| `OBSERVED_NOT_PACKED` | 상자 안에서 봤지만 넣은 기록이 없습니다. | 포장 기록 |
 | `LOT_SHIPMENT_MAY_INCLUDE_SERIAL` | 대상 제품의 로트가 수량으로만 출하됐습니다. | 출하 명세의 일련번호 |
 | `CLASS_SHIPMENT_WITHOUT_LOT` | 로트 번호 없이 품목으로만 출하했습니다. | 출하 명세의 로트 번호 |
+| `LOT_MAY_BE_COUNTED_TWICE` | 같은 로트의 같은 수량이 두 단계에 있습니다. 한 번 나간 것을 두 번 적었을 수 있습니다. | 출하 명세의 건수 |
+| `LOT_LEFT_MORE_THAN_MADE` | 만든 수량보다 많이 나갔습니다. | 생산 수량, 중복된 출하 |
 | `UNKNOWN_RECORD_TIME` | 저장 시각을 모르는 기록이 기준 시각 조회에 걸렸습니다. | 저장소의 수신 시각 |
-| `PACKING_PARENT_CONFLICT` | 한 제품이 동시에 두 곳에 포장돼 있습니다. | 해체 기록 누락 |
+| `PACKING_PARENT_CONFLICT` | 한 제품이 동시에 두 곳에 포장돼 있습니다. `--single-parent`를 주면 경고이고, 주지 않으면 `notices`에 나옵니다. | 해체 기록 누락 |
 | `REVIEW_VOID_SHIPPING` | 출하 취소가 어느 출하를 취소하는지 확실하지 않습니다. | 취소 기록의 대상 목록 |
 
 로트를 수량으로 관리한다면 `counts.shipped`(일련번호가 있는 제품 수)만 보지 말고 `counts.shippedLots`와 `lots`의 수량을 함께 보세요. `notLeft`는 만들었지만 나간 기록이 없는 대상입니다.
+
+경고 없이 지나가는 경우도 있습니다. 로트를 수량으로만 적었다면 상차 8개와 출하 8개를 같은 물건으로 봅니다. 상차한 8개가 기록 없이 나가고 다른 8개가 나중에 출하됐어도 문서에는 똑같이 적히므로 구별할 수 없습니다.
+
+### 회수 범위(`blastRadius`, `weightedBlastRadius`, `judgmentProfile`)에서 자주 보는 이유
+
+| `reason` | 무슨 일인가 | 확인할 것 |
+|---|---|---|
+| `ROOT_NOT_OBSERVED` | 찾는 번호가 문서에 없습니다. 비슷한 번호를 세 개까지 보여 줍니다. | 번호의 철자, 빠진 파일 |
+| `NO_KNOWN_CONTENTS` | 대상이거나 영향받은 용기에 무엇이 들었는지 기록이 없습니다. | 포장 기록 |
+| `UNKNOWN_INPUT_CONTENTS` | 용기째 공정에 넣었는데 내용물을 모릅니다. 영향받은 물건이 함께 들어갔을 수 있습니다. | 포장 기록, 투입 로트 |
+| `CONTENTS_USED_TWICE` | 채운 기록 없이 용기를 다시 써서, 일련번호 하나가 두 번 투입된 것으로 나옵니다. | 두 번째 투입 전의 포장 기록 |
+| `PACKING_NOT_RECORDED` | 용기에서 꺼냈거나 본 기록은 있는데 넣은 기록이 없습니다. | 빠진 포장 기록 |
+| `LOT_MAY_INCLUDE_SERIAL` | 영향받은 일련번호의 로트를 수량으로만 쓰거나 포장했습니다. | 그 수량에 든 일련번호 |
+| `CLASS_WITHOUT_LOT` | 같은 품목이 어디서는 로트 번호가 있고 어디서는 없습니다. | 빠진 로트 번호 |
+| `UNREADABLE_IDENTIFIER` | 대상과 이어진 번호가 GS1 번호처럼 보이지만 읽을 수 없습니다. | 자릿수, 검증 숫자 |
+| `TRUNCATED` | `--budget`에서 잘렸습니다. 몇 개가 빠졌는지와 필요한 값이 함께 나옵니다. | 안내에 나온 값으로 다시 실행 |
 
 <a id="exit-codes"></a>
 ## 종료 코드
@@ -64,13 +87,10 @@ node scripts/epcis.cjs trace --file kits/full/examples/epcis/r7.json --root http
 | 2 | 검사 결과가 "아니오"입니다. | 해시 불일치, 서명 불일치, CBV 오류, 보류된 연결 |
 | 3 | 확인한 것이 없거나 판단하기에 너무 적습니다. | 읽은 파일이 없는 점검, 믿을 근거가 없는 로그 |
 
-<!-- check: t1 t2 h x c -->
 종료 코드 3과 아래의 `--fail-on-review`는 v0.15.0에서 생깁니다. 그 전 버전은 0, 1, 2만 씁니다.
 
-<!-- check: t1 t2 -->
-자동화에서는 종료 코드만 보고 넘기지 말고 `--fail-on-review`를 붙이세요. 검토할 것이 있으면 `trace`, `blastRadius`, `weightedBlastRadius`가 2로 끝납니다. 이때 표준 오류에 이유를 한 줄로 냅니다.
+자동화에서는 종료 코드만 보고 넘기지 말고 `--fail-on-review`를 붙이세요. 검토할 것이 있으면 `trace`, `blastRadius`, `weightedBlastRadius`, `judgmentProfile`이 2로 끝납니다. 이유 한 줄은 이 옵션이 없어도 표준 오류에 나옵니다.
 
-<!-- check: t1 -->
 ```sh
 node scripts/epcis.cjs trace --file kits/full/examples/epcis/r7.json --root https://id.gs1.org/01/09520123456795/10/R8 --fail-on-review  # 종료 코드 2
 ```
@@ -82,7 +102,6 @@ epcis: review required — 1 reason(s): ROOT_NOT_OBSERVED
 <a id="errors"></a>
 ## 오류 메시지
 
-<!-- check: f -->
 | 코드 | 뜻 | 할 일 |
 |---|---|---|
 | `InvalidInput` | 표준이나 이 도구의 규칙에 맞지 않습니다. 어느 필드인지 함께 나옵니다. | 그 필드를 고칩니다. |
@@ -103,7 +122,6 @@ epcis: review required — 1 reason(s): ROOT_NOT_OBSERVED
 <a id="save"></a>
 ## 결과를 파일로 저장하기
 
-<!-- check: f -->
 **Windows PowerShell 5.1**(Windows에 기본으로 들어 있는 파란 창)에서는 `>`를 쓰지 마세요. `>`는 UTF-16으로 저장하므로 그 파일을 읽는 다음 명령이 `JSON — invalid UTF-8`, 종료 코드 1로 멈춥니다. 창을 열고 첫 줄을 한 번 실행한 뒤 `Out-File`로 저장하세요.
 
 ```powershell

@@ -11,9 +11,8 @@ Below, `epcis` stands for `node "${CLAUDE_PLUGIN_ROOT}/scripts/epcis.cjs"`: put 
 
 ## Read every result in this order
 
-<!-- check: t1 t2 h x -->
 1. **Exit code.** 0: the command finished, and there may still be something to review. 1: wrong input or command line, or a format this tool does not read. 2: a negative verdict (mismatch, failed check). 3: nothing or too little could be checked.
-2. **`reviewRequired`.** `true` means the answer may be wrong or incomplete. `alerts` holds the reasons, `notices` holds normal facts. Add `--fail-on-review` to `trace` or the blast radius contracts to get exit 2 in automation.
+2. **`reviewRequired`.** `true` means the answer may be wrong or incomplete. `alerts` holds the reasons, `notices` holds normal facts. Add `--fail-on-review` to `trace`, `blastRadius`, `weightedBlastRadius` or `judgmentProfile` to get exit 2 in automation.
 3. **`observed`.** `false` means the requested identifier is not in the documents: check spelling and missing files.
 
 Do not conclude:
@@ -45,17 +44,14 @@ It does not read EPCIS XML (1.x or 2.0), fetch remote contexts, DID documents or
 
 Optional contracts, all `epcis contracts <name>`:
 
-<!-- check: t2 -->
 - Recall scope: `blastRadius --file … --root …`. Read `relation`: `material` and `contents` are stronger than `co-packed`, which only means the same container at the same time.
-<!-- check: t2 -->
 - Material shares: `weightedBlastRadius --file … --root … --convert-units`. Never report an `estimated` share as measured. [How to read it](../../docs/cbv.md#weighted-lineage)
 - Direct scan or inference: `statusBasis --file … --root …`.
-- Stored judgment: `judgmentProfile`, later `judgmentStaleness` with the same files. `stale` means the inputs changed, not that the judgment was wrong. [Guide](../../docs/cbv.md#weighted-lineage)
+- Stored judgment: `judgmentProfile`, later `judgmentStaleness` with the same files. `stale` means the inputs, the rules or the calculation changed, not that the judgment was wrong. Read `alerts` in the judgment too: `current` does not mean complete. [Guide](../../docs/cbv.md#weighted-lineage)
 - Elapsed time between recorded events: `lineageLeadTime`. [Guide](../../docs/epcis.md#v080)
 - Sensor deviations: `sensorTraceAnomaly`, and `--method focus-online` for a series that is still growing. `insufficient: true` is not "normal". Read `gapAudit` and `segments` first. [Limits](../../docs/sensor-benchmark.md)
 - Common materials and equipment: `lotCooccurrence`. Always needs review.
 
-<!-- check: x -->
 Signatures and masking ([guide](../../docs/signing.md)): `epcis dte wrap … --sign-key`, `epcis dte verify … --verify-key --key-owner --require-authenticated`, `epcis dte mask … --secret-file`. State `signature`, `validity`, `signer` and `authenticated` separately. Never ask for, print or copy a private key or a masking secret. Never call a signed file unsigned because no key was given: it was not checked.
 
 ## Safety

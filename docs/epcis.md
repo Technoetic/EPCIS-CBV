@@ -50,20 +50,19 @@ node scripts/epcis.cjs validate --file kits/full/examples/epcis/links.json --tar
 
 숫자보다 `reviewRequired`, `alerts`, `observed`를 먼저 확인합니다. **경고와 함께 나온 0은 "없음"이 아닙니다.** 이유별 설명과 종료 코드는 [결과 읽는 법](results.md)에 있습니다.
 
-<!-- check: t1 -->
 | 필드 | 뜻 |
 |---|---|
 | `counts` | 만든 것, 나간 것, 도착한 것의 수입니다. 일련번호가 있는 제품은 `produced`, `shipped`, `received`에, 수량으로만 적은 로트는 `producedLots`, `shippedLots`, `receivedLots`에 셉니다. |
 | `lots` | 로트마다 만든 수량, 나간 수량, 도착한 수량입니다. 수량을 알 수 없으면 `unknownQuantity`가 `true`입니다. |
-| `notLeft` | 만들었지만 나간 기록이 없는 대상입니다. |
+| `notLeft` | 만들었지만 나간 기록이 없는 대상입니다. 이미 다음 공정에 쓴 것은 `used`에 따로 셉니다. |
 | `steps` | 대상 제품이 거친 업무 단계별 개수입니다. |
 | `shipments[].direct` | 대상 중 직접 스캔한 것입니다. |
 | `shipments[].inferred` | 포장 기록으로 추론한 것입니다. 담겨 있던 용기와 근거 사건 ID가 함께 나옵니다. 팔레트 P와 그 안의 제품 A를 두 개로 세지 않습니다. |
 | `contributingInputs` | `--root`에 제품을 줬을 때 거슬러 올라간 원료입니다. |
 | `transformations[].balance` | 투입과 산출이 같은 단위의 수량으로만 적혀 있을 때 두 합계를 비교합니다. |
 
-<!-- check: t1 -->
 - **나간 것으로 세는 업무 단계**는 `shipping`, `departing`, `consigning`이고 **도착한 것**은 `receiving`, `arriving`, `accepting`입니다. 한 제품에 `departing`과 `shipping`이 모두 있어도 한 번만 셉니다. 상차(`loading`)나 출하 대기(`staging_outbound`)까지만 있으면 나간 것으로 세지 않고 `PREPARED_NOT_SHIPPED`로 알립니다.
+- 용기를 통째로 투입하면 안에 있던 것이 모두 투입된 것으로 봅니다(`transformations[].contents`).
 - `trace` 명령에 `--at 2026-12-16T13:10:00+09:00`을 추가하면 그 시각까지의 포장 상태를 봅니다. 이 시각은 발생 기준입니다. 뒤늦게 받은 정정도 적용하므로 과거에 담당자가 알고 있던 정보와는 차이가 있을 수 있습니다.
 - 파일 검사와 추적에는 관련 이력을 함께 제공합니다. 원료만 골라낸 조회 결과에는 포장·해체 기록이 빠져 있습니다. `validate`는 별도 정정 문서에 원본이 없을 때 `absentOriginals`에 알립니다. 대체 사건이 빠지면 `trace`와 `query --effective`는 중단합니다.
 - 나간 기록이 0건이어도 안전하다고 단정하지 마세요. 생산·출하 원장과 대조합니다.
@@ -111,7 +110,7 @@ node scripts/epcis.cjs trace --file kits/full/examples/epcis/r7-review.json --ro
 
 - 기존 `event_id`와 `node_id`, 원 사건 JSON, 정정과 매핑을 보존합니다. 과거 수신 시각을 알 수 없는 행의 `recorded_at`은 이전 작업에서 처음 노출된 시각이고 `migrated=true`입니다. 사전에 저장한 발생 시각은 바뀌지 않습니다.
 - [합성 시드](../kits/full/sql/07_demo_seed.sql)는 새로 만든 빈 실습 DB에만 따로 적용합니다. 기존 DB와 운영 데이터에 혼합하지 않습니다. 아래 예시의 공장은 10입니다.
-- Full과 Lite의 기존 설치 명령과 `check`, `scaffold`, `capacity`는 그대로 사용할 수 있습니다. 기존 매핑용 `trace.capture_transformations`도 두 컨텍스트 URL을 받습니다.
+- Full과 Lite의 기존 설치 명령과 `check`, `scaffold`, `capacity`의 명령은 그대로입니다. v0.15.0부터 `check`는 다 확인하지 못하면 종료 코드 3으로 끝나고, `capacity`의 기본 행 크기가 바뀌었습니다. 기존 매핑용 `trace.capture_transformations`도 두 컨텍스트 URL을 받습니다.
 
 <a id="postgres"></a>
 
@@ -251,20 +250,19 @@ console.log(job.counts, count);
 
 | 사건 | 지원하는 조건과 계산 |
 |---|---|
-| `ObjectEvent` | `action`과 객체 목록 또는 수량을 받습니다. 물리적 위치 관측은 `OBSERVE`, 센서와 `readPoint`가 있으면 객체를 생략할 수 있습니다. `shipping`과 `receiving`의 직접 관찰과 포장에 근거한 추론을 구분합니다. |
+| `ObjectEvent` | `action`과 객체 목록 또는 수량을 받습니다. 물리적 위치 관측은 `OBSERVE`, 센서와 `readPoint`가 있으면 객체를 생략할 수 있습니다. 나가고 들어온 기록에서 직접 스캔한 것과 포장으로 추론한 것을 구분합니다. |
 | `AggregationEvent` | `ADD`와 `DELETE`는 부모가 필요합니다. `OBSERVE`는 이전 구성을 덮어쓰지 않습니다. `DELETE`에서 두 자식 목록을 모두 비우거나 생략하면 전량 해체입니다. |
-| `AssociationEvent` | 모든 동작에서 부모가 필요합니다. 설비·위치 부착 관계를 포장 관계와 분리합니다. |
+| `AssociationEvent` | 모든 동작에서 부모가 필요합니다. 부착 관계는 포장과 나눠 `associations`에 보여 줍니다. 조립품에 붙인 부품은 조립품과 함께 나간 것으로 셉니다. |
 | `TransactionEvent` | 비어 있지 않은 거래 목록이 필요합니다. 지정한 부모도 거래 대상에 포함합니다. 대상 목록을 모두 비우고 부모도 생략한 `DELETE`는 전체 연결을 해제합니다. |
 | `TransformationEvent` | `action`을 쓰지 않습니다. 입력과 출력이 있어야 합니다. 같은 `transformationID`로 나눠 기록할 때는 한쪽만 있는 사건도 처리합니다. 산출·출하 뒤에 투입이 기록되면 가능한 기여 관계를 표시하고 검토를 요청합니다. |
 
 - `eventTime`은 명시적 시차와 최대 마이크로초 단위로 받습니다. `eventTimeZoneOffset`은 현장의 숫자 시차입니다. 센서 시각은 사건 시각을 넘을 수 없습니다. 구간의 시작은 끝보다 앞서야 합니다.
-- 수량만 있으면 양의 정수 개수, 단위가 있으면 양의 수입니다. 수량과 단위가 모두 빠지면 미상입니다. `childQuantityList`를 개별 시리얼로 환산하지 않습니다. 클래스 수량에 대한 잔량 원장이 필요하면 별도의 단위·감모 규칙을 확정합니다.
+- 수량만 있으면 양의 정수 개수, 단위가 있으면 양의 수입니다. 수량과 단위가 모두 빠지면 미상입니다. `childQuantityList`를 개별 시리얼로 환산하지 않습니다. 로트 수량은 단위별로 더해 `lots`에 보여 줍니다. 클래스 수량에 대한 잔량 원장이 필요하면 별도의 단위·감모 규칙을 확정합니다.
 - `persistentDisposition`의 `set`과 `unset`은 품질 상태를 갱신합니다. 이동 사실만으로 부적합을 해제하지 않습니다. 포장 관계는 추가 시각 포함·삭제 시각 제외로 계산합니다. 같은 시각에는 포장, 해체, 스캔 순서로 평가합니다. 이는 실습의 운영 규칙입니다.
-  <!-- check: t1 -->
 - `void_shipping`(출하 취소)은 원료로 조회 범위를 좁히기 전의 **전체 출하 이력**을 확인합니다. 앞선 출하 한 건에서 스캔한 물건의 전부 또는 일부를 취소하면 그만큼만 뺍니다. 취소 근거는 `voided`에 남습니다. 어느 출하를 취소하는지 확실하지 않으면 출하를 그대로 두고 `REVIEW_VOID_SHIPPING`을 표시합니다.
 - `@context`에는 GS1의 [고정 주소](https://ref.gs1.org/standards/epcis/2.0.1/epcis-context.jsonld) 또는 [표준 주소](https://ref.gs1.org/standards/epcis/epcis-context.jsonld)를 사용합니다. 두 번째 원소로 `ext` 또는 `x_name` 접두사를 HTTPS 네임스페이스에 연결할 수 있습니다. [센서 예제](../kits/full/examples/epcis/cold-chain.json)를 참고하세요. 중첩 컨텍스트를 읽거나 외부 자원을 내려받지 않습니다.
 - 파일·HTTP 입력은 한 건에 4 MiB, 수집 문서는 최대 1,000사건입니다. 파일은 16개까지 함께 읽습니다. CLI는 중복 JSON 키, 일부 숫자의 정밀도 손실, 잘못된 UTF-8을 거부합니다. SQL에 JSONB를 직접 넘기면 이미 변환된 값을 받으므로 원본에서 먼저 검사합니다.
-- `id.gs1.org`의 AI 00·01·414·417은 자리수와 검증 숫자를 별도로 확인합니다. 발급 주체나 소유권은 검증하지 않습니다. 리콜 계산은 지원하는 SGTIN·LGTIN·SSCC·SGLN·PGLN URN을 Digital Link로 연결하고 `aliases`에 표시합니다. 미지원 표기는 현장 확인 대상입니다.
+- `id.gs1.org`의 AI 00·01·414·417은 자리수와 검증 숫자를 별도로 확인합니다. 발급 주체나 소유권은 검증하지 않습니다. 리콜 계산은 지원하는 SGTIN·LGTIN·SSCC·SGLN·PGLN URN을 Digital Link로 연결하고 `aliases`에 표시합니다. 읽지 못한 번호가 대상과 이어져 있으면 `UNRESOLVED_EPC_SCHEME`으로 경고합니다.
 
 <a id="query"></a>
 ### 조회 조건
@@ -291,7 +289,6 @@ CLI와 HTTP는 추가로 `EQ_persistentDisposition_set`과 `EQ_persistentDisposi
 ni:///sha-256;a33fa24f9f5ede15322e6434ede5f851689c1c7522dfc536f6d84656bbdfe009?ver=CBV2.0
 ```
 
-<!-- check: h -->
 문서에 사건이 여럿이면 사건마다 `match`(일치), `mismatch`(불일치), `no-hash-id`(사건 ID가 해시가 아님), `declaration`(오류 선언), `unsupported`(계산하지 못함)로 표시합니다. 불일치가 있으면 종료 코드 2, 계산하지 못한 사건이 있으면 3입니다. **해시가 맞다는 것은 내용이 ID와 같다는 뜻이지 누가 만들었는지를 증명하지 않습니다.** 저장할 때는 해시를 자동으로 검사하지 않으므로 필요하면 먼저 확인하세요.
 
 오류 선언에는 원 사건 ID를 사용합니다. [공개 참조 구현](https://github.com/RalphTro/epcis-event-hash-generator)의 예제와 만들어 낸 사건으로 [비교](../test/vectors/README.md)했습니다. 계산 방법이 정해지지 않은 필드가 있으면 추측하지 않고 어느 필드인지 알리며 멈춥니다. XML 문서는 [참조 해시 계산기](https://github.com/RalphTro/epcis-event-hash-generator)를 쓰세요.
@@ -350,7 +347,6 @@ node scripts/epcis.cjs contracts sensorTraceAnomaly --file kits/full/examples/ep
 node scripts/epcis.cjs query --file kits/full/examples/epcis/r7.json --where kits/full/examples/epcis/r7-query.json --disclosure
 ```
 
-<!-- check: e -->
 예제 [cold-chain.json](../kits/full/examples/epcis/cold-chain.json)에는 측정값이 하나뿐이라 세 번째 명령은 점수를 매기지 않고 `insufficient: true`를 냅니다. 값이 여러 개인 파일로 바꿔 보세요.
 
 - `lotCooccurrence`: 같은 변환(`transformationID`)·집계 묶음 안의 원료·설비·공급사 동시 출현을 `pairs`로, 희귀 조합·혼입 의심(`MIXED_SUPPLIER`)·미매핑 자원(`UNMAPPED_RESOURCE`)을 `anomalies`로 반환합니다. `reviewRequired`는 항상 `true`이고 동시 출현은 인과·오염 증명이 아닙니다.

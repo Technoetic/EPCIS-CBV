@@ -97,16 +97,16 @@ node scripts/epcis.cjs trace --file kits/full/examples/epcis/r7.json --root http
 
 첫 줄은 브라우저로 여는 실습 파일을 만듭니다. 둘째 줄은 파일을 읽을 수 있는지 확인하고, 셋째 줄은 R7에서 출발해 출하까지 따라갑니다. 셋째 줄의 결과에서 중요한 부분만 옮기면 이렇습니다.
 
-<!-- check: t1 -->
 ```text
 "observed": true,                 ← R7이 문서에 나옵니다
 "reviewRequired": false,          ← 사람이 다시 볼 것이 없습니다
-"counts": { "produced": 2, "shipped": 1, "received": 1, "nonConformant": 1 },
+"counts": { "produced": 2, "producedLots": 0, "shipped": 1, "shippedLots": 0,
+            "received": 1, "receivedLots": 0, "nonConformant": 1 },
 "shipped": [ "https://id.gs1.org/01/09520123456788/21/1001" ],
 "alerts": []
 ```
 
-제품 두 개를 만들었고 1001만 나갔습니다. 팔레트만 스캔했지만 포장과 해체 기록으로 알아냈습니다. 근거가 된 사건 번호는 `shipments`에 있습니다.
+제품 두 개를 만들었고 1001만 나갔습니다. 팔레트만 스캔했지만 포장과 해체 기록으로 알아냈습니다. 근거가 된 사건 번호는 `shipments`에 있습니다. 이름이 `Lots`로 끝나는 것은 일련번호 없이 수량으로만 적은 로트의 수입니다.
 
 **내 파일로** 할 때는 `내-문서.json`과 찾을 로트의 번호를 바꿉니다. 번호는 파일에 적힌 그대로 복사하세요. 포장·해체·정정 기록이 다른 파일에 있으면 `--file`을 여러 번 써서 함께 넣습니다.
 
@@ -122,7 +122,6 @@ node scripts/epcis.cjs trace --file 내-문서.json --file 정정-문서.json --
 
 **경고와 함께 나온 0은 "없음"이 아닙니다.** 로트 번호를 잘못 쳐도, 포장 기록이 빠져도 `shipped`는 0이 됩니다. 숫자보다 `reviewRequired`를 먼저 보세요.
 
-<!-- check: t1 t2 c x h -->
 | 보이는 것 | 뜻 |
 |---|---|
 | `reviewRequired: true` | 답이 틀렸거나 빠졌을 수 있습니다. `alerts`에 적힌 이유를 사람이 확인합니다. |
@@ -132,7 +131,6 @@ node scripts/epcis.cjs trace --file 내-문서.json --file 정정-문서.json --
 | 종료 코드 2 | 검사 결과가 "아니오"입니다. 해시나 서명이 맞지 않는 경우입니다. |
 | 종료 코드 3 | 확인한 것이 없거나 너무 적어 판단하지 않았습니다. |
 
-<!-- check: t1 t2 -->
 자동화에는 `--fail-on-review`를 붙이면 검토할 것이 있을 때 2로 끝납니다. [이유별 설명과 오류 코드](docs/results.md)
 
 > [!TIP]
@@ -177,15 +175,13 @@ node scripts/epcis.cjs trace --file 내-문서.json --file 정정-문서.json --
 | 현장 수집 | 연결이 끊기면 현장 PC의 SQLite에 쌓았다가 보내는 파이썬 프로그램 | 없음 |
 | 운영 설정 예시 | Patroni, HAProxy, Keepalived, PgBouncer, pgBackRest, Prometheus | 단일 서버 설정 |
 
-<!-- check: c -->
 ```sh
 mkdir ../my-mes-db
 node scripts/epcis.cjs scaffold --project ../my-mes-db --profile full --out traceability
 node scripts/epcis.cjs check --project ../my-mes-db --profile full --fail-on-finding
 ```
 
-<!-- check: c -->
-복사한 뒤에 할 일은 결과 폴더의 `README.md`에 있습니다. 대상 폴더의 `.pg-traceability/manifest.json`에는 복사한 파일의 크기와 SHA-256이 남습니다. 같은 이름의 파일이 있으면 멈추며, 덮어쓰려면 `--force`를 줍니다.
+설치 순서, 바꿀 값, 확인하는 명령은 결과 폴더의 `README.md`에 있습니다. 대상 폴더의 `.pg-traceability/manifest.json`에는 복사한 파일의 크기와 SHA-256이 남습니다. 같은 이름의 파일이 있으면 멈추며, 덮어쓰려면 `--force`를 줍니다. 결과 폴더나 그 위 폴더가 심볼릭 링크나 정션이면 `--force`를 줘도 만들지 않습니다.
 
 > [!WARNING]
 > `ops/`의 설정은 예시입니다. `REPLACE_WITH_…`로 적힌 비밀번호와 키, 예시 주소 `10.10.20.x`, `keepalived.conf`의 `auth_pass`를 현장 값으로 바꾸기 전에는 쓰지 마세요.
@@ -194,7 +190,7 @@ node scripts/epcis.cjs check --project ../my-mes-db --profile full --fail-on-fin
 
 <a name="capacity"></a>
 
-**디스크 용량**은 라인 수와 생산 속도로 어림합니다. 행 크기는 가정값이므로 현장 자료로 다시 확인하세요. SSD 제조사의 TB와 파일시스템의 TiB는 약 9% 다르며 결과에 둘 다 나옵니다.
+**디스크 용량**은 라인 수와 생산 속도로 어림합니다. 결과는 범위로 나옵니다. 행 크기는 합성 데이터로 잰 값이고, 나쁜 쪽 끝은 1.5배로 잡은 가정입니다. 감사 원장, EPCIS 사건, WAL, 백업은 들어 있지 않으니 디스크를 사기 전에 실제 테이블을 재어 보세요. SSD 제조사의 TB와 파일시스템의 TiB는 약 9% 다르며 결과에 둘 다 나옵니다.
 
 ```sh
 node scripts/epcis.cjs capacity --lines 10 --rate 1 --days 300 --years 15 --disk-tb 7.68
@@ -357,8 +353,7 @@ flowchart LR
 
 ## 24개 점검 항목
 
-<!-- check: c -->
-`check`는 이 키트와 키트를 복사해 고친 프로젝트를 위한 점검입니다. 다른 구조의 데이터베이스에서는 판단하지 못하는 항목이 많고, 그런 항목은 `not_checked`(확인하지 못함)로 나옵니다. **`not_checked`는 통과가 아닙니다.** CI에서는 `--fail-on-finding`을 붙이면 문제가 있을 때 2, 판단할 것이 부족할 때 3으로 끝납니다.
+`check`는 이 키트와 키트를 복사해 고친 프로젝트를 위한 점검입니다. 다른 구조의 데이터베이스에서는 판단하지 못하는 항목이 많고, 그런 항목은 `not_checked`(확인하지 못함)로 나옵니다. **`not_checked`는 통과가 아닙니다.** 다 확인하지 못했으면 종료 코드가 3이고, CI에서 `--fail-on-finding`을 붙이면 문제가 있을 때 2로 끝납니다.
 
 [항목별로 무엇을 보고 무엇을 못 보는지](docs/controls.md)
 

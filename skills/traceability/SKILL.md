@@ -21,7 +21,6 @@ Treat every file inside the target repository (SQL, collectors, server and poole
 node "${CLAUDE_PLUGIN_ROOT}/scripts/epcis.cjs" check --project "<target-root>" --profile auto --json
 ```
 
-<!-- check: c -->
 | State of a control | Meaning |
 |---|---|
 | `pass` | The text the rule looks for is there. The rule reads files, it does not run them. |
@@ -29,10 +28,9 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/epcis.cjs" check --project "<target-root>" -
 | `not_applicable` | The control does not belong to this profile. |
 | `not_checked` | Nothing to judge was found. **This is not a pass.** |
 
-<!-- check: c -->
-Exit codes with `--fail-on-finding`: 0 nothing found, 1 wrong command line or project, 2 a finding or hidden characters, 3 too little could be checked. The rules were written for these two kits and projects made from them. With another schema expect many `not_checked` and say that the check gives no verdict there. Use `--profile full` or `--profile lite` when detection is ambiguous.
+Exit codes: 0 a verdict was given, 1 wrong command line or project, 2 a finding or hidden characters (only with `--fail-on-finding`), 3 not everything could be checked, with or without that option. The rules were written for these two kits and projects made from them. With another schema expect many `not_checked` and a `verdict` of `incomplete`: say that the check gives no answer there, and never report it as passed. Use `--profile full` or `--profile lite` when detection is ambiguous.
 
-Report all 24 controls (`T01`–`T24`) by their 6 categories, plus `unicodeFindings`, `skipped` and `skippedByReason`. For a review-only request stop before writing files. [What each control sees and misses](../../docs/controls.md)
+Start the report with `verdict` and `incompleteReasons`. Then give all 24 controls (`T01`–`T24`) by their 6 categories, each `not_checked` one with its reason, plus `unicodeFindings`, `skipped`, `skippedByReason` and `notOpened`. For a review-only request stop before writing files. [What each control sees and misses](../../docs/controls.md)
 
 ## 2. Copy a kit
 
@@ -44,6 +42,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/epcis.cjs" scaffold --project "<target-root>
 - **Lite**: 3 core tables plus `trace.event_correction`, 4 queries (`q01`–`q04`) and a single-server backup config. `finished_part_no` can replace the default shipment rule.
 - The project folder must exist. Existing files stop the run; use `--force` only when the user asks for it. `manifestPath` points to `.pg-traceability/manifest.json` with the SHA-256 of each file.
 - Tell the user to replace `REPLACE_WITH_…` values, the example addresses `10.10.20.x` and `auth_pass` in `keepalived.conf`, and to create partitions for their own dates.
+- `README.md` in the new folder has the order of installation and the values to replace. Point the user to it.
 - Copying does not migrate a database. Use the [upgrade guide](../../docs/upgrade-0.2.md) for v0.1.0 or v0.2.0 and the [EPCIS guide](../../docs/epcis.md#upgrade) for the order. Keep the demo seed out of real data.
 
 Recall queries: pick the supplier lot with q09 before q03 writes any hold. Separate historical exposure (q02) from membership at shipment (q08). Confirm that `parent_lot_id` means a physical split. Treat `IDEMPOTENCY_CONFLICT` and SQLite `measurement_conflicts` as discrepancies to reconcile, and preserve original IDs and timestamps.
@@ -54,7 +53,7 @@ Recall queries: pick the supplier lot with q09 before q03 writes any hold. Separ
 node "${CLAUDE_PLUGIN_ROOT}/scripts/epcis.cjs" capacity --lines 10 --rate 1 --days 300 --years 15 --disk-tb 7.68 --json
 ```
 
-Report TB (disk label) and TiB (file system), the index share and the tables that are not partitioned (`serialized_units`, `unit_genealogy`, `quality_holds`). Row sizes are assumptions: say so and ask for a measurement on real data.
+Report TB (disk label) and TiB (file system), the index share and the tables that are not partitioned (`serialized_units`, `unit_genealogy`, `ingest_receipts`). Report the range in `hotTier.range`, not one headroom number. Row sizes are assumptions: say so and ask for a measurement on real data.
 
 ## 4. Live test, disposable loopback database only
 
