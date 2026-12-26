@@ -8,7 +8,7 @@
 // which serials belong to a lot. Each used to decide this alone, and they
 // disagreed. They read it here instead.
 const { instant, term } = require('./profile.cjs');
-const { describe, keyOf } = require('./identity.cjs');
+const { describe, flaw, keyOf } = require('./identity.cjs');
 
 const compareText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -323,8 +323,10 @@ function read(events, options = {}) {
 
   const aliases = [], problems = [];
   for (const id of [...named].sort(compareText)) {
-    const d = describe(id);
+    const d = describe(id), near = d.problem || d.gs1 ? null : flaw(id);
     if (d.problem) problems.push({ id, reason: d.problem });
+    // An address of a company that was meant to be a GS1 Digital Link.
+    else if (near && !near.sure) problems.push({ id, reason: near.reason });
     else if (d.key !== id) aliases.push({ from: id, to: d.key });
   }
   return { processes, memberships, inside, holding, gaps, ties, lots, lotOf, seen, aliases, problems };
