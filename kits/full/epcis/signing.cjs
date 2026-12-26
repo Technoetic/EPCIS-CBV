@@ -477,7 +477,6 @@ const partyOf = id => id.split(id.startsWith('did:') ? /[/?#]/ : '#', 1)[0];
 
 const entry = (reason, detail, more = {}) => ({ reason, detail, ...more });
 
-// undefined when no issuer is stated, null when it cannot be read.
 // What a credential can say at its top level and this tool reads or prints.
 // name, description and budget make no claim that could change a verdict.
 const READ_MEMBERS = ['@context', 'type', 'id', 'issuer', 'name', 'description', 'validFrom', 'validUntil',
@@ -499,6 +498,7 @@ function statusOf(item) {
   return { type: text(item?.type), purpose: text(item?.statusPurpose), address: text(item?.statusListCredential ?? item?.id), index: text(item?.statusListIndex) };
 }
 
+// undefined when no issuer is stated, null when it cannot be read.
 function issuerOf(document) {
   const { issuer } = document;
   if (issuer === undefined || typeof issuer === 'string') return issuer;
@@ -521,8 +521,8 @@ function issuerOf(document) {
  *
  * options: verifyKey, keyOwner, at, expectedProofPurpose,
  * expectedVerificationMethod, statusChecked (the caller has looked up
- * credentialStatus). errors are negative verdicts, alerts need a
- * person, notices are ordinary facts.
+ * credentialStatus). errors are negative verdicts, alerts need a person,
+ * notices are ordinary facts.
  */
 function assessTrust(document, options = {}) {
   const source = isPlainObject(document) ? document : {};

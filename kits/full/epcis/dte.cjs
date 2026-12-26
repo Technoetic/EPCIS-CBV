@@ -258,22 +258,24 @@ function namespacesIn(event, ext) {
 
 function compareSource(credential, sources, err) {
   try {
-    const sourceEvents = [];
+    // An event and its later error declaration share one event ID.
+    const byID = new Map();
+    let sourceCount = 0;
     for (const doc of sources) {
       const list = validateDocument(doc, true), ext = context(doc['@context']);
-      for (const event of list) sourceEvents.push({ event, ext });
+      sourceCount += list.length;
+      for (const event of list) byID.set(event.eventID, [...(byID.get(event.eventID) || []), { event, ext }]);
     }
     let own = {};
     try { own = credentialContext(credential).ext; } catch { /* reported with the shape of the envelope */ }
-    const remaining = [...sourceEvents], renamed = new Set();
+    const renamed = new Set();
     let matched = 0, modified = 0, extra = 0;
     for (const event of (Array.isArray(credential?.credentialSubject) ? credential.credentialSubject : [])) {
       const names = namespacesIn(event, own);
-      const same = src => sameContent(namespacesIn(src.event, src.ext), names);
-      // An event and its later error declaration share one event ID.
-      const candidates = remaining.filter(src => src.event.eventID === event?.eventID);
-      const equal = candidates.filter(src => sameContent(src.event, event)), hit = equal.find(same);
-      if (hit) { matched++; remaining.splice(remaining.indexOf(hit), 1); }
+      const candidates = byID.get(event?.eventID) || [];
+      const equal = candidates.filter(src => sameContent(src.event, event));
+      const hit = equal.find(src => sameContent(namespacesIn(src.event, src.ext), names));
+      if (hit) { matched++; candidates.splice(candidates.indexOf(hit), 1); }
       else if (equal.length) {
         modified++;
         const before = namespacesIn(equal[0].event, equal[0].ext);
@@ -286,7 +288,7 @@ function compareSource(credential, sources, err) {
     }
     for (const text of renamed) err('SOURCE_MISMATCH', '@context', 'the prefix ' + text);
     if (modified || extra) err('SOURCE_MISMATCH', 'credentialSubject', 'credential events do not match the original EPCIS events');
-    return { matched, modified, extra, omitted: remaining.length, sourceCount: sourceEvents.length };
+    return { matched, modified, extra, omitted: sourceCount - matched, sourceCount };
   } catch (e) {
     err(e.code || 'SOURCE', e.path || 'documents', e.reason || e.message);
     return null;
@@ -295,9 +297,9 @@ function compareSource(credential, sources, err) {
 
 /**
  * options: documents (the source events), verifyKey, keyOwner, at,
- * statusChecked, expectedProofPurpose, expectedVerificationMethod. The answers signature,
- * validity, signer and authenticated are explained at assessTrust in
- * signing.cjs. content says whether the events are those of the documents.
+ * statusChecked, expectedProofPurpose, expectedVerificationMethod. The answers
+ * signature, validity, signer and authenticated are explained at assessTrust
+ * in signing.cjs. content says whether the events are those of the documents.
  */
 function verifyDte(credential, options = {}) {
   const errors = [], warnings = [];
