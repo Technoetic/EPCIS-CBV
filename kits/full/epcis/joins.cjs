@@ -88,10 +88,12 @@ function addUp(values) {
  *
  * processes   Map id -> { id, transformationID, events, inputs, outputs, contents }
  *             contents: things that went in only because their container did;
- *             container is the input, membership says where they were in it
+ *             container is the input, membership says where they were in it,
+ *             again is true when the same contents had already been used once
  * memberships [{ container, member, kind, serial, quantity, uom, from, to, addedBy, removedBy, amounts }]
  *             kind is packed (AggregationEvent) or attached (AssociationEvent);
  *             the period is [from, to) in microseconds, to is null while open;
+ *             a process that uses the container ends it, and removedBy names it;
  *             quantity is null once it can no longer be known; it is the last
  *             one, amounts keeps [{ time, quantity, eventID }] for each change
  * inside      Map container -> memberships; holding: Map member -> memberships
@@ -108,6 +110,8 @@ function read(events, options = {}) {
   const processes = new Map(), memberships = [], inside = new Map(), holding = new Map();
   const lots = new Map(), lotOf = new Map(), seen = new Set(), named = new Set(), gaps = [];
   const live = new Map(); // container -> Map "kind member" -> membership
+  const poured = new Map(); // container -> the same, for what a process used since it was last filled
+  const returns = new Map(); // process -> keys that come out of it
   const tie = options.tie || ((a, b) => compareText(a.eventID, b.eventID));
   const rank = ev => (ev.type === 'TransformationEvent' ? 1 : ev.action === 'ADD' ? 0 : 2);
   const list = events.map(ev => ({ ev, time: instant(ev.eventTime) }))
@@ -116,13 +120,19 @@ function read(events, options = {}) {
 
   const note = id => { if (id) { named.add(id); seen.add(keyOf(id)); } };
   const push = (map, key, value) => { if (!map.has(key)) map.set(key, []); map.get(key).push(value); };
+  for (const { ev } of list) {
+    if (ev.type !== 'TransformationEvent') continue;
+    const id = processID(ev);
+    if (!returns.has(id)) returns.set(id, new Set());
+    for (const x of things(ev, 'output')) returns.get(id).add(x.key);
+  }
 
   // Everything inside a container right now, through any depth. A serial is one
   // thing, but two cases on one pallet can each hold an amount of the same lot.
-  function contents(container) {
+  function contents(container, from = live) {
     const visited = new Set([container]), found = [], queue = [container];
     for (const at of queue) {
-      for (const m of live.get(at)?.values() || []) {
+      for (const m of from.get(at)?.values() || []) {
         if (m.serial && visited.has(m.member)) continue;
         found.push(m);
         if (!m.serial) continue;
@@ -139,10 +149,16 @@ function read(events, options = {}) {
     const now = live.get(container), children = things(ev, 'child');
     const close = (slot, m) => { m.to = time; m.removedBy = ev.eventID; now.delete(slot); };
     const amount = (m, quantity) => { m.quantity = quantity; m.amounts.push({ time, quantity, eventID: ev.eventID }); };
-    const gap = member => gaps.push({ eventID: ev.eventID, time, kind, container, member });
+    const spent = poured.get(container);
+    const gap = member => {
+      // Emptying a crate on paper after its contents went into a process.
+      if (member === null ? spent?.size : spent?.has(kind + ' ' + member)) return;
+      gaps.push({ eventID: ev.eventID, time, kind, container, member });
+    };
     if (ev.action === 'ADD') {
       for (const child of children) {
         const slot = kind + ' ' + child.key, present = now.get(slot);
+        spent?.clear();
         if (present) {
           // More of a lot joins what is already there.
           if (!child.serial) {
@@ -212,9 +228,22 @@ function read(events, options = {}) {
       p.inputs.push(...inputs.map(stamp));
       p.outputs.push(...things(ev, 'output').map(stamp));
       for (const input of inputs) {
-        for (const m of contents(input.key)) {
+        // A drum can feed several batches: a container that is used again and
+        // was not filled in between still brings what it brought before.
+        let brought = contents(input.key);
+        const again = !brought.length && (brought = contents(input.key, poured)).length > 0;
+        for (const m of brought) {
           p.contents.push({ key: m.member, id: m.member, serial: m.serial, quantity: m.quantity, uom: m.uom,
-            eventID: ev.eventID, time, container: input.key, addedBy: m.addedBy, membership: m });
+            eventID: ev.eventID, time, container: input.key, addedBy: m.addedBy, membership: m, ...(again ? { again } : {}) });
+          // What was used is no longer in the crate when the crate is filled
+          // again. A container that comes out of the process keeps its contents.
+          if (again || returns.get(id).has(input.key)) continue;
+          const slot = m.kind + ' ' + m.member;
+          m.to = time;
+          m.removedBy = ev.eventID;
+          live.get(m.container).delete(slot);
+          if (!poured.has(m.container)) poured.set(m.container, new Map());
+          poured.get(m.container).set(slot, m);
         }
       }
     } else if ((ev.type === 'AggregationEvent' || ev.type === 'AssociationEvent') && ev.parentID && ev.action !== 'OBSERVE') {
