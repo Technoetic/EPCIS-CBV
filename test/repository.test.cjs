@@ -128,7 +128,7 @@ test('CI runs the checks exactly as written, and no step can be skipped or ignor
 
 test('the tests run on three systems with the lowest supported Node.js', () => {
   const { platforms } = jobsOf(read('.github/workflows/verify.yml'));
-  for (const system of ['ubuntu', 'windows', 'macos']) assert.ok(platforms.includes(system + '-latest'));
+  for (const system of ['ubuntu-latest', 'windows-latest', 'macos-15-intel']) assert.ok(platforms.includes(system), system);
   const lowest = require('../package.json').engines.node.replace('>=', '');
   assert.ok(platforms.includes('node: ["' + lowest + '", '), 'the lowest version of package.json is not tested');
 });

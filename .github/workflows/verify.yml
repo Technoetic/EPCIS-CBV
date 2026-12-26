@@ -48,10 +48,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest, macos-15-intel]
         node: ["22.16.0", "24"] # the lowest supported version (package.json) and the newest LTS
         exclude:
-          - os: macos-latest # one macOS job, because these runners can take long to come
+          - os: macos-15-intel # one macOS job. Intel, because an arm64 runner may not come at all
             node: "22.16.0"
     runs-on: ${{ matrix.os }}
     steps:
