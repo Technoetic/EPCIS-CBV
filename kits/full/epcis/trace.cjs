@@ -653,10 +653,12 @@ function trace(h, root, at, options = {}) {
         else if (noLot(x.key)) alerts.push({ eventID: x.eventID, id: x.key, reason: 'SERIAL_WITHOUT_LOT' });
       }
     }
+    for (const x of p.contents) {
+      if (x.serial && x.again && affected(x.key)) alerts.push({ eventID: x.eventID, id: x.key, reason: 'CONTENTS_USED_TWICE', container: x.container });
+    }
     if (affected(p) && !before.has(p)) continue;
     for (const x of p.contents) {
-      if (x.serial && x.again) alerts.push({ eventID: x.eventID, id: x.key, reason: 'CONTENTS_USED_TWICE', container: x.container });
-      else if (x.serial && unseen(x.key, x.time, { nested: true, input: true }) === 'unknown') {
+      if (x.serial && !x.again && unseen(x.key, x.time, { nested: true, input: true }) === 'unknown') {
         alerts.push({ eventID: x.eventID, id: x.key, reason: 'UNKNOWN_INPUT_CONTENTS' });
       }
     }
