@@ -267,7 +267,8 @@ function moment(value, field) {
 }
 
 function signDataIntegrity(document, options = {}) {
-  check(isPlainObject(document), 'document', 'expected a plain JSON object to sign', 'InvalidInput');
+  check(isPlainObject(document), 'document', 'expected a plain JSON object to sign' +
+    (Array.isArray(document) ? ', because the signature is a field of it. Put the list into a field, for example {"items": [...]}' : ''), 'InvalidInput');
   check(document.proof === undefined, 'document.proof',
     'document already carries a proof; remove it before re-signing', 'Conflict');
   const key = loadPrivateKey(options.privateKey ?? options.signKey);

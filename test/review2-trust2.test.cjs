@@ -8,9 +8,11 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { createEd25519KeyPair } = require('../kits/full/epcis/signing.cjs');
+const { createEd25519KeyPair, signDataIntegrity } = require('../kits/full/epcis/signing.cjs');
 const { validationReceipt, verifyReceipt } = require('../kits/full/epcis/assurance.cjs');
-const { maskEvents } = require('../kits/full/epcis/dte.cjs');
+const { maskEvents, verifyConnectivity } = require('../kits/full/epcis/dte.cjs');
+const { judge, checkJudgment, UNIVERSES } = require('../kits/full/epcis/lineage.cjs');
+const { createTransparencyLog, transparencyReceipt, transparencyConsistencyProof } = require('../kits/full/epcis/transparency.cjs');
 const { runContracts, runDte } = require('../kits/full/epcis/extras.cjs');
 
 const OWNER = 'did:web:example.org', TIME = '2026-01-01T00:00:00Z', AT = '2026-06-01T00:00:00Z';
@@ -85,6 +87,120 @@ test('the report around a masked receipt is not vouched for without the secret',
   // A receipt that was not masked covers its report without any secret.
   const plain = copy(validationReceipt([warned], 'compliant', signer));
   assert.deepEqual([ask(plain).authenticated, ask(plain).reviewRequired, ask({ ...plain, warnings: 0 }).mismatches], [true, false, ['report']]);
+});
+
+test('a receipt that neither documents nor a key confirm needs a look', t => {
+  const { receipt } = validationReceipt([failed], 'compliant');
+  const forged = sealed({ ...receipt, verdict: { ...receipt.verdict, valid: true, errors: 0, codes: {} } });
+  const put = withDir(t), ask = (value, ...more) => cli(t, runContracts, 'verifyReceipt', '--receipt', put('receipt.json', value), ...more);
+  const seen = ask(forged);
+  assert.deepEqual([seen.code, seen.report.valid, seen.report.verdict.valid, seen.report.reviewRequired, reasons(seen.report.alerts), reasons(seen.report.notices)],
+    [0, true, true, true, ['RECEIPT_NOT_CONFIRMED'], []]);
+  assert.match(seen.stderr, /review required — .*RECEIPT_NOT_CONFIRMED/);
+  assert.equal(ask(forged, '--file', put('failed.json', failed)).code, 2);
+  // Compared with its document, or signed: quiet.
+  const known = ask(validationReceipt([good], 'compliant').receipt, '--file', put('good.json', good));
+  assert.deepEqual([known.code, known.report.reviewRequired, known.stderr], [0, false, '']);
+  const signed = validationReceipt([good], 'compliant', signer).receipt, trust = ['--verify-key', put('pub.pem', pair.publicKeyPem), '--key-owner', OWNER, '--at', AT];
+  const alone = ask(signed, ...trust, '--require-authenticated');
+  assert.deepEqual([alone.code, alone.report.reviewRequired, reasons(alone.report.notices).includes('DOCUMENTS_NOT_COMPARED'), alone.stderr], [0, false, true, '']);
+  assert.ok(reasons(ask(signed).report.alerts).includes('RECEIPT_NOT_CONFIRMED'));
+});
+
+const made = (n, from, to) => ({ type: 'TransformationEvent', eventID: event(n).eventID, eventTime: event(n).eventTime, eventTimeZoneOffset: '+09:00', bizStep: 'commissioning',
+  inputQuantityList: [{ epcClass: LOT + from[0], quantity: from[1], uom: 'KGM' }], outputQuantityList: [{ epcClass: LOT + to[0], quantity: to[1], uom: 'KGM' }] });
+const chain = [doc(made(1, ['A', 100], ['B', 60]), made(2, ['B', 60], ['C', 60]), made(3, ['C', 60], ['D', 60]))];
+
+test('a profile cannot take a built-in name for other decisions, and a limited depth is repeated', () => {
+  const loose = { tolerance: 1, masking: 'none', graphDepth: 1, sensorThreshold: null };
+  for (const name of ['baseline', 'Baseline', 'strict', 'recall']) {
+    assert.throws(() => judge(chain, { root: LOT + 'A', profile: { name, decisions: loose } }), e => e.path === 'profile.name' && /built-in profile/.test(e.reason), name);
+  }
+  // The same decisions under their own name, and other ones under another name.
+  assert.equal(judge(chain, { root: LOT + 'A', profile: { name: 'baseline', decisions: { ...UNIVERSES.baseline } } }).lineage.counts.affected, 3);
+  const own = judge(chain, { root: LOT + 'A', profile: { name: 'near', decisions: loose }, ...signer }), ask = j => checkJudgment(j, { documents: chain, ...mine });
+  const near = ask(own);
+  assert.deepEqual([near.status, near.authenticated, near.reviewRequired, near.notices.find(x => x.reason === 'JUDGMENT_DEPTH_LIMITED')?.maxDepth], ['current', true, false, 1]);
+  // A judgment as an earlier version made it: honest numbers, borrowed name.
+  const { digest, proof, ...body } = own;
+  void digest; void proof;
+  const { digest: before, ...profile } = { ...own.profile, name: 'baseline' };
+  void before;
+  const old = checkJudgment(sealed({ ...body, profile: sealed(profile) }), { documents: chain });
+  assert.deepEqual([old.status, old.checks.profile, old.checks.contents, reasons(old.alerts)], ['current', 'match', 'match', ['PROFILE_NAME_TAKEN']]);
+  assert.deepEqual([old.alerts[0].decisions, old.alerts[0].builtIn], [loose, UNIVERSES.baseline]);
+  for (const name of ['baseline', 'recall']) {
+    const report = ask(judge(chain, { root: LOT + 'A', profile: name, ...signer }));
+    assert.deepEqual([report.status, report.reviewRequired, reasons(report.notices)], ['current', false, ['VALIDITY_NOT_STATED', 'NO_ISSUER_STATED']], name);
+  }
+});
+
+test('a log that could not be read again is not made', t => {
+  const put = withDir(t);
+  // Each number stands on a line of its own behind 80 spaces.
+  let wide = Array(420000).fill(1);
+  for (let i = 0; i < 38; i++) wide = [wide];
+  const file = put('wide.json', { wide }), log = (...args) => cli(t, runContracts, 'transparencyLog', '--timestamp', TIME, ...args);
+  const first = log('--file', file);
+  assert.deepEqual([first.code, first.failure, first.report.treeSize], [0, null, 1]);
+  const refused = log('--existing-log', put('log.json', first.report), '--file', file);
+  assert.deepEqual([refused.code, refused.printed, refused.failure.code], [1, 0, 'TooLarge']);
+  assert.match(refused.failure.reason, /No log was made\. Keep the last log .* start a new one without --existing-log/);
+  // A log that an earlier version made so large names the same way out.
+  const large = put('large.json', '');
+  fs.truncateSync(large, 64 * 1024 * 1024 + 1);
+  for (const args of [['transparencyReceipt', '--log', large, '--index', '0'], ['transparencyConsistency', '--log', large, '--old-size', '1'], ['transparencyLog', '--existing-log', large]]) {
+    const { failure } = cli(t, runContracts, ...args);
+    assert.deepEqual([failure.code, /start a new one/.test(failure.reason), /fewer documents/.test(failure.reason)], ['TooLarge', true, false], args[0]);
+  }
+});
+
+test('a document that only shares its place with a masked file needs a look', t => {
+  const place = { readPoint: { id: 'https://id.gs1.org/414/9521234567899' } }, order = { bizTransactionList: [{ type: 'po', bizTransaction: 'https://example.org/po/7' }] };
+  const masked = maskEvents([doc(event(1, { ...place, ...order }))], maskOptions);
+  const ask = (...events) => verifyConnectivity(masked, [doc(...events)], maskOptions);
+  for (const [name, more, fields] of [['place', place, ['readPoint.id']], ['order', order, ['bizTransactionList[].bizTransaction']]]) {
+    const report = ask(event(9, more));
+    assert.deepEqual([report.linked, report.goodsOrEventMatched, report.reviewRequired, reasons(report.alerts), report.alerts[0]?.fields], [true, false, true, ['NO_GOODS_OR_EVENT_MATCHED'], fields], name);
+  }
+  for (const [name, report, linked, goods] of [['the original', ask(event(1, { ...place, ...order })), true, true], ['the same goods later', ask(event(9, { epcList: [ITEM + 1] })), true, true],
+    ['the same event ID', ask(event(1, { epcList: [ITEM + 7] })), true, true], ['nothing shared', ask(event(9)), false, false],
+    // Whoever asks for a place wants to know about the place.
+    ['a place by its address', verifyConnectivity(masked, [place.readPoint.id], maskOptions), true, false]]) {
+    assert.deepEqual([report.linked, report.goodsOrEventMatched, report.reviewRequired, report.alerts], [linked, goods, false, []], name);
+  }
+  const lot = maskEvents([doc(event(1, { epcList: [], quantityList: [{ epcClass: LOT + 'A', quantity: 2 }] }))], maskOptions);
+  assert.equal(verifyConnectivity(lot, [doc(event(9, { epcList: [], quantityList: [{ epcClass: LOT + 'A', quantity: 5 }] }))], maskOptions).goodsOrEventMatched, true);
+  const put = withDir(t), prove = d => cli(t, runDte, 'prove', '--masked', put('masked.json', masked), '--original', put('doc.json', d), '--secret-file', put('secret.txt', secret));
+  const other = prove(doc(event(9, place))), same = prove(doc(event(1, place)));
+  assert.deepEqual([other.code, same.code, same.stderr], [0, 0, '']);
+  assert.match(other.stderr, /review required — .*NO_GOODS_OR_EVENT_MATCHED/);
+});
+
+test('a log takes no field that its hashes do not cover', () => {
+  // A leaf of RFC 9162 section 2.1.1.
+  const hash = (prefix, text) => 'sha256:' + crypto.createHash('sha256').update(Buffer.from([prefix])).update(text).digest('hex');
+  const log = copy(createTransparencyLog([{ n: 'one' }, { n: 'two' }], { timestamp: TIME, ...signer }));
+  for (const [place, change] of Object.entries({ 'log.entries[1].withdrawn': l => { l.entries[1].withdrawn = '2026-06-02'; }, 'log.approved': l => { l.approved = true; } })) {
+    const noted = copy(log); change(noted);
+    for (const use of [() => createTransparencyLog([], { existingLog: noted, timestamp: AT, ...signer }), () => transparencyReceipt(noted, 0), () => transparencyConsistencyProof(noted, 1)]) {
+      assert.throws(use, e => e.code === 'LOG_MISMATCH' && e.path === place, place);
+    }
+  }
+  // Format 1.0 leaves the schema beside the statement out of the hash too.
+  const v1 = { ...log, schema: 'epcis/transparency-log/1.0', signedTreeHead: undefined, entries: [{ ...log.entries[0], leafHash: hash(0, jcs({ n: 'one' })) }], treeSize: 1, rootHash: hash(0, jcs({ n: 'one' })) };
+  assert.equal(transparencyReceipt(v1, 0).treeSize, 1);
+  assert.throws(() => transparencyReceipt({ ...v1, entries: [{ ...v1.entries[0], artifactSchema: 'approved' }] }, 0), e => e.path === 'log.entries[0].artifactSchema');
+  // Every field that the tool itself writes is known, also when the log carries an alert.
+  const unsigned = copy(createTransparencyLog([{ n: 'three' }], { existingLog: log, timestamp: AT }));
+  assert.deepEqual(reasons(unsigned.alerts), ['TREE_HEAD_NOT_SIGNED']);
+  assert.equal(createTransparencyLog([{ withdrawn: true }], { existingLog: unsigned, timestamp: AT, ...signer }).treeSize, 4);
+});
+
+test('a list is refused for signing with the way out', () => {
+  const key = { privateKey: pair.privateKeyPem, verificationMethod: OWNER + '#key-1' };
+  assert.throws(() => signDataIntegrity([{ lot: 'A' }], key), e => e.code === 'InvalidInput' && e.reason.includes('{"items": [...]}'));
+  assert.equal(signDataIntegrity({ items: [{ lot: 'A' }] }, key).items.length, 1);
 });
 
 test('a length or an angle along any axis is a position, a real vector is not', () => {

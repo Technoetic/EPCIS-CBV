@@ -41,7 +41,7 @@ node scripts/epcis.cjs contracts judgmentProfile --file kits/full/examples/epcis
 | 명령 | 서명하는 것 |
 |---|---|
 | `dte wrap` | 사건 문서를 UNTP DTE(W3C 검증 가능한 증명서) 봉투에 담아 서명합니다. 발행자와 유효 기간이 함께 들어갑니다. 거래처에 보낼 때 씁니다. |
-| `contracts signArtifact` | 임의의 JSON 파일 하나에 서명을 붙입니다. |
+| `contracts signArtifact` | JSON 객체 하나에 서명을 붙입니다. 목록(`[...]`)은 `{"items": [...]}`처럼 객체의 필드에 넣어 주세요. |
 | `contracts validationReceipt` | [검증 기록(receipt)](cbv.md#receipt)에 서명합니다. `cbv validate --receipt`는 서명 옵션을 받지 않습니다. |
 | `contracts judgmentProfile` | [영향 범위 판정](cbv.md#weighted-lineage)에 서명합니다. |
 
@@ -87,10 +87,13 @@ node scripts/epcis.cjs dte verify --file dte.json --verify-key ../my-keys/signin
 | 서명한 뒤에 누군가 `@context`를 덧붙임 | `CONTEXT_ADDED_AFTER_SIGNING` | 0, 검토 필요 |
 | 폐지 목록 주소(`credentialStatus`)가 있는데 확인하지 않음 | `CREDENTIAL_STATUS_NOT_CHECKED` | 0, 검토 필요 |
 | 검증 기록에 적힌 판정이 불합격 | `RECORDED_VERDICT_FAILED` | 0, 검토 필요 |
+| 검증 기록을 원본과 비교하지도, 서명을 확인하지도 못함 | `RECEIPT_NOT_CONFIRMED` | 0, 검토 필요 |
+| 가린 검증 기록을 둘러싼 보고서를 비밀값 없이 확인함 | `REPORT_NOT_COMPARED` | 0, 검토 필요 |
 | 판정에 적힌 숫자가 원본으로 다시 계산한 값과 다름 | `JUDGMENT_CONTENTS_DIFFER` | 2 |
 | 서명을 확인하지 못한 판정을 다시 계산하지도 못함 | `JUDGMENT_NOT_RECALCULATED` | 검토 필요, 코드는 `status`를 따름 |
+| 판정이 기본 프로파일의 이름을 쓰는데 결정이 다름 | `PROFILE_NAME_TAKEN` | 검토 필요, 코드는 `status`를 따름 |
 
-`KEY_OWNER_NOT_STATED`, `SIGNATURE_NOT_CHECKED`, `CONTEXT_ADDED_AFTER_SIGNING`, `CREDENTIAL_STATUS_NOT_CHECKED`가 나오면 `authenticated`가 `false`이므로 `--require-authenticated`를 주면 종료 코드 2입니다. `RECORDED_VERDICT_FAILED`는 서명이 아니라 기록에 적힌 판정을 말하므로 `authenticated`를 바꾸지 않습니다.
+`KEY_OWNER_NOT_STATED`, `SIGNATURE_NOT_CHECKED`, `CONTEXT_ADDED_AFTER_SIGNING`, `CREDENTIAL_STATUS_NOT_CHECKED`, `RECEIPT_NOT_CONFIRMED`, `REPORT_NOT_COMPARED`가 나오면 `authenticated`가 `false`이므로 `--require-authenticated`를 주면 종료 코드 2입니다. `RECORDED_VERDICT_FAILED`는 서명이 아니라 기록에 적힌 판정을 말하므로 `authenticated`를 바꾸지 않습니다.
 
 **덧붙은 `@context`.** `@context`는 필드 이름이 무엇을 뜻하는지 정합니다. W3C 규칙은 서명한 목록 뒤에 다른 것이 붙어도 서명을 맞는 것으로 봅니다. 그래서 `signature`는 `verified`이지만, 덧붙은 부분은 서명한 사람의 말이 아니므로 파일 전체를 믿지 않습니다. 보낸 쪽에서 원래 파일을 다시 받으세요.
 
@@ -98,9 +101,9 @@ node scripts/epcis.cjs dte verify --file dte.json --verify-key ../my-keys/signin
 
 증명서에 이 도구가 뜻을 살피지 않은 항목이 더 있으면 `notices`의 `FIELDS_NOT_EVALUATED`에 이름이 나옵니다. 예를 들어 `termsOfUse`나 발행자가 직접 만든 `revoked`입니다. 이 알림은 `authenticated`를 바꾸지 않으니 내용을 직접 읽으세요.
 
-`verifyReceipt`의 `valid`는 기록이 고쳐지지 않았고 준 자료와 맞는다는 뜻입니다. **문서가 검사에 합격했다는 뜻이 아닙니다.** 합격 여부는 `verdict.valid`에 있습니다.
+`verifyReceipt`의 `valid`는 비교한 것 가운데 어긋난 것이 없다는 뜻입니다. **문서가 검사에 합격했다는 뜻이 아닙니다.** 합격 여부는 `verdict.valid`에 있습니다. **`--file`도 없고 확인한 서명도 없으면, 누군가 고치고 해시를 다시 계산한 기록도 `valid: true`입니다.** 그때는 `RECEIPT_NOT_CONFIRMED`가 나옵니다. 원본이나 공개키를 주면 사라집니다.
 
-`judgmentStaleness`는 `--file`로 원본을 주면 판정에 적힌 기준, 시작 로트, 한도로 다시 계산해 비교합니다. 값이 다르면 `status`가 `differs`이고 `differences`에 다른 항목이 나옵니다. `checks.contents`가 `match`일 때만 숫자까지 확인한 것입니다. 원본이 없거나 달라져서 계산하지 못했으면 `why`에 까닭이 나옵니다. 판정할 때 일부러 뺀 식별자가 있으면 `JUDGMENT_LEFT_THINGS_OUT`으로 알립니다.
+`judgmentStaleness`는 `--file`로 원본을 주면 판정에 적힌 기준, 시작 로트, 한도로 다시 계산해 비교합니다. 값이 다르면 `status`가 `differs`이고 `differences`에 다른 항목이 나옵니다. `checks.contents`가 `match`일 때만 숫자까지 확인한 것입니다. 원본이 없거나 달라져서 계산하지 못했으면 `why`에 까닭이 나옵니다. 판정할 때 일부러 뺀 식별자가 있으면 `JUDGMENT_LEFT_THINGS_OUT`으로, 정한 깊이에서 멈췄고 그 뒤로 이어지는 물건이 있으면 `JUDGMENT_DEPTH_LIMITED`로 알립니다. 둘 다 `notices`에 있습니다. `PROFILE_NAME_TAKEN`이 나오면 프로파일 이름만 보지 말고 `profile.decisions`를 읽으세요.
 
 <a id="proves-not"></a>
 ### 서명이 증명하지 않는 것
@@ -136,9 +139,12 @@ node scripts/epcis.cjs contracts verifyTransparency --entry dte.json --receipt i
 | 상황 | 결과 |
 |---|---|
 | 항목을 고치거나 빼고 해시는 그대로 둔 로그 | `LOG_MISMATCH`, 종료 코드 2. 맞지 않는 자리는 `path`에 나옵니다. |
+| 항목이나 로그에 이 도구가 쓰지 않는 필드가 있음 | `LOG_MISMATCH`, 종료 코드 2. 어느 해시에도 들어가지 않는 말이므로 새 로그로 옮기지 않습니다. |
 | 항목을 고치거나 빼고 해시까지 다시 계산한 로그 | `TREE_HEAD_MISMATCH`, 종료 코드 2 |
 | 다른 키로 서명한 머리 | `INVALID_TREE_HEAD_SIGNATURE`, 종료 코드 2. 키를 새로 만들었다면 `--verify-key`로 옛 공개키를 줍니다. |
 | 서명한 적이 없는 로그에 처음 서명 | `EXISTING_LOG_NOT_SIGNED`, 종료 코드 0, 검토 필요. 새 서명은 이미 들어 있던 항목까지 보증합니다. |
+
+로그는 넣은 파일을 통째로 담습니다. **로그 하나는 64 MiB까지입니다.** 넘게 되면 로그를 만들지 않고 `TooLarge`, 종료 코드 1로 끝납니다. 그때는 지금 로그를 그대로 보관하고, 다음 파일부터 `--existing-log` 없이 새 로그를 시작하세요. 옛 로그의 `rootHash`와 항목 수도 적어 두세요.
 
 세 가지는 이 도구가 알 수 없습니다.
 
@@ -163,7 +169,7 @@ node scripts/epcis.cjs contracts verifyTransparency --entry dte.json --receipt i
 <a id="mask"></a>
 ## 5. 식별자를 가려서 넘기기
 
-`dte mask`는 로트, 일련번호, 장소, 거래 번호, 확장 필드처럼 회사 정보가 될 수 있는 값을 해시로 바꾸거나 지웁니다. 사건 종류, 표준 업무 단계와 상태, 시각, 수량과 단위는 남습니다. 센서값은 온도나 무게처럼 표준 목록에 있는 측정 종류일 때만 남습니다. 직접 정한 측정 종류의 값과 단위, 위도·경도·고도처럼 위치를 알려 주는 값, 어느 축인지 적지 않은 각도(`Angle`)는 지웁니다. 결과의 `masking`에 남긴 것, 바꾼 것, 지운 것의 경로와 건수가 나옵니다. **시각과 수량도 회사 정보라면 이 기능만으로는 부족합니다.**
+`dte mask`는 로트, 일련번호, 장소, 거래 번호, 확장 필드처럼 회사 정보가 될 수 있는 값을 해시로 바꾸거나 지웁니다. 사건 종류, 표준 업무 단계와 상태, 시각, 수량과 단위는 남습니다. 센서값은 온도나 무게처럼 표준 목록에 있는 측정 종류일 때만 남습니다. 직접 정한 측정 종류의 값과 단위, 위치를 알려 줄 수 있는 값은 지웁니다. 위도·경도·고도, `x`·`y`·`z`나 방위각처럼 축(`component`)을 적은 길이와 각도, 축을 적은 단위 없는 수(`Dimensionless`, `Count`), 어느 축인지 적지 않은 각도(`Angle`)입니다. 가속도, 속력, 자기장처럼 위치가 아닌 측정값은 축이 있어도 남습니다. 결과의 `masking`에 남긴 것, 바꾼 것, 지운 것의 경로와 건수가 나옵니다. **시각과 수량도 회사 정보라면 이 기능만으로는 부족합니다.**
 
 일련번호는 규칙이 뻔해서 그냥 해시하면 번호를 하나씩 넣어 보는 방법으로 알아낼 수 있습니다. 그래서 비밀값을 섞습니다.
 
@@ -178,10 +184,27 @@ node scripts/epcis.cjs dte prove --masked masked.json --original kits/full/examp
 | 가린 파일만 | 사건의 순서, 종류, 시각, 수량을 봅니다. 같은 물건이 여러 사건에 나오는 것은 압니다. | 어느 로트인지 알아내거나 짐작한 번호가 맞는지 시험하기 |
 | 가린 파일과 비밀값 | 자기가 아는 번호가 들어 있는지 `dte prove`로 확인합니다. | 모르는 번호를 되돌려 읽기. 다만 짐작한 번호는 하나씩 시험할 수 있습니다. |
 
+- `dte prove`의 `matches`는 두 곳에 다 있는 식별자이고 `unmatched`는 가린 파일에 없는 식별자입니다. `linked: true`는 하나라도 맞았다는 뜻입니다. 물건이나 사건이 맞았는지는 `goodsOrEventMatched`에 있습니다. `--original`로 준 문서와 장소, 거래처, 주문 번호 따위만 같으면 `NO_GOODS_OR_EVENT_MATCHED`로 알립니다. 종료 코드는 0입니다.
 - 비밀값은 개인키처럼 보관합니다. 잃어버리면 가린 파일을 확인할 수 없으므로 원본을 새 비밀값으로 다시 가려야 합니다.
 - 비밀값을 받은 사람은 가린 번호를 시험할 수 있으므로 **거래처마다 다른 비밀값**을 만드세요. 같은 비밀값으로 가린 파일끼리는 같은 물건을 서로 이어 볼 수 있습니다.
 - 당사자를 해시 대신 공개해도 되는 식별자로 바꾸려면 `--party-map 내-대응표.json`을 줍니다. `{"<장소나 회사 주소>": "did:web:example.com"}` 형식입니다.
 
 `--allow-guessable`을 주면 비밀값 없이 옛 방식으로 가립니다. 짐작으로 알아낼 수 있다는 경고가 결과에 남습니다. `cbv validate --receipt --mask`와 `contracts validationReceipt --mask`, `contracts judgmentProfile --profile strict`에도 같은 규칙이 적용됩니다.
+
+### 가린 검증 기록을 거래처에 보내기
+
+`contracts validationReceipt --mask`의 출력은 검사 보고서와 그 안의 `receipt`로 되어 있습니다. 서명은 `receipt`만 보호합니다. **거래처에는 `receipt` 부분만 보내세요.** 거래처는 비밀값 없이 그 파일을 확인하고 종료 코드 0을 받습니다.
+
+```sh
+node scripts/epcis.cjs contracts validationReceipt --file kits/full/examples/epcis/r7.json --mask --secret-file ../my-keys/mask-secret.txt --sign-key ../my-keys/signing-key.pem --verification-method did:web:example.org#key-1 > receipt-masked.json
+node -e "const f=require('node:fs'),t=new TextDecoder().decode(f.readFileSync('receipt-masked.json'));f.writeFileSync('receipt-only.json',JSON.stringify(JSON.parse(t).receipt))"
+node scripts/epcis.cjs contracts verifyReceipt --receipt receipt-only.json --verify-key ../my-keys/signing-key.pub.pem --key-owner did:web:example.org --require-authenticated
+```
+
+| 확인하는 사람 | 파일 | 결과 |
+|---|---|---|
+| 비밀값이 있는 사람 | 출력 전체 | 보고서까지 비교합니다. 알림이 없고 종료 코드 0입니다. |
+| 비밀값이 없는 거래처 | `receipt`만 | 알림이 없고 종료 코드 0입니다. 건수와 규칙 코드는 `receipt.verdict`에서 읽습니다. |
+| 비밀값이 없는 거래처 | 출력 전체 | 프로파일, 건수, 규칙 코드만 비교합니다. 다르면 종료 코드 2입니다. 같아도 `findings`의 위치와 설명은 비교할 수 없으므로 `REPORT_NOT_COMPARED`가 나오고 `authenticated`는 `false`입니다. |
 
 쓰는 표준과 구현 근거는 [참고문헌](references.md#evidence-v0140)에 있습니다.
