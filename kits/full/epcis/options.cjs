@@ -26,6 +26,7 @@ const CHECK_SIGNATURE = [
   ['proof-purpose', 'name', 'accept only this purpose'],
   ['require-authenticated', null, 'exit 2 unless the signer is authenticated'],
 ];
+const STATUS = ['status-checked', null, 'say that you looked up the credentialStatus of the file and it is not revoked'];
 const SECRET = [
   ['secret-file', 'secret.txt', 'the masking secret, a file made with: epcis dte secret'],
   ['allow-guessable', null, 'mask without a secret, as versions before 0.15 did; short serial numbers can be guessed'],
@@ -109,7 +110,7 @@ const commands = {
     ] },
     verifyArtifact: { does: 'Check the signature of a JSON file.', guide: 'docs/signing.md#verify', options: [
       ['file', 'signed.json', 'the signed file', 'required'],
-      ...CHECK_SIGNATURE,
+      ...CHECK_SIGNATURE, STATUS,
     ] },
     transparencyLog: { does: 'Start a log in which later changes show, or add to one.', guide: 'docs/signing.md#log', options: [
       ['file', 'any.json', 'file to add, up to 256', 'repeat'],
@@ -224,7 +225,7 @@ const commands = {
     verify: { does: 'Check a credential: its form, period and signature, and whether it holds your events.', guide: 'docs/signing.md#verify', options: [
       ['file', 'credential.json', 'the credential', 'required'],
       ['source', 'document.json', 'EPCIS document it should come from, up to 16', 'repeat'],
-      ...CHECK_SIGNATURE, ENVELOPE, MILESTONES,
+      ...CHECK_SIGNATURE, STATUS, ENVELOPE, MILESTONES,
     ] },
     secret: { does: 'Make a new secret for masking. Keep it apart from the masked file.', guide: 'docs/signing.md#mask', options: [
       ['out', 'secret.txt', 'new file for the secret', 'required'],

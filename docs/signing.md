@@ -75,8 +75,8 @@ node scripts/epcis.cjs dte verify --file dte.json --verify-key ../my-keys/signin
 | `signer` | `matches-issuer` / `differs-from-issuer` | 키의 주인이 발행자와 같음 / 다름 |
 | | `matches-key-owner` / `differs-from-key-owner` | 발행자가 적혀 있지 않은 파일에서, 서명에 적힌 키가 말한 주인의 것임 / 아님 |
 | | `not-stated-by-caller` / `not-established` | `--key-owner`를 주지 않음 / 서명이 맞지 않아 말할 수 없음 |
-| `content` | `matches` / `differs` / `partial` / `not-checked` | `--source`나 `--file`로 준 원본과 같음 / 다름 / 일부만 확인함(v0.10.0 검증 기록) / 원본을 주지 않음 |
-| `authenticated` | `true` / `false` | 서명이 맞고, 유효 기간 안이고(기간이 없으면 알림을 남김), 키의 주인이 발행자와 같을 때만 `true`입니다. |
+| `content` | `matches` / `differs` / `partial` / `not-checked` | `--source`나 `--file`로 준 원본과 같음 / 다름 / 일부만 확인함(원본 사건이 봉투에 다 들어 있지 않거나 v0.10.0 검증 기록) / 원본을 주지 않음. 확장 필드의 이름이 같아도 접두사(`ext` 등)가 가리키는 주소가 다르면 `differs`입니다. |
+| `authenticated` | `true` / `false` | 서명이 맞고, 유효 기간 안이고(기간이 없으면 알림을 남김), 키의 주인이 발행자와 같을 때만 `true`입니다. 아래 표의 `CONTEXT_ADDED_AFTER_SIGNING`이나 `CREDENTIAL_STATUS_NOT_CHECKED`가 있으면 `false`입니다. |
 
 | 상황 | `reason` | 종료 코드 |
 |---|---|---:|
@@ -84,12 +84,23 @@ node scripts/epcis.cjs dte verify --file dte.json --verify-key ../my-keys/signin
 | 키의 주인과 발행자가 다름 | `SIGNER_NOT_ISSUER` | 2 |
 | 서명이 맞지 않거나 기간이 지남 | `errors`에 표시 | 2 |
 | 서명은 있는데 키를 주지 않음 | `SIGNATURE_NOT_CHECKED` | 0, 검토 필요 |
+| 서명한 뒤에 누군가 `@context`를 덧붙임 | `CONTEXT_ADDED_AFTER_SIGNING` | 0, 검토 필요 |
+| 폐지 목록 주소(`credentialStatus`)가 있는데 확인하지 않음 | `CREDENTIAL_STATUS_NOT_CHECKED` | 0, 검토 필요 |
+
+검토가 필요한 네 경우는 모두 `authenticated: false`이므로 `--require-authenticated`를 주면 종료 코드 2입니다.
+
+**덧붙은 `@context`.** `@context`는 필드 이름이 무엇을 뜻하는지 정합니다. W3C 규칙은 서명한 목록 뒤에 다른 것이 붙어도 서명을 맞는 것으로 봅니다. 그래서 `signature`는 `verified`이지만, 덧붙은 부분은 서명한 사람의 말이 아니므로 파일 전체를 믿지 않습니다. 보낸 쪽에서 원래 파일을 다시 받으세요.
+
+**폐지된 증명서.** 발행자는 이미 보낸 증명서를 `credentialStatus`에 적힌 목록에서 취소합니다. 이 도구는 인터넷에 연결하지 않으므로 그 목록을 보지 않고, 주소(`address`), 번호(`index`), 용도(`purpose`)만 알려 줍니다. 목록에서 폐지되지 않았음을 직접 확인했다면 `dte verify`나 `contracts verifyArtifact`에 `--status-checked`를 붙입니다. 확인했다는 말은 `notices`의 `CREDENTIAL_STATUS_STATED_BY_CALLER`로 남습니다.
+
+증명서에 이 도구가 뜻을 살피지 않은 항목이 더 있으면 `notices`의 `FIELDS_NOT_EVALUATED`에 이름이 나옵니다. 예를 들어 `termsOfUse`나 발행자가 직접 만든 `revoked`입니다. 이 알림은 `authenticated`를 바꾸지 않으니 내용을 직접 읽으세요.
 
 <a id="proves-not"></a>
 ### 서명이 증명하지 않는 것
 
 - 기록된 이동이 실제로 일어났는지. 거짓 기록에도 서명할 수 있습니다.
-- 그 키가 정말 그 회사 것인지. 이 도구는 DID 문서나 폐지 목록을 인터넷에서 찾지 않습니다.
+- 그 키가 정말 그 회사 것인지. 이 도구는 DID 문서를 인터넷에서 찾지 않습니다.
+- 증명서가 그 뒤에 폐지되지 않았는지. 폐지 목록 주소가 있으면 알려 주기만 합니다.
 - 적힌 시각에 서명했는지, 규정에서 말하는 전자서명에 해당하는지, GS1 표준에 맞는지.
 
 <a id="log"></a>
