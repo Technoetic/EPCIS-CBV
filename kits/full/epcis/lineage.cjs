@@ -25,6 +25,8 @@ const {
   identifierKind, digestOf, validationReceipt, rulesetCommitment,
 } = require('./assurance.cjs');
 const { signDataIntegrity, verifyDataIntegrity, loadPublicKey, SIGNING_LIMITS } = require('./signing.cjs');
+const { canonicalJson } = require('./dte.cjs');
+const { createMasker, secretIdOf, KEYED } = require('./masking.cjs');
 const {
   convertUnit, extensiveGroupForCodes, auditUnitCode,
 } = require('./cbv/unit-convert.cjs');
@@ -364,34 +366,48 @@ function declareProfile(input = 'baseline') {
   return { ...profile, digest: digestOf(profile) };
 }
 
+// The masking decision covers the whole judgment: the root, the event IDs and
+// the digests of the inputs, not only the receipt behind it. options.maskOptions
+// holds the secret, or allowGuessable.
+const plainNames = { hash: value => value, digest: digestOf, alerts: [] };
+function maskedNames(maskOptions) {
+  const masker = createMasker(maskOptions);
+  return { ...masker, digest: value => masker.digest(canonicalJson(value)) };
+}
+
 function judge(documents, options = {}) {
   check(Array.isArray(documents) && documents.length > 0, 'documents', 'supply at least one document');
   const profile = declareProfile(options.profile === undefined ? 'baseline' : options.profile);
+  const masked = profile.decisions.masking === 'identifiers';
+  const names = masked ? maskedNames(options.maskOptions) : plainNames;
+  const inputs = documents.map(names.digest);
   const lineage = weightedBlastRadius(documents, { root: options.root,
     budget: options.budget, exclude: options.exclude,
     tolerance: profile.decisions.tolerance, maxDepth: profile.decisions.graphDepth });
   const { receipt, valid, errors, warnings } = validationReceipt(documents,
     options.mode || 'compliant',
-    { ...(profile.decisions.masking === 'identifiers' ? { mask: true } : {}),
+    { ...(masked ? { mask: true, maskOptions: options.maskOptions } : {}),
       ...(options.rulesetOverrides ? { rulesetOverrides: options.rulesetOverrides } : {}) });
   const willSign = options.signKey !== undefined || options.privateKey !== undefined;
   const judgment = {
     schema: 'epcis/judgment/1.0',
     profile,
-    root: options.root,
-    inputs: documents.map(digestOf),
-    inputDigest: digestOf(documents.map(digestOf)),
+    root: names.hash(options.root),
+    ...(masked ? { masking: { scheme: names.scheme, hashTag: names.tag, ...(names.secretId ? { secretId: names.secretId } : {}) } } : {}),
+    inputs,
+    inputDigest: digestOf(inputs),
     rulesetDigest: receipt.ruleset.digest,
     receiptDigest: receipt.digest,
     verdict: { valid, errors, warnings },
     lineage: { calculation: LINEAGE_CALCULATION, counts: lineage.counts, custody: lineage.custody,
-      massBalance: lineage.massBalance.map(({ eventID, uom, status }) => ({ eventID, uom, status })) },
+      massBalance: lineage.massBalance.map(({ eventID, uom, status }) => ({ eventID: names.hash(eventID), uom, status })) },
     limits: [
       'A judgment records the profile, inputs and ruleset it was made under; it does not prove the recorded movement happened.',
       'Stale means the inputs, ruleset or lineage calculation changed since the judgment. Judge again on the current inputs.',
       willSign
         ? SIGNING_LIMITS[0]
         : 'The judgment is not signed. Anyone who edits it can recompute its digest.',
+      ...names.alerts.map(a => a.detail),
     ],
   };
   const sealed = { ...judgment, digest: digestOf(judgment) };
@@ -432,7 +448,10 @@ function checkJudgment(judgment, options = {}) {
   if (options.documents !== undefined) {
     check(Array.isArray(options.documents) && options.documents.length > 0,
       'documents', 'supply at least one document');
-    const same = digestOf(options.documents.map(digestOf)) === judgment.inputDigest;
+    const keyed = judgment.masking?.scheme === KEYED, secret = options.maskOptions?.secret;
+    check(!keyed || secret !== undefined, 'secret', 'the judgment was masked with a secret; supply it with --secret-file to compare the documents');
+    check(!keyed || judgment.masking.secretId === secretIdOf(secret), 'secret', 'this is not the secret that the judgment was masked with');
+    const same = digestOf(options.documents.map(keyed ? maskedNames({ secret }).digest : digestOf)) === judgment.inputDigest;
     checks.inputs = same ? 'match' : 'changed';
     if (!same) reasons.push('inputs-changed');
   }

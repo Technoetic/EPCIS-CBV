@@ -2,6 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -24,6 +25,8 @@ const cold = example('cold-chain');
 const lot = r7.epcisBody.eventList[0].inputQuantityList[0].epcClass;
 const ship = r7.epcisBody.eventList[5];
 const make = r7.epcisBody.eventList[0];
+// A fixed secret, so that a run can be repeated. Real ones come from: dte secret
+const SECRET = createHash('sha256').update('secret of this test file').digest('hex');
 
 function run(args, cwd = root) {
   const r = spawnSync(process.execPath, [cli, ...args], {
@@ -283,28 +286,29 @@ test('DTE wrapper keeps EPCIS events unmodified and verifies offline', () => {
 });
 
 test('hash URI masking hides identifiers and verifies connectivity without network', () => {
-  const noMap = dte.maskEvents([r7]);
+  assert.throws(() => dte.maskEvents([r7]), /masking needs a secret/);
+  const noMap = dte.maskEvents([r7], { secret: SECRET });
   const serialized = JSON.stringify(noMap);
   for (const secret of [lot, ship.epcList[0], make.outputEPCList[0],
     make.readPoint.id, 'https://example.org/orders/WO-17']) {
     assert.equal(serialized.includes(secret), false, secret);
   }
-  assert.ok(noMap.events[0].outputEPCList[0].startsWith(dte.HASH_PREFIX));
-  assert.ok(noMap.warnings.some(w => w.code === 'UNMAPPED_PARTY'));
+  assert.ok(noMap.events[0].outputEPCList[0].startsWith(dte.KEYED_PREFIX));
+  assert.ok(noMap.notices.some(n => n.reason === 'UNMAPPED_PARTY'));
   const ids = dte.collectIdentifiers(r7);
-  const proof = dte.verifyConnectivity(noMap, ids);
+  const proof = dte.verifyConnectivity(noMap, ids, { secret: SECRET });
   assert.equal(proof.linked, true);
   assert.equal(proof.matches.length, ids.length);
   assert.equal(proof.unmatched.length, 0);
-  const wrong = dte.verifyConnectivity(noMap, ['https://id.gs1.org/00/123456789012345675']);
+  const wrong = dte.verifyConnectivity(noMap, ['https://id.gs1.org/00/123456789012345675'], { secret: SECRET });
   assert.equal(wrong.linked, true);
-  const unknown = dte.verifyConnectivity(noMap, ['https://example.org/not-present']);
+  const unknown = dte.verifyConnectivity(noMap, ['https://example.org/not-present'], { secret: SECRET });
   assert.equal(unknown.linked, false);
   // Domain-separated hashes differ by tag and stay stable for the same input.
   assert.equal(dte.hashUri(lot), dte.hashUri(lot));
   assert.notEqual(dte.hashUri(lot), dte.hashUri(lot, { tag: 'other' }));
 
-  const mapped = dte.maskEvents([r7], { partyMap: { [make.readPoint.id]: 'did:example:place-7' } });
+  const mapped = dte.maskEvents([r7], { secret: SECRET, partyMap: { [make.readPoint.id]: 'did:example:place-7' } });
   assert.equal(mapped.events[0].readPoint.id, 'did:example:place-7');
   assert.equal(mapped.summary.mappedParties >= 1, true);
 });
@@ -332,9 +336,12 @@ test('CLI dte wrap, verify, mask and prove operate on local files', t => {
     '--source', path.join(root, 'kits/full/examples/epcis/r7.json')], dir);
   assert.equal(verify.status, 0, verify.error);
   assert.equal(json(verify).valid, true);
-  const masked = json(run(['dte', 'mask', '--file', path.join(root, 'kits/full/examples/epcis/r7.json')], dir));
+  const secretFile = path.join(dir, 'mask.secret');
+  assert.equal(run(['dte', 'secret', '--out', secretFile], dir).status, 0);
+  const masked = json(run(['dte', 'mask', '--file', path.join(root, 'kits/full/examples/epcis/r7.json'),
+    '--secret-file', secretFile], dir));
   const maskedFile = writeJson(dir, 'masked.json', masked);
-  const prove = run(['dte', 'prove', '--masked', maskedFile,
+  const prove = run(['dte', 'prove', '--masked', maskedFile, '--secret-file', secretFile,
     '--original', path.join(root, 'kits/full/examples/epcis/r7.json')], dir);
   assert.equal(prove.status, 0, prove.error);
   assert.equal(json(prove).linked, true);

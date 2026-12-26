@@ -15,6 +15,9 @@ const r7File = path.join(__dirname, '../kits/full/examples/epcis/r7.json');
 const r7 = JSON.parse(fs.readFileSync(r7File, 'utf8'));
 const issue = (doc = r7, mode = 'compatible', options) => validationReceipt([doc], mode, options);
 const digestOf = value => 'sha256:' + createHash('sha256').update(canonicalJson(value)).digest('hex');
+// A fixed secret, so that a run can be repeated. Real ones come from: dte secret
+const SECRET = createHash('sha256').update('secret of this test file').digest('hex');
+const maskOptions = { secret: SECRET };
 // What an unsigned receipt cannot prevent: edit, then recompute the hash.
 function reseal(receipt) {
   const { digest, ...content } = receipt;
@@ -50,7 +53,7 @@ test('an untouched receipt verifies alone and against its documents', () => {
 });
 
 test('every edited receipt field breaks the seal', () => {
-  const { receipt } = issue(r7, 'compatible', { mask: true });
+  const { receipt } = issue(r7, 'compatible', { mask: true, maskOptions });
   const edits = {
     valid: r => { r.verdict.valid = false; }, errors: r => { r.verdict.errors = 9; },
     warnings: r => { r.verdict.warnings = 9; }, codes: r => { r.verdict.codes = { UnknownTerm: 1 }; },
@@ -83,8 +86,8 @@ test('a recomputed seal is caught only by running the review on the documents ag
 });
 
 test('forged side fields fail when the documents are supplied', () => {
-  const { receipt } = issue(r7, 'compatible', { mask: true });
-  const verify = changes => verifyReceipt(reseal({ ...receipt, ...changes }), {}, { documents: [r7] });
+  const { receipt } = issue(r7, 'compatible', { mask: true, maskOptions });
+  const verify = changes => verifyReceipt(reseal({ ...receipt, ...changes }), {}, { documents: [r7], maskOptions });
   assert.equal(verify({}).checks.masked, 'match');
   assert.equal(verify({}).valid, true);
   assert.deepEqual(verify({ masked: { events: [{ fake: 1 }] } }).mismatches, ['masked']);
@@ -96,7 +99,7 @@ test('forged side fields fail when the documents are supplied', () => {
   for (const profile of [['epcis/cbv/2.0/compatible'], { toString: 1 }, null]) {
     assert.deepEqual(verify({ profile }).mismatches, ['verdict'], JSON.stringify(profile));
   }
-  assert.deepEqual(verifyReceipt(receipt, {}, { documents: [{ epcisBody: {}, type: 'EPCISDocument' }] }).mismatches,
+  assert.deepEqual(verifyReceipt(receipt, {}, { documents: [{ epcisBody: {}, type: 'EPCISDocument' }], maskOptions }).mismatches,
     ['documents', 'verdict', 'masked']);
   assert.equal(verifyReceipt(receipt, null, null).valid, true);
 });

@@ -2,6 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -14,6 +15,8 @@ const { review } = require('../kits/full/epcis/cbv/review.cjs');
 const r7 = require('../kits/full/examples/epcis/r7.json');
 const root = r7.epcisBody.eventList[0].inputQuantityList[0].epcClass;
 const serial = r7.epcisBody.eventList[0].outputEPCList[0];
+// A fixed secret, so that a run can be repeated. Real ones come from: dte secret
+const SECRET = createHash('sha256').update('secret of this test file').digest('hex');
 
 function cli(...args) {
   return JSON.parse(execFileSync(process.execPath,
@@ -60,7 +63,7 @@ test('ruleset commitment is deterministic and component-sensitive', () => {
 });
 
 test('masked receipt hides identifiers but keeps the verdict checkable', () => {
-  const result = validationReceipt([r7], 'compatible', { mask: true });
+  const result = validationReceipt([r7], 'compatible', { mask: true, maskOptions: { secret: SECRET } });
   const text = JSON.stringify(result.receipt.masked);
   assert.ok(!text.includes(serial));
   assert.equal(verifyReceipt(result.receipt).valid, true);

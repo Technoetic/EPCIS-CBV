@@ -93,6 +93,12 @@ function receiptText(value) {
   return text;
 }
 
+// One line on stderr, so that a report on stdout is not read past its alerts.
+function reviewLine(report) {
+  const reasons = [...new Set((report.alerts || []).map(a => a.reason))];
+  if (report.reviewRequired) console.error('epcis: review required — ' + reasons.length + ' reason(s): ' + reasons.join(', '));
+}
+
 async function capture(store, doc, policy = 'rollback', cbv) {
   if (cbv !== undefined) modeName(cbv);
   const { events, ext } = envelope(doc);
@@ -118,4 +124,4 @@ async function capture(store, doc, policy = 'rollback', cbv) {
   return { ...stats, rejected: errors.length, errors: errors.sort((a, b) => a.index - b.index) };
 }
 
-module.exports = { MAX_BYTES, parseJSON, readJSON, readReceipt, receiptText, MAX_RECEIPT_BYTES, capture };
+module.exports = { MAX_BYTES, parseJSON, readJSON, readReceipt, receiptText, reviewLine, MAX_RECEIPT_BYTES, capture };

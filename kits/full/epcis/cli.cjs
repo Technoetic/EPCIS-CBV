@@ -23,7 +23,7 @@ const HELP = [
   '  epcis fold --file document.json ... [--at instant] [--as-of-record-time instant]',
   '  epcis dl translate --value IDENTIFIER --to dl|urn [--gcp-length N] [--gcp-prefix P=L]',
   '  epcis dl validate --value IDENTIFIER [--gcp-length N]',
-  '  epcis dte wrap|verify|mask|prove [--help]',
+  '  epcis dte wrap|verify|secret|mask|prove [--help]',
   '  epcis contracts lotCooccurrence|identifierRetirementChain|queryWindowDisclosure|sensorTraceAnomaly|lineageLeadTime|conformanceSuite|validationReceipt|verifyReceipt|withdrawalImpact|blastRadius|weightedBlastRadius|judgmentProfile|judgmentStaleness|evidenceCoverage|tableReport|signArtifact|verifyArtifact|transparencyLog|transparencyReceipt|transparencyConsistency|verifyTransparency|convertUnit|auditUnit|statusBasis',
   '  epcis capture --file document.json [--policy rollback|proceed] [--cbv compliant|compatible] DB',
   '  epcis serve [--port 0] [--cbv compliant|compatible] DB',

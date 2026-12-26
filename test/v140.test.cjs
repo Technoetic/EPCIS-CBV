@@ -49,6 +49,9 @@ const r7 = JSON.parse(fs.readFileSync(r7File, 'utf8'));
 const r7Fix = JSON.parse(fs.readFileSync(r7FixFile, 'utf8'));
 const cold = JSON.parse(fs.readFileSync(coldFile, 'utf8'));
 const R7_ROOT = r7.epcisBody.eventList[0].inputQuantityList[0].epcClass;
+const { createHash } = crypto;
+// A fixed secret, so that a run can be repeated. Real ones come from: dte secret
+const SECRET = createHash('sha256').update('secret of this test file').digest('hex');
 
 function cli(args) {
   return spawnSync(process.execPath, [CLI, ...args], { encoding: 'utf8' });
@@ -212,8 +215,8 @@ test('DTE, validationReceipt and judgmentProfile opt-in signing keeps unsigned d
   assert.equal(noKeyVer.authenticated, false);
   assert.equal(noKeyVer.proof.verified, false);
   assert.ok(noKeyVer.warnings.some(w => w.code === 'PROOF_NOT_VERIFIED'));
-  // With verifyKey: cryptographically verified
-  const keyVer = verifyDte(signedDte, { verifyKey: kp.publicKeyPem });
+  // With verifyKey and the owner of that key: cryptographically verified
+  const keyVer = verifyDte(signedDte, { verifyKey: kp.publicKeyPem, keyOwner: 'did:example:ns' });
   assert.equal(keyVer.valid, true);
   assert.equal(keyVer.authenticated, true);
   assert.equal(keyVer.proof.verified, true);
@@ -249,14 +252,14 @@ test('DTE, validationReceipt and judgmentProfile opt-in signing keeps unsigned d
 
   // 3. Signed judgmentProfile + judgmentStaleness
   const signedJ = judge([r7], {
-    root: R7_ROOT, profile: 'strict',
+    root: R7_ROOT, profile: 'strict', maskOptions: { secret: SECRET },
     signKey: kp.privateKeyPem, verificationMethod: vm, created: '2026-12-25T00:00:00Z',
   });
-  const freshJ = checkJudgment(signedJ, { documents: [r7], verifyKey: kp.publicKeyPem });
+  const freshJ = checkJudgment(signedJ, { documents: [r7], verifyKey: kp.publicKeyPem, maskOptions: { secret: SECRET } });
   assert.equal(freshJ.status, 'current');
   assert.equal(freshJ.checks.signature, 'verified');
   const otherKp = createEd25519KeyPair();
-  const wrongKeyJ = checkJudgment(signedJ, { documents: [r7], verifyKey: otherKp.publicKeyPem });
+  const wrongKeyJ = checkJudgment(signedJ, { documents: [r7], verifyKey: otherKp.publicKeyPem, maskOptions: { secret: SECRET } });
   assert.equal(wrongKeyJ.status, 'stale');
   assert.ok(wrongKeyJ.reasons.includes('signature-invalid'));
 
@@ -267,7 +270,7 @@ test('DTE, validationReceipt and judgmentProfile opt-in signing keeps unsigned d
     '--issuer', 'did:example:ns', '--issuer-name', 'NS',
     '--sign-key', privFile, '--verification-method', vm,
   ])));
-  const dteCliRes = cli(['dte', 'verify', '--file', dteFile, '--verify-key', pubFile]);
+  const dteCliRes = cli(['dte', 'verify', '--file', dteFile, '--verify-key', pubFile, '--key-owner', 'did:example:ns']);
   assert.equal(dteCliRes.status, 0, dteCliRes.stderr);
   assert.equal(JSON.parse(dteCliRes.stdout).authenticated, true);
 
@@ -304,7 +307,7 @@ test('SCITT Merkle transparency log verifies inclusion and consistency across al
     // Every leaf index 0..n-1 verifies inclusion
     for (let idx = 0; idx < n; idx++) {
       const rec = transparencyReceipt(log, idx);
-      const ver = verifyTransparencyReceipt(items[idx], rec);
+      const ver = verifyTransparencyReceipt(items[idx], rec, { rootHash: log.rootHash, treeSize: n });
       assert.equal(ver.valid, true, `inclusion n=${n} idx=${idx}`);
       assert.equal(ver.inclusion, true);
     }
@@ -320,10 +323,13 @@ test('SCITT Merkle transparency log verifies inclusion and consistency across al
   // Tamper checks: forged entry, trailing auditPath hash, retroactive history rewrite
   const log8 = logs[7];
   const rec3 = transparencyReceipt(log8, 3);
-  assert.equal(verifyTransparencyReceipt({ seq: 3, lot: lot('FORGED') }, rec3).valid, false);
+  const anchor = { rootHash: log8.rootHash, treeSize: 8 };
+  assert.equal(verifyTransparencyReceipt({ seq: 3, lot: lot('FORGED') }, rec3, anchor).inclusion, false);
+  assert.equal(verifyTransparencyReceipt({ seq: 3, lot: lot('FORGED') }, rec3, anchor).valid, false);
   const extraPath = structuredClone(rec3);
   extraPath.auditPath.push('0'.repeat(64));
-  assert.equal(verifyTransparencyReceipt(items[3], extraPath).valid, false);
+  assert.equal(verifyTransparencyReceipt(items[3], extraPath, anchor).inclusion, false);
+  assert.equal(verifyTransparencyReceipt(items[3], extraPath, anchor).valid, false);
 
   // Retroactive rewrite of entry 1 breaks consistency against checkpoint 4
   const forkedItems = items.slice(0, 8).map((x, i) => i === 1 ? { seq: 1, lot: lot('REWRITTEN') } : x);
@@ -648,10 +654,12 @@ test('audit regression checks: >2^32 Merkle math, key rejection, digest checks, 
     signKey: kp.privateKeyPem, verificationMethod: 'did:example:op#k1',
   });
   const rec = transparencyReceipt(log, 0);
+  const anchor = { rootHash: log.rootHash, treeSize: 2 };
+  assert.equal(verifyTransparencyReceipt({ x: 1 }, rec, anchor).valid, true);
   const badDigestRec = { ...rec, artifactDigest: 'sha256:' + '0'.repeat(64) };
-  assert.equal(verifyTransparencyReceipt({ x: 1 }, badDigestRec).valid, false);
+  assert.equal(verifyTransparencyReceipt({ x: 1 }, badDigestRec, anchor).valid, false);
   const badAlgoRec = { ...rec, hashAlgorithm: 'md5' };
-  assert.equal(verifyTransparencyReceipt({ x: 1 }, badAlgoRec).valid, false);
+  assert.equal(verifyTransparencyReceipt({ x: 1 }, badAlgoRec, anchor).valid, false);
   const cons = transparencyConsistencyProof(log, 1);
   assert.equal(verifyTransparencyConsistency(1, cons.oldRoot, 2, cons.newRoot, { ...cons, hashAlgorithm: 'md5' }).valid, false);
   // M-2: expectedVerificationMethod forwarded and cross-mode / empty --verify-key rejected in CLI
@@ -703,7 +711,7 @@ test('audit regression checks: >2^32 Merkle math, key rejection, digest checks, 
   const sVer = verifyReceipt(sRec, {}, { verifyKey: kp.publicKeyPem });
   assert.ok(!sVer.limits.some(line => /not signed/.test(line)));
   const sJud = judge([r7], {
-    root: R7_ROOT, profile: 'strict',
+    root: R7_ROOT, profile: 'strict', maskOptions: { secret: SECRET },
     signKey: kp.privateKeyPem, verificationMethod: 'did:example:op#k1', created: '2026-12-25T00:00:00Z',
   });
   assert.ok(!sJud.limits.some(line => /not signed/.test(line)));
