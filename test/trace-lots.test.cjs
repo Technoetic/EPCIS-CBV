@@ -76,6 +76,10 @@ test('amounts that cannot be right, and loading of an amount that never left, ar
   assert.deepEqual(alerts(run([made, ship(2, 'loading', 60), ship(3, 'shipping', 20), ship(4, 'shipping', 40)])), []);
   const open = run([made, ship(2, 'loading', 60), ship(3, 'shipping', 20)]);
   assert.deepEqual([alerts(open), open.alerts[0].examples[0].quantity], [['PREPARED_NOT_SHIPPED'], 60]);
+  // The loaded box holds nobody knows how much: loose goods of the lot are not it.
+  const boxed = [made, pack(2, 'ADD', BOX, inside(amount(lot('F1')))), scan(3, 'loading', [BOX])];
+  assert.deepEqual(alerts(run([...boxed, ship(4, 'shipping', 20)])), ['PREPARED_NOT_SHIPPED']);
+  assert.deepEqual(alerts(run([...boxed, scan(4, 'shipping', [BOX])])), ['CLASS_MEMBERSHIP_NOT_SERIALIZED']);
   assert.deepEqual(alerts(run([made, ship(2, 'shipping', 60), scan(3, 'transporting', some(amount(lot('F1'), 60)))])), []);
   assert.deepEqual(alerts(run([made, ship(2, 'shipping', 60), scan(3, 'transporting', some(amount(lot('F1'), 30)))])), ['POSSIBLE_SHIPMENT']);
 });

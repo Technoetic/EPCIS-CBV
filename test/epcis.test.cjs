@@ -381,7 +381,19 @@ test('offline HTML exercise derives each screen from the replay and refuses to o
   assert.equal(delayed[5].counts.shipped, 2);
   assert.equal(delayed[5].issue, true);
   assert.equal(corrected[5].dock, rows(fix)[1].readPoint.id);
+  assert.deepEqual([normal[5].alerts, normal[5].notices, normal[5].lots], [[], ['NOT_SEEN_LEAVING 1'], []]);
+  // The same pallet, after a lot left by amount and a load was only staged.
+  const more = JSON.parse(JSON.stringify(r7)), lot = 'https://id.gs1.org/01/09506000134352/10/F1';
+  rows(more)[0].outputQuantityList = [{ epcClass: lot, quantity: 50 }];
+  delete rows(more)[5].epcList;
+  rows(more)[5].quantityList = [{ epcClass: lot, quantity: 30 }];
+  rows(more)[5].bizStep = 'shipping';
+  rows(more)[6].bizStep = 'loading';
+  const busy = scenarios(more, more)[0];
+  assert.deepEqual([busy[5].lots, busy[5].counts.shippedLots], [['F1 30'], 1]);
+  assert.deepEqual(busy[6].alerts, ['PREPARED_NOT_SHIPPED 1']);
   const html = render(r7, fix);
+  assert.ok(html.indexOf('id="alerts"') < html.indexOf('id="dispatched"') && html.indexOf('id="dispatched"') < html.indexOf('id="notices"'));
   const script = /<script>([\s\S]+)<\/script>/.exec(html)[1];
   assert.ok(html.includes("script-src 'sha256-" + createHash('sha256').update(script).digest('base64') + "'"));
   assert.ok(html.includes("default-src 'none'"));
