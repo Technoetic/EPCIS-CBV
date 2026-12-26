@@ -248,7 +248,7 @@ node scripts/epcis.cjs cbv normalize --file kits/full/examples/cbv/route.json --
 - 센서 측정 유형과 단위는 [검토한 조합](#unit-table)으로 확인합니다. 장비 교정 여부와 경보 기준은 별도 확인 사항입니다.
 - 경보에는 `booleanValue` 또는 `uriValue` 하나를 사용합니다. 배포 스키마에 맞춰 `exception`이 있어도 `type`은 필요합니다. 사설 측정량은 웹 URI 또는 선언된 접두사로 받고 경고합니다. JSON Schema의 URI 형식 검사와 호환되도록 전송 전에 `--to web`을 사용하세요.
 - 발신 검사에서 `chemicalSubstance`는 InChIKey URI, `microorganism`은 NCBI taxonomy URI 표기를 검사합니다. 등록 사실을 조회하지 않습니다. `coordinateReferenceSystem`은 URI 형식만 검사합니다.
-- `eventID` 형식 검사와 해시 일치 검사는 다릅니다. `hash`는 지원 범위에서 72개 표준 측정량과 14개 성분을 정규화합니다. [CBV 8.9절 96쪽](https://ref.gs1.org/standards/cbv/2.0.0/#page=96)의 해시 입력 순서에 없는 `exception`과 `coordinateReferenceSystem` 등은 계산을 중단합니다. 필드를 삭제해서 맞추지 마세요. 선언은 원 사건 ID를 유지합니다.
+- `eventID` 형식 검사와 해시 일치 검사는 다릅니다. `hash`는 CBV 2.0 8.9.2절의 규칙으로 표준 필드와 확장을 계산합니다. `exception`과 `coordinateReferenceSystem`은 표준의 [속성 순서](https://ref.gs1.org/standards/cbv/2.0.0/#page=96)에 없어서 공개 참조 구현의 자리를 따릅니다. `certificationInfo`와 `recordTime`은 해시에 들어가지 않으므로 바뀌어도 해시는 같습니다. 표준과 참조 구현 어느 쪽도 표기를 정하지 않은 값이 있으면 필드 이름을 알리고 멈춥니다. 필드를 삭제해서 맞추지 마세요. 선언은 원 사건 ID를 유지합니다.
 
 ```sh
 node scripts/epcis.cjs hash --file kits/full/examples/cbv/xyz.json --index 0

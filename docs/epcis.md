@@ -285,7 +285,7 @@ CLI와 HTTP는 추가로 `EQ_persistentDisposition_set`과 `EQ_persistentDisposi
 <a id="hash"></a>
 ### 해시를 확인하는 방법
 
-[CBV 2.0 8.9절](https://ref.gs1.org/standards/cbv/2.0.0/#page=93)의 속성 순서, 목록 정렬, UTC 밀리초, CBV 표기와 지원하는 식별자 정규화를 적용합니다. 실습 출하 사건의 해시 입력은 293바이트입니다.
+[CBV 2.0 8.9절](https://ref.gs1.org/standards/cbv/2.0.0/#page=93)의 속성 순서, 목록 정렬, UTC 밀리초, CBV 표기, 식별자 변환을 적용합니다. EPC URN과 회사 도메인의 GS1 Digital Link는 어느 필드에 있든 `https://id.gs1.org` 주소로 바꿔 계산합니다. 장소와 센서 안의 확장도 들어갑니다. 밀리초보다 자세한 시각은 반올림합니다. 실습 출하 사건의 해시 입력은 293바이트입니다.
 
 ```text
 ni:///sha-256;a33fa24f9f5ede15322e6434ede5f851689c1c7522dfc536f6d84656bbdfe009?ver=CBV2.0
@@ -294,7 +294,7 @@ ni:///sha-256;a33fa24f9f5ede15322e6434ede5f851689c1c7522dfc536f6d84656bbdfe009?v
 <!-- check: h -->
 문서에 사건이 여럿이면 사건마다 `match`(일치), `mismatch`(불일치), `no-hash-id`(사건 ID가 해시가 아님), `declaration`(오류 선언), `unsupported`(계산하지 못함)로 표시합니다. 불일치가 있으면 종료 코드 2, 계산하지 못한 사건이 있으면 3입니다. **해시가 맞다는 것은 내용이 ID와 같다는 뜻이지 누가 만들었는지를 증명하지 않습니다.** 저장할 때는 해시를 자동으로 검사하지 않으므로 필요하면 먼저 확인하세요.
 
-오류 선언에는 원 사건 ID를 사용합니다. 지원 범위는 [해시 코드](../kits/full/epcis/hash.cjs)와 [기존 비교값 14개](../test/epcis-hashes.json), [출하·역할·3축 비교값 3개](../test/cbv.test.cjs)를 기준으로 합니다. 측정량 72개와 성분 14개를 지원합니다. 계산 방법이 정해지지 않은 필드가 있으면 추측하지 않고 어느 필드인지 알리며 멈춥니다. XML 문서는 [참조 해시 계산기](https://github.com/RalphTro/epcis-event-hash-generator)를 쓰세요.
+오류 선언에는 원 사건 ID를 사용합니다. [공개 참조 구현](https://github.com/RalphTro/epcis-event-hash-generator)의 예제와 만들어 낸 사건으로 [비교](../test/vectors/README.md)했습니다. 계산 방법이 정해지지 않은 필드가 있으면 추측하지 않고 어느 필드인지 알리며 멈춥니다. XML 문서는 [참조 해시 계산기](https://github.com/RalphTro/epcis-event-hash-generator)를 쓰세요.
 
 <a id="v060"></a>
 ### 식별자 변환, 시점 재구성, 봉투, 선택 기능
