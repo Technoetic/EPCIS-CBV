@@ -43,7 +43,8 @@ node scripts/epcis.cjs trace --file kits/full/examples/epcis/r7.json --root http
 | `reason` | 무슨 일인가 | 확인할 것 |
 |---|---|---|
 | `ROOT_NOT_OBSERVED` | 찾는 번호가 문서에 없습니다. 비슷한 번호가 있으면 세 개까지 함께 보여 줍니다. | 번호의 철자, 빠진 파일 |
-| `NO_KNOWN_CONTENTS` | 스캔한 팔레트나 상자에 무엇이 들었는지 기록이 없고, 그때 행방을 모르는 대상 물건이 있었습니다. 상자 단위 품목(GTIN 첫 자리 1~8)을 수량으로만 적은 것도 해당합니다. 속에 든 품목이나 로트 번호가 대상 제품과 같으면 `candidates`에 나옵니다. 대상 물건이 들어 있을 수 없었다면 `notices`에 나옵니다. 도착한 뒤 나간 기록이 없는 물건은 그 장소에 있는 것으로 보므로, 다른 장소에서 나간 팔레트는 묻지 않습니다. | 포장 기록 |
+| `NO_KNOWN_CONTENTS` | 스캔한 팔레트나 상자에 무엇이 들었는지 기록이 없고, 그때 행방을 모르는 대상 물건이 있었습니다. 대상 물건이 들어 있을 수 없었다면 `notices`에 나옵니다. 도착한 뒤 나간 기록이 없는 물건은 그 장소에 있는 것으로 보므로, 다른 장소에서 나간 팔레트는 묻지 않습니다. 상자 단위 품목(GTIN 첫 자리 1~8)은 속에 든 품목이나 로트 번호가 대상과 같을 때만 묻고 `candidates`에 적습니다. 대상 상자의 속 품목이 낱개로 나가거나 쓰여도 묻고, 그 낱개를 `other`에 적습니다. | 포장 기록, 상자를 뜯은 기록 |
+| `CONTENTS_NOT_FOLLOWED` | 팔레트나 상자의 번호로 찾았는데, 그 안의 물건이 꺼내졌거나 따로 움직였습니다. 결과는 그 용기의 움직임만 셉니다. 모두 든 채로 있으면 `notices`에 나옵니다. | 속 물건 하나하나를 `trace`로 다시 찾기. 무엇이 들어 있었는지는 `blastRadius`가 보여 줍니다. |
 | `UNKNOWN_INPUT_CONTENTS` | 용기째 공정에 넣었는데 용기의 내용물을 모릅니다. 대상 물건이 들어 있을 수 없었다면 `notices`에 나옵니다. | 포장 기록, 투입 로트 |
 | `ORDER_AT_SAME_TIME_UNKNOWN` | 용기를 비우거나 쓴 시각이 채우거나 내보낸 시각과 똑같아 어느 것이 먼저인지 알 수 없습니다. | 실제 순서, 기록한 시계의 단위 |
 | `OLD_LOAD_MAY_REMAIN` | 나갔던 용기를 비운 기록 없이 다시 채워 보내거나 썼습니다. 전에 담은 물건(`ids`)도 들어 있는 것으로 셉니다. | 해체 기록 누락 |
@@ -69,8 +70,12 @@ node scripts/epcis.cjs trace --file kits/full/examples/epcis/r7.json --root http
 | `CLASS_MEMBERSHIP_NOT_SERIALIZED` | 나가거나 도착한 용기에 로트가 들어 있는데 수량을 적지 않았습니다. | 포장 기록의 수량 |
 | `SERIAL_WITHOUT_LOT` | 대상 로트와 같은 품목인데 로트를 적지 않은 일련번호가 나갔거나 도착했거나 쓰였습니다. 대상 로트의 제품일 수 있습니다. | 일련번호의 로트 |
 | `CLASS_ROOT_NOT_EXPANDED` | 품목 번호(GTIN)만으로 찾았습니다. 문서에 따로 있는 그 품목의 로트와 일련번호(`examples`)는 결과에 넣지 않았습니다. | 로트 번호나 일련번호로 다시 찾기 |
+| `PROCESS_WITHOUT_OUTPUT` | 대상 물건이 들어간 공정에 산출 기록이 없습니다. 무엇이 됐는지 문서로는 알 수 없습니다. 기준 시각에 아직 진행 중이던 공정이면 `notices`에 나옵니다. | 그 공정의 산출 기록 |
+| `PROCESS_WITHOUT_INPUT` | 공정에 산출 기록만 있고 투입 기록이 없습니다. 대상 물건이 들어갔을 수 있습니다. 그럴 수 없었다면 `notices`에 나옵니다. | 그 공정의 투입 기록 |
+| `ARRIVED_WITHOUT_LEAVING` | 대상 물건이 다른 장소에 도착했는데 나간 기록이 없습니다. `shipped`에 세지 않았으므로 실제로는 나간 것입니다. 전에 있던 장소를 모르거나 같은 장소이면 `notices`에 나옵니다. | 빠진 출하 기록 |
+| `ENDED_NOT_DESTROYED` | 번호를 없앤 기록(`decommissioning`)만 있고 물건을 폐기한 기록이 없는데, 같은 품목의 새 번호가 그 뒤에 나타났습니다(`candidates`). 라벨을 바꿔 붙인 물건일 수 있습니다. 새 번호가 없으면 `notices`에 나옵니다. | 새 라벨을 붙인 기록 |
 | `OUTPUT_AFTER_SCAN` | 제품이 만들어지기 전의 시각으로 스캔 기록이 있어 그 스캔을 세지 않았습니다. | 생산과 스캔의 시각 |
-| `LATE_TRANSFORMATION_INPUT` | 제품이 나가거나 도착한 뒤의 시각으로 원료 투입 기록이 있습니다. 대상 제품으로 셉니다. | 투입 시각 |
+| `LATE_TRANSFORMATION_INPUT` | 제품이 나가거나 도착한 뒤의 시각으로 원료 투입 기록이 있습니다. 공정을 늦게 적은 것으로 보고, 이미 나간 것도 대상 제품으로 셉니다. 그 사이에 나가거나 도착한 스캔이 없으면 `notices`에 나옵니다. | 투입 시각, 제품이 돌아온 기록 |
 | `UNMATCHED_DELETE`, `UNMATCHED_DELETE_ALL` | 넣은 기록이 없는 물건을 용기에서 꺼냈거나, 무엇이 들었는지 모르는 용기를 비웠습니다. 앞서 나간 용기에 그 물건이 들어 있었을 수 있습니다. | 빠진 포장 기록 |
 | `UNSUPPORTED_SHIPMENT_OBSERVATION` | 출하나 도착 단계가 생산 기록이나 주문에서 뺀 기록에 적혀 있어 세지 않았습니다. | 실제로 나가거나 도착했는지 |
 | `UNRESOLVED_EPC_SCHEME` | 읽지 못한 번호가 대상의 다른 표기일 수 있습니다. 결과에 영향을 주지 않으면 `notices`에 나옵니다. | 번호의 자릿수와 표기 |
@@ -84,7 +89,10 @@ node scripts/epcis.cjs trace --file kits/full/examples/epcis/r7.json --root http
 | `reason` | 무슨 일인가 |
 |---|---|
 | `LEFT_BY_OTHER_STEP` | 출하가 아닌 방법으로 나갔습니다. 매장에서 팔았거나(`retail_selling`), 소비자에게 내어 줬거나(`dispensing`), 매장 출입구를 지났거나(`entering_exiting`), 수거해 갔습니다(`collecting`). `shipped`에는 세지 않으므로 **이미 나간 것으로 따로 챙기세요.** |
-| `NOT_SEEN_LEAVING` | 만들었지만 나간 기록이 없습니다. `notLeft`와 같은 대상입니다. 수량으로 적은 로트는 매장에서 일부만 팔았으면 여기에도 남습니다. |
+| `NOT_SEEN_LEAVING` | 만들었지만 나간 기록이 없습니다. `notLeft`와 같은 대상입니다. 로트의 일부만 나갔으면 그 로트도 들어가며, 남은 수량은 `lots`의 `notLeft`에 있습니다. |
+| `CAME_BACK` | 나갔던 물건이 돌아왔고 다시 나간 기록이 없습니다. `shipped`에는 그대로 셉니다. **지금은 돌아온 곳에 있으므로 고객에게 찾기 전에 창고부터 보세요.** |
+| `EARLIER_THAN_REWORK` | 대상 원료가 수리나 재작업에서 들어간 제품입니다. 그 전에 나갔거나 쓰인 것(`eventID`)은 그때 대상 원료가 없었으므로 세지 않았습니다. 재작업 시각이 틀렸다면 이 기록도 대상입니다. |
+| `NOT_SEEN_USED` | 찾은 원료 로트가 문서에 나오지만, 쓴 기록도 나간 기록도 없습니다. 아직 재고이거나 투입 기록이 빠졌습니다. |
 | `ROOT_ITSELF_MOVED` | 찾은 대상 자신이 출하되거나 도착했고, `countedIn`에 적힌 숫자에 들어 있습니다. 예를 들어 원료 로트를 찾았을 때 그 원료를 납품받은 기록이 있으면, 완제품이 하나도 안 나갔어도 `shippedLots`는 1입니다. `lots`에서는 `isRoot: true`로 표시합니다. |
 
 `notices`의 `LOT_COUNTED_AT_EACH_SCAN`은 `lots`의 수량이 스캔할 때마다 더해졌다는 뜻입니다. 물류센터에서 받아 다시 포장해 보낸 100개는 나간 수량이 200개로 나옵니다. `arrivals`가 `true`이면 도착한 수량이 그렇습니다.
@@ -98,7 +106,6 @@ node scripts/epcis.cjs trace --file kits/full/examples/epcis/r7.json --root http
 | `MOVEMENT_ON_OTHER_EVENT` | 출하나 도착이 보통의 스캔(`ObjectEvent`, `OBSERVE`)이 아닌 기록에 적혀 있습니다. 출하나 도착으로 셌습니다. |
 | `LOT_NAMED_WITH_ITS_CONTAINER` | 용기와 그 안의 로트 수량을 한 기록에 함께 적었습니다. 한 번만 셌습니다. |
 | `LOT_AMOUNT_NOT_STATED` | 출하나 도착 기록에 로트는 있는데 수량이 없습니다. |
-| `ARRIVED_WITHOUT_LEAVING` | 도착했지만 나간 기록이 없습니다. |
 
 경고 없이 지나가는 경우도 있습니다. 로트를 수량으로만 적었다면 상차 8개와 출하 8개를 같은 물건으로 봅니다. 상차한 8개가 기록 없이 나가고 다른 8개가 나중에 출하됐어도 문서에는 똑같이 적히므로 구별할 수 없습니다.
 
@@ -107,7 +114,9 @@ node scripts/epcis.cjs trace --file kits/full/examples/epcis/r7.json --root http
 | `reason` | 무슨 일인가 | 확인할 것 |
 |---|---|---|
 | `ROOT_NOT_OBSERVED` | 찾는 번호가 문서에 없습니다. 비슷한 번호를 세 개까지 보여 줍니다. | 번호의 철자, 빠진 파일 |
-| `NO_KNOWN_CONTENTS` | 대상이거나 영향받은 용기에 무엇이 들었는지 기록이 없습니다. 영향받은 품목이 들었을 상자를 수량으로만 적은 것도 해당하며, 그 품목은 `candidates`에 나옵니다. | 포장 기록 |
+| `NO_KNOWN_CONTENTS` | 대상이거나 영향받은 용기에 무엇이 들었는지 기록이 없습니다. 영향받은 품목이 들었을 상자를 수량으로만 적은 것도 해당하며, 그 품목은 `candidates`에 나옵니다. 영향받은 상자의 속 품목이 낱개로 쓰이거나 나갔으면 그 낱개를 `other`에 적습니다. | 포장 기록, 상자를 뜯은 기록 |
+| `PROCESS_WITHOUT_OUTPUT` | 영향받은 물건이 들어간 공정에 산출 기록이 없습니다. 거기서 만든 것이 목록에 빠져 있습니다. | 그 공정의 산출 기록 |
+| `PROCESS_WITHOUT_INPUT` | 공정에 투입 기록이 없어 무엇으로 만들었는지 모릅니다. 영향받은 물건이 들어갔을 수 있습니다. | 그 공정의 투입 기록 |
 | `UNKNOWN_INPUT_CONTENTS` | 용기째 공정에 넣었는데 내용물을 모릅니다. 영향받은 물건이 함께 들어갔을 수 있습니다. | 포장 기록, 투입 로트 |
 | `CONTENTS_USED_TWICE` | 채운 기록 없이 용기를 다시 써서, 일련번호 하나가 두 번 투입된 것으로 나옵니다. | 두 번째 투입 전의 포장 기록 |
 | `ORDER_AT_SAME_TIME_UNKNOWN` | 용기를 비우거나 쓴 시각과 채운 시각이 똑같아 어느 것이 먼저인지 알 수 없습니다. | 실제 순서, 기록한 시계의 단위 |
@@ -117,7 +126,7 @@ node scripts/epcis.cjs trace --file kits/full/examples/epcis/r7.json --root http
 | `UNREADABLE_IDENTIFIER` | 대상과 이어진 번호가 GS1 번호처럼 보이지만 읽을 수 없습니다. | 자릿수, 검증 숫자 |
 | `TRUNCATED` | `--budget`에서 잘렸습니다. 몇 개가 빠졌는지와 필요한 값이 함께 나옵니다. | 안내에 나온 값으로 다시 실행 |
 
-회수 범위의 `notices`에는 `detail`에 설명이 함께 나옵니다. `--exclude`로 뺀 번호가 하나도 없으면 `EXCLUDE_MATCHED_NOTHING`, 대상이 문서에 있지만 다른 것과 이어지지 않으면 `NOTHING_LINKED`입니다.
+회수 범위의 `notices`에는 `detail`에 설명이 함께 나옵니다. `--exclude`로 뺀 번호가 하나도 없으면 `EXCLUDE_MATCHED_NOTHING`, 대상이 문서에 있지만 다른 것과 이어지지 않으면 `NOTHING_LINKED`입니다. `LATE_TRANSFORMATION_INPUT`은 늦게 적은 것으로 본 공정이고, 그 제품으로 전에 만든 것까지 목록에 넣었습니다. `EARLIER_THAN_REWORK`은 반대로 재작업 전에 쓰인 것이라 목록에서 뺐습니다.
 
 ### 그 밖의 명령
 

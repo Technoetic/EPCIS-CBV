@@ -15,7 +15,9 @@ Below, `epcis` stands for `node "${CLAUDE_PLUGIN_ROOT}/scripts/epcis.cjs"`: put 
 2. **`reviewRequired`.** `true` means the answer may be wrong or incomplete. `alerts` holds the reasons, `notices` holds normal facts. Add `--fail-on-review` to `trace`, `statusBasis`, `blastRadius`, `weightedBlastRadius` or `judgmentProfile` to get exit 2 in automation; other commands refuse it.
 3. **`observed`.** `false` means the requested identifier is not in the documents: check spelling and missing files.
 
-In a trace, read two notices before you name what left and what is still here: `LEFT_BY_OTHER_STEP` lists goods that were sold in a shop, dispensed or collected, so report them as gone although `shipped` does not count them. `ROOT_ITSELF_MOVED` means that the lot you asked about is in the counts named in `countedIn`; do not report it as a finished lot. `notLeft` is what has no record of leaving.
+In a trace, read three notices before you name what left and what is still here: `LEFT_BY_OTHER_STEP` lists goods that were sold in a shop, dispensed or collected, so report them as gone although `shipped` does not count them. `CAME_BACK` lists goods that `shipped` counts but that returned and are at the place of that event now. `ROOT_ITSELF_MOVED` means that the lot you asked about is in the counts named in `countedIn`; do not report it as a finished lot. `notLeft` is what has no record of leaving; `lots[].notLeft` is the amount of each lot, or `null` when the documents do not say.
+
+Asked about a pallet, crate or case, a trace follows the container. With `CONTENTS_NOT_FOLLOWED` in `alerts`, list what was inside with `blastRadius` and trace each of those.
 
 Do not conclude:
 
