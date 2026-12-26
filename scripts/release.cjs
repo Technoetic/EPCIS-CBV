@@ -92,7 +92,7 @@ async function inspect(call, release, commit) {
     'See docs/releasing.md before touching the tag.');
 }
 
-async function requireChecks(call, commit, { wait = 40 * 60000, pause = 15000, log = console.log } = {}) {
+async function requireChecks(call, commit, { wait = 60 * 60000, pause = 15000, log = console.log } = {}) {
   for (const end = Date.now() + wait; ; await sleep(pause)) {
     const { workflow_runs: runs } = await call('GET',
       `/actions/workflows/verify.yml/runs?head_sha=${commit}&event=push&branch=main&per_page=100`);
@@ -135,21 +135,26 @@ async function compareDraft(call, id, release, commit, assets) {
   if (wrong.length) throw new Error('The draft differs from what was sent: ' + wrong.join(', '));
 }
 
-async function publish(call, release, commit, assets, { log = console.log, ...checks } = {}) {
+// Drafts are visible only to people with write access. A draft that a person made is never touched.
+async function findDrafts(call, release) {
+  const found = [];
+  for (let page = 1; ; page++) {
+    const list = await call('GET', `/releases?per_page=100&page=${page}`);
+    found.push(...list.filter(r => r.draft && r.tag_name === release.tag));
+    if (list.length < 100) break;
+  }
+  if (found.some(r => r.author?.login !== BOT.name)) throw new Error(`Someone else's draft uses ${release.tag}. Publish or delete it first.`);
+  return found;
+}
+
+// First half: the files are in a draft. The workflow then signs the provenance of the same files.
+async function makeDraft(call, release, commit, assets, { log = console.log, ...checks } = {}) {
   if (await inspect(call, release, commit) === 'published') return log(`${release.tag} is already published. Nothing changed.`);
   await requireChecks(call, commit, { log, ...checks });
   await requireCurrent(call, release, commit);
 
-  // Start clean: remove what an earlier run of this workflow left, and stop at anything a person made.
-  // Drafts are visible only to people with write access.
-  const left = [];
-  for (let page = 1; ; page++) {
-    const list = await call('GET', `/releases?per_page=100&page=${page}`);
-    left.push(...list.filter(r => r.draft && r.tag_name === release.tag));
-    if (list.length < 100) break;
-  }
-  if (left.some(r => r.author?.login !== BOT.name)) throw new Error(`Someone else's draft uses ${release.tag}. Publish or delete it first.`);
-  for (const { id } of left) {
+  // Start clean: remove what an earlier run of this workflow left.
+  for (const { id } of await findDrafts(call, release)) {
     const now = await call('GET', `/releases/${id}`, { allow404: true });
     if (now && !now.draft) throw new Error(`${release.tag} was published by hand during this run`);
     await call('DELETE', `/releases/${id}`, { allow404: true });
@@ -168,6 +173,21 @@ async function publish(call, release, commit, assets, { log = console.log, ...ch
   }
   await compareDraft(call, draft.id, release, commit, assets);
   log(`Draft ${draft.id} matches the notes and all ${assets.length} files`);
+}
+
+// Second half: nothing becomes public unless attested() accepts the files. The release is complete before it
+// is published and never changed afterwards, so it can be immutable.
+async function publishDraft(call, release, commit, assets, attested, { log = console.log } = {}) {
+  const state = await inspect(call, release, commit);
+  if (state === 'published') return log(`${release.tag} is already published. Nothing changed.`);
+  const [draft, ...more] = await findDrafts(call, release);
+  if (state !== 'absent' || !draft || more.length) {
+    throw new Error(`Expected one draft and no tag for ${release.tag}. Re-run this job from the start.`);
+  }
+  await attested();
+  log(`The provenance of all ${assets.length} files is signed and verified`);
+  await requireCurrent(call, release, commit);
+  await compareDraft(call, draft.id, release, commit, assets);
 
   // The tag object is not visible until a ref points at it.
   const { sha } = await call('POST', '/git/tags', { json: { tag: release.tag, message: `${release.title}\n`,
@@ -203,6 +223,41 @@ async function undo(call, release, id, sha, placed, log) {
   return false;
 }
 
+// The command that docs/releasing.md gives to users, on the files that were uploaded. A new attestation can take
+// a moment to be found, so it is tried a few times.
+async function requireAttestations(dir, version, commit, repo, { run = execFileSync, tries = 5, pause = 10000 } = {}) {
+  for (const name of assetNames(version)) {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        run('gh', ['attestation', 'verify', path.join(dir, name), '--repo', repo,
+          '--signer-workflow', `${repo}/.github/workflows/release.yml`, '--source-digest', commit],
+        { stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf8', timeout: 120000 });
+        break;
+      } catch (error) {
+        if (attempt >= tries) {
+          throw new Error(`No valid provenance for ${name}, so nothing is published: ${String(error.stderr || error.message).trim()}`);
+        }
+      }
+      await sleep(pause * attempt);
+    }
+  }
+}
+
+// A pull request has no permission to sign, so all it can show is that publishing cannot skip the signature.
+function signingStep(text = fs.readFileSync(path.join(ROOT, '.github/workflows/release.yml'), 'utf8')) {
+  const job = text.replace(/\r\n/g, '\n').split('\n  publish:\n')[1] || '';
+  const steps = job.split('\n      - ').slice(1);
+  const at = pattern => steps.findIndex(step => pattern.test(step));
+  const sign = at(/^uses: actions\/attest-build-provenance@[0-9a-f]{40} |\n        uses: actions\/attest-build-provenance@[0-9a-f]{40} /);
+  const order = [at(/release\.cjs build "\$RUNNER_TEMP\/release"/), at(/release\.cjs draft "\$RUNNER_TEMP\/release"/), sign,
+    at(/release\.cjs publish "\$RUNNER_TEMP\/release"/)];
+  const ok = order.every((n, i) => n > (i ? order[i - 1] : -1)) && !/continue-on-error|\n        if:/.test(job) &&
+    /subject-path: \$\{\{ runner\.temp \}\}\/release\/\*\n/.test(steps[sign]) &&
+    ['id-token', 'attestations'].every(name => job.includes(`\n      ${name}: write`));
+  if (!ok) throw new Error('release.yml must build, draft, sign the provenance of every file and publish, in that order');
+  return /attest-build-provenance@[0-9a-f]{40} # v[\d.]+/.exec(steps[sign])[0];
+}
+
 async function compareBaseline(call, tag) {
   const { version } = describe(tag.slice(1));
   const { assets } = await call('GET', `/releases/tags/${tag}`);
@@ -220,6 +275,7 @@ async function compareBaseline(call, tag) {
     return { rows, same: rows.every(r => r.same) && assets.length === rows.length };
   } finally {
     git(['worktree', 'remove', '--force', tree]);
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 }
 
@@ -254,22 +310,33 @@ async function main([command, value], env = process.env, fetch = globalThis.fetc
   } else if (command === 'build') {
     build(ROOT, readRelease().version, path.resolve(value));
     process.stdout.write(fs.readFileSync(path.join(value, 'SHA256SUMS'), 'utf8'));
-  } else if (command === 'publish') {
+  } else if (command === 'draft' || command === 'publish') {
     requireCheckout();
     const release = readRelease();
-    await publish(call, release, commit, readAssets(value, release.version), { log: report });
+    const assets = readAssets(value, release.version);
+    if (command === 'draft') await makeDraft(call, release, commit, assets, { log: report });
+    else {
+      await publishDraft(call, release, commit, assets,
+        () => requireAttestations(path.resolve(value), release.version, commit, env.GITHUB_REPOSITORY), { log: report });
+    }
   } else if (command === 'trial') {
     const { version } = readRelease();
-    const out = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'epcis-trial-')), 'out');
-    build(ROOT, version, out);
-    report(await forecast(call, version, env.GITHUB_BASE_REF));
-    report('\nTrial build of this change:\n\n```\n' + fs.readFileSync(path.join(out, 'SHA256SUMS'), 'utf8') + '```\n');
+    const signing = signingStep();
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'epcis-trial-'));
+    try {
+      build(ROOT, version, path.join(dir, 'out'));
+      report(await forecast(call, version, env.GITHUB_BASE_REF));
+      report('\nTrial build of this change:\n\n```\n' + fs.readFileSync(path.join(dir, 'out', 'SHA256SUMS'), 'utf8') + '```\n');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+    report(`Before publishing, \`${signing}\` signs the provenance of these files. This trial can only read, so nothing was signed here.\n`);
     const { rows, same } = await compareBaseline(call, value);
     report(`Rebuilt from tag ${value} and compared with the published files:\n\n| File | Built here | Published | Same |\n|---|---|---|---|`);
     report(rows.map(r => `| ${r.name} | \`${r.built}\` | \`${r.published}\` | ${r.same ? 'yes' : '**no**'} |`).join('\n'));
     if (!same) throw new Error(`The build no longer reproduces ${value}`);
   } else {
-    throw new Error('Usage: release.cjs check | build <dir> | publish <dir> | trial <tag>');
+    throw new Error('Usage: release.cjs check | build <dir> | draft <dir> | publish <dir> | trial <tag>');
   }
 }
 
@@ -281,4 +348,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { describe, readRelease, assetNames, github, inspect, requireChecks, requireCurrent, publish, forecast, main, BOT };
+module.exports = { describe, readRelease, assetNames, github, inspect, requireChecks, requireCurrent, makeDraft, publishDraft, requireAttestations, signingStep, forecast, main, BOT };
