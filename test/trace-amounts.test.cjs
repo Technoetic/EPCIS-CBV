@@ -159,6 +159,42 @@ test('one amount on two kinds of record may be counted twice', () => {
   ]);
 });
 
+test('a void takes back one record, and a second one of the same goods is asked about', () => {
+  const amount = q(PART, 100), load = pack(2, P, amount), gate = scan(3, 'departing', P), off = (hour, ...what) => scan(hour, 'void_shipping', ...what), ask = ['REVIEW_VOID_SHIPPING'];
+  const units = make(1, [kg(RAW)], UNITS), inside = pack(2, P, ...UNITS);
+  table([
+    ['at two steps', [parts, ship(3, amount), scan(3.5, 'departing', amount), off(4, amount)], ask],
+    ['the amount, then its pallet; the amount is void', [parts, load, ship(2.5, amount), gate, off(4, amount)], ask],
+    ['the amount, then its pallet; the pallet is void', [parts, load, ship(2.5, amount), gate, off(4, P)], ask],
+    ['a part of it is void', [parts, load, ship(2.5, amount), gate, off(4, q(PART, 30))], ask],
+    ['an order and two scans; one scan is void', [parts, order(3, {}, amount), ship(3.1, q(PART, 40)), ship(3.2, q(PART, 60)), off(4, q(PART, 40))], ask],
+    ['a crate, then its pallet; the crate is void', [parts, pack(2, C, amount), pack(2.1, P, C), ship(3, C), scan(3.5, 'departing', P), off(4, C)], ask],
+    ['a serial, then its pallet; the serial is void', [units, inside, ship(2.5, UNITS[0]), gate, off(4, UNITS[0])], ask],
+    // Two voids take back both records, and what comes after a void is new.
+    ['a void for each step', [parts, ship(3, amount), scan(3.5, 'departing', amount), off(4, amount), off(4.1, amount)], []],
+    ['void, then the next step', [parts, ship(3, amount), off(3.5, amount), scan(4, 'departing', amount)], []],
+    ['two equal shipments of one kind', [parts, ship(3, amount), ship(5, amount), off(6, amount)], []],
+    ['came back in between', [parts, ship(3, amount), scan(4, 'receiving', amount), scan(5, 'departing', amount), off(6, amount)], []],
+    ['its pallet had arrived', [parts, pack(2, C, amount), pack(2.1, P, C), ship(3, P), scan(4, 'receiving', P), ship(5, C), off(6, C)], []],
+    ['another amount', [parts, load, gate, ship(3.2, q(PART, 70)), off(4, q(PART, 70))], []],
+    ['loaded, shipped, void', [parts, scan(2, 'loading', amount), ship(3, amount), off(4, amount)], []],
+  ]);
+});
+
+test('what is still in one container has not left or been used in another', () => {
+  const amount = q(PART, 100), own = 'https://example.com/steps/gate', loads = [parts, pack(2, P, amount), pack(2, P2, amount)];
+  table([
+    ['loaded, and another one leaves', [...loads, scan(3, 'loading', P), ship(4, P2)], ['PREPARED_NOT_SHIPPED']],
+    ['in transport, and another one leaves', [...loads, scan(3, 'transporting', P), ship(4, P2)], ['POSSIBLE_SHIPMENT']],
+    ['another one has left, then in transport', [...loads, ship(3, P2), scan(4, 'transporting', P)], ['POSSIBLE_SHIPMENT']],
+    ['at a step of the plant, and another one is used', [...loads, scan(3, own, P), make(4, [P2], [NEXT]), ship(9, NEXT)], ['UNKNOWN_BUSINESS_STEP']],
+    ['loaded and emptied, and the goods leave in another one', [parts, pack(2, P, amount), scan(3, 'loading', P), unpack(3.5, P), pack(4, P2, amount), ship(5, P2)], []],
+    ['loaded, and it leaves by amount', [parts, pack(2, P, amount), scan(3, 'loading', P), ship(4, amount)], []],
+    ['loaded by amount, and it leaves in a pallet', [parts, scan(2, 'loading', amount), pack(3, P, amount), ship(4, P)], []],
+    ['at a step of the plant, and then used', [parts, pack(2, P, amount), scan(3, own, P), make(4, [P], [NEXT]), ship(9, NEXT)], []],
+  ]);
+});
+
 test('a lot that moves thousands of times is read in seconds', () => {
   const events = [make(1, [kg(RAW)], [q(PART, 1e6)])];
   for (let i = 0; i < 1200; i++) for (const [j, step] of ['departing', 'receiving', 'shipping', 'receiving'].entries()) events.push(scan(2 + (4 * i + j) / 600, step, q(PART, 100)));

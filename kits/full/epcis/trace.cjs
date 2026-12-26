@@ -457,7 +457,7 @@ function trace(h, root, at, options = {}) {
   const steps = new Map(), foreign = new Map(), prepared = [], stepless = [], hints = [], others = [], withdrawn = [], passing = new Map();
   const touched = view => view.affected.length > 0 || view.lots.length > 0;
   let openSince, firstSeen = null, accounts = null, sites = null, resting = null; // see hides()
-  const unsure = [], odd = [], taken = new Set(reading.memberships.filter(m => m.to !== null && !usedLoads.has(m)).map(m => m.to));
+  const unsure = [], odd = [], undone = [], taken = new Set(reading.memberships.filter(m => m.to !== null && !usedLoads.has(m)).map(m => m.to));
   const idsOf = view => [...view.affected, ...view.lots.map(q => q.epcClass)];
 
   function scanOf(s) {
@@ -516,7 +516,7 @@ function trace(h, root, at, options = {}) {
       if (matters) alerts.push({ eventID: ev.eventID, reason: 'REVIEW_VOID_SHIPPING', ids: names.slice(0, EXAMPLES) });
       return;
     }
-    const was = scanOf(prior).scan, whole = !rest.items.length && !rest.amounts.length;
+    const was = scanOf(prior).scan, whole = !rest.items.length && !rest.amounts.length, { lots, loadOf } = prior.view;
     Object.assign(prior, rest, { view: look(rest.items, rest.amounts, prior.time) });
     prior.voidedBy.push(ev.eventID);
     for (const id of names) if (!rest.amounts.some(q => q.key === id)) outward.set(id, outward.get(id).filter(s => s !== prior));
@@ -525,6 +525,8 @@ function trace(h, root, at, options = {}) {
     if (whole) less.push(...was.lots.filter(q => q.inferred));
     else less.push(...was.lots.filter(q => q.inferred && names.includes(q.container)));
     if (!cancelled.length && !less.length) return;
+    undone.push({ eventID: ev.eventID, time, prior, cancelled, lines: lots.filter(q => whole || names.includes(q.inferred ? q.container : q.epcClass))
+      .map(q => ({ id: q.epcClass, quantity: q.quantity ?? null, uom: q.uom ?? null, scan: prior, load: loadOf.get(q) ?? null })) });
     voided.push({ eventID: ev.eventID, prior: was, cancelled, ...(less.length ? { cancelledLots: less } : {}), ...(whole ? {} : { partial: true }) });
     for (const id of [...cancelled, ...less.map(q => q.epcClass)]) voidedAt.set(id, time);
   }
@@ -717,6 +719,22 @@ function trace(h, root, at, options = {}) {
   const shippedLots = new Set(amountsOf.shipped.keys()), receivedLots = new Set(amountsOf.received.keys());
   const left = id => shipped.has(id) || shippedLots.has(id);
 
+  // A void takes back one record. The same goods may stand in a second one that
+  // was there before the void: at another step, by amount and in a container, or
+  // on an order and at the dock. Nobody can say whether the void means that too.
+  for (const { eventID, time, prior, cancelled, lines } of undone) {
+    // Another departure, and no arrival between the two.
+    const again = seen => seen.some(x => x.leaving && x.time < time && !seen.some(y => !y.leaving && (y.time > x.time) !== (y.time > prior.time)));
+    const twin = x => {
+      const all = (flow.get(x.id) || []).filter(q => q.scan.time < time);
+      if (x.load && again(all.filter(q => q.load === x.load).map(q => q.scan))) return true;
+      const still = (amountsOf.shipped.get(x.id) || []).filter(q => q.scan !== prior && q.scan.time < time);
+      return sameTwice([...still, x], all.filter(q => !q.scan.leaving), x) !== null;
+    };
+    const ids = new Set([...cancelled.filter(id => again(trail.get(id) || [])), ...lines.filter(twin).map(x => x.id)]);
+    if (ids.size) alerts.push({ eventID, reason: 'REVIEW_VOID_SHIPPING', ids: [...ids].slice(0, EXAMPLES) });
+  }
+
   // Two events at one instant, and the answer depends on which came first.
   for (const s of unsure) {
     if (voided.some(v => v.prior.eventID === s.eventID && !v.partial)) continue;
@@ -877,24 +895,31 @@ function trace(h, root, at, options = {}) {
   // Two records of one amount: another step, another type of event, or the load
   // of a container. One line of an order may stand for several scans of the dock
   // right before or after it. What came back in between can go again. Amounts
-  // are compared to six decimals.
-  function sameTwice(list, between) {
+  // are compared to six decimals. With `only`, a pair has to include that record.
+  function sameTwice(list, between, only = null) {
     const groups = new Map(), at = q => q.scan.time, inTime = (x, y) => (x < y ? -1 : x > y ? 1 : 0);
     for (const q of list) if (q.quantity !== null) push(groups, JSON.stringify([q.uom, q.load ? 'load' : q.scan.kind, q.load ? null : q.scan.ev.type]), q);
     const rows = [...groups.values()].map(all => all.sort((x, y) => inTime(at(x), at(y)))), stops = between.map(at).sort(inTime);
     for (const row of rows) {
-      const times = row.map(at), sizes = row.map(q => Math.round(q.quantity * 1e6));
+      const times = row.map(at), sizes = row.map(q => Math.round(q.quantity * 1e6)), its = only ? row.indexOf(only) : -1;
       for (const single of rows) {
         if (single === row || single[0].uom !== row[0].uom) continue;
-        for (const q of single) {
+        for (const q of only && its < 0 ? single.filter(x => x === only) : single) {
           // Only as far as the last arrival before it and the next one after it.
           const before = placeOf(stops, at(q), true), after = placeOf(stops, at(q)), size = Math.round(q.quantity * 1e6);
-          const first = before ? placeOf(times, stops[before - 1], true) : 0, end = after < stops.length ? placeOf(times, stops[after]) : row.length;
-          for (let i = first, j = first, sum = 0; j < end; j++) {
+          let first = before ? placeOf(times, stops[before - 1], true) : 0;
+          const end = after < stops.length ? placeOf(times, stops[after]) : row.length;
+          if (its >= 0) {
+            if (its < first || its >= end) continue;
+            let from = its;
+            for (let sum = sizes[its]; from > first && sum + sizes[from - 1] <= size;) sum += sizes[--from];
+            first = from;
+          }
+          for (let i = first, j = first, sum = 0; j < end && (its < 0 || i <= its); j++) {
             sum += sizes[j];
             while (i <= j && sum > size) sum -= sizes[i++];
             if (i > j) sum = 0;
-            if (sum === size && i <= j && (i === j || lineOf(q, row, i, j))) return at(row[j]) > at(q) ? row[j] : q;
+            if (sum === size && i <= j && (its < 0 || (i <= its && j >= its)) && (i === j || lineOf(q, row, i, j))) return at(row[j]) > at(q) ? row[j] : q;
           }
         }
       }
@@ -1201,7 +1226,9 @@ function trace(h, root, at, options = {}) {
   // A serial is one thing: it left or it did not. An amount of a lot is
   // answered by the departure of that same load. Without a container, loading
   // is answered by a later departure of exactly that much, a sign of transport
-  // by an earlier one, and a scan that gives no step by nothing.
+  // by an earlier one, and a scan that gives no step by nothing. A load that is
+  // still in its container has not left, or been used, in another one.
+  const apart = (load, other, at) => load && other && load !== other && (load.to === null || load.to > at);
   const departures = [...scans.filter(s => s.leaving), ...withdrawn].sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0))
     .flatMap(({ time, first, view }) => first.lots.map(q => ({ id: q.epcClass, time, stands: view === first, quantity: q.quantity ?? null, uom: q.uom ?? null, load: first.loadOf.get(q) })));
   function unanswered(list, what) {
@@ -1217,7 +1244,7 @@ function trace(h, root, at, options = {}) {
       if (lot.load && all.some(d => d.load === lot.load)) continue;
       // An amount that nobody stated, in a container, only leaves with it.
       if (what === 'no step' || (lot.load && lot.quantity === null)) { out.set(id, x); continue; }
-      const free = all.filter(d => !used.has(d) && (lot.quantity === null || (d.quantity !== null && d.uom === lot.uom)));
+      const free = all.filter(d => !used.has(d) && !apart(lot.load, d.load, d.time) && (lot.quantity === null || (d.quantity !== null && d.uom === lot.uom)));
       const exact = free.find(d => lot.quantity === null || d.quantity === lot.quantity);
       if (exact) { used.add(exact); continue; }
       let n = 0, sum = 0;
@@ -1248,7 +1275,7 @@ function trace(h, root, at, options = {}) {
   const finished = merge(alerts);
   // A step outside the standard may mean that goods left. That is a question
   // only about goods of which the documents do not say what became of them.
-  const usedLater = x => x.lot && x.lot.quantity !== null && (uses.get(x.id) || []).some(u => u.time >= x.time && u.quantity === x.lot.quantity && u.uom === x.lot.uom);
+  const usedLater = x => x.lot && x.lot.quantity !== null && (uses.get(x.id) || []).some(u => u.time >= x.time && u.quantity === x.lot.quantity && u.uom === x.lot.uom && !apart(x.lot.load, u.membership, u.time));
   for (const [bizStep, eventIDs] of foreign) {
     const marks = odd.filter(x => x.bizStep === bizStep && !usedLater(x));
     const ids = new Set(unanswered(marks, 'no step').map(x => x.id).filter(remains));
