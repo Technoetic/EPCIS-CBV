@@ -363,11 +363,36 @@ function readHashPath(value, name, code, fail) {
   return buffers;
 }
 
+const TREE_HEAD_FIELDS = 'signature, validity, signer, keyOwner and authenticated describe the signed tree head of the log. A signature or period of validity that the entry itself carries was not checked.';
+
+const checkerOf = part => {
+  if ([].concat(part.type).some(x => ['DigitalTraceabilityEvent', 'VerifiableCredential'].includes(x))) return 'dte verify --file';
+  if (String(part.schema).startsWith('epcis/validation-receipt/')) return 'contracts verifyReceipt --receipt';
+  if (String(part.schema).startsWith('epcis/judgment/')) return 'contracts judgmentStaleness --judgment';
+  return 'contracts verifyArtifact --file';
+};
+
+// A log takes any file, also a forged or an expired one. So an entry that makes
+// claims of its own gets a note that they are another question. The receipt
+// inside the output of validationReceipt counts too.
+function entryClaims(artifact, options) {
+  for (const part of [artifact, artifact?.receipt]) {
+    if (part === null || typeof part !== 'object' || Array.isArray(part)) continue;
+    const { signature, validity } = assessTrust(part, options.at === undefined ? {} : { at: options.at });
+    if (signature === 'absent' && validity.status === 'not-stated') continue;
+    const claims = [signature === 'absent' ? null : 'a signature', validity.status === 'not-stated' ? null : `a period of validity (${validity.status})`].filter(Boolean);
+    return [entryOf('ENTRY_NOT_CHECKED', `the entry itself carries ${claims.join(' and ')}. This answer is about the log, which also takes forged and expired files; check the entry with ${checkerOf(part)}`,
+      { command: checkerOf(part) })];
+  }
+  return [];
+}
+
 /**
  * Two questions. inclusion: is this artifact in the tree that has this root?
  * trusted: does the root come from somewhere the caller trusts, either a tree
  * head that verifies with the caller's key, or a root the caller supplies?
  * Anybody can build a tree around a made-up entry, so valid needs both.
+ * authenticated and the fields around it are about the signed tree head.
  *
  * options: rootHash and treeSize from an independent source; verifyKey,
  * keyOwner and at as explained at assessTrust in signing.cjs.
@@ -392,6 +417,7 @@ function verifyTransparencyReceipt(artifact, receipt, options = {}) {
       valid, inclusion, trusted, anchors,
       authenticated: valid && trust.authenticated,
       reviewRequired: allAlerts.length > 0,
+      signatureOf: 'tree-head',
       signature: trust.signature, validity: trust.validity, signer: trust.signer, keyOwner: trust.keyOwner,
       leafIndex: receipt?.leafIndex ?? null,
       treeSize: receipt?.treeSize ?? null,
@@ -399,9 +425,10 @@ function verifyTransparencyReceipt(artifact, receipt, options = {}) {
       recordedAt: receipt?.schema === RECEIPT_V2 ? text(receipt.recordedAt) : null,
       treeHeadTimestamp: text(head?.timestamp),
       errors, alerts: allAlerts, notices,
-      limits: limitsOf(receipt?.schema),
+      limits: [...limitsOf(receipt?.schema), TREE_HEAD_FIELDS],
     };
   };
+  notices.push(...entryClaims(artifact, options));
   if (!readable) {
     fail('INVALID_RECEIPT', 'expected an ' + RECEIPT_V2 + ' or ' + RECEIPT_V1 + ' object');
     return done(false, false, []);
@@ -462,7 +489,12 @@ function verifyTransparencyReceipt(artifact, receipt, options = {}) {
     errors.push(...trust.errors.filter(e => trust.signature !== 'invalid' || !trust.verification.errors.includes(e)));
     if (trust.signature === 'verified' && errors.length === before) anchors.push('signed-tree-head');
   }
-  if (head !== undefined) { alerts.push(...trust.alerts); notices.push(...trust.notices); }
+  if (head !== undefined) {
+    // These speak of "the file", which here is the tree head and not the entry.
+    const about = x => ({ ...x, about: 'tree-head' });
+    alerts.push(...trust.alerts.map(about));
+    notices.push(...trust.notices.map(about));
+  }
   const trusted = anchors.length > 0 && errors.length === before;
   if (inclusion && !anchors.length && errors.length === before) {
     fail('UNANCHORED_ROOT', 'the entry is in the tree of this receipt, but nothing says that the tree is the log you trust; ' +

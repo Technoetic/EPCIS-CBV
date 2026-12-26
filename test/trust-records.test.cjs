@@ -113,6 +113,34 @@ test('signing a log that has no signed head needs a look, and a normal log stays
   assert.equal(transparencyReceipt(written([{ n: 'one' }]), 0).treeSize, 1);
 });
 
+test('authenticated is about the tree head, and an entry with claims of its own says so', () => {
+  const ask = (entry, more = {}) => {
+    const log = createTransparencyLog([entry], { timestamp: TIME, ...signer });
+    return verifyTransparencyReceipt(entry, transparencyReceipt(log, 0), { ...mine, ...more });
+  };
+  const credential = { type: ['DigitalTraceabilityEvent', 'VerifiableCredential'], issuer: OPERATOR, validUntil: '2026-02-01T00:00:00Z' };
+  const forged = { ...signDataIntegrity(credential, { privateKey: other.privateKeyPem, verificationMethod: OPERATOR + '#key-1', created: TIME }) };
+  const receipt = signDataIntegrity({ schema: 'epcis/validation-receipt/1.1' }, { privateKey: pair.privateKeyPem, verificationMethod: OPERATOR + '#key-1', created: TIME });
+  for (const [name, entry, command, period] of [
+    ['forged and expired credential', forged, 'dte verify --file', '(expired)'],
+    ['unsigned credential with a period', credential, 'dte verify --file', '(expired)'],
+    ['signed receipt', receipt, 'contracts verifyReceipt --receipt'],
+    ['output of validationReceipt', { valid: true, receipt }, 'contracts verifyReceipt --receipt'],
+    ['signed judgment', { ...receipt, schema: 'epcis/judgment/2.0' }, 'contracts judgmentStaleness --judgment'],
+    ['any signed file', { ...receipt, schema: 'example/1' }, 'contracts verifyArtifact --file'],
+    ['a broken proof', { n: 1, proof: 'signed' }, 'contracts verifyArtifact --file'],
+  ]) {
+    const report = ask(entry), note = report.notices.find(x => x.reason === 'ENTRY_NOT_CHECKED');
+    // A logged signed file is the normal case, so this is no alert.
+    assert.deepEqual([report.valid, report.authenticated, report.reviewRequired, report.signatureOf], [true, true, false, 'tree-head'], name);
+    assert.equal(note?.command, command, name);
+    assert.ok(note.detail.includes(command) && note.detail.includes(period || 'signature'), name);
+    assert.ok(report.limits.some(x => /authenticated describe the signed tree head/.test(x)));
+    assert.ok(report.notices.filter(x => x !== note).every(x => x.about === 'tree-head'), name);
+  }
+  for (const plain of [{ n: 1 }, [1, 2], { type: 'EPCISDocument' }, { receipt: 'text' }]) assert.equal(reasons(ask(plain).notices).includes('ENTRY_NOT_CHECKED'), false, JSON.stringify(plain));
+});
+
 test('the command line ends with 2 and writes no log, receipt or proof', t => {
   const put = withDir(t), forged = put('forged.json', written([{ n: 'FORGED' }, { n: 'two' }], head)), good = put('good.json', honest);
   const item = put('three.json', { n: 'three' }), key = put('key.pem', pair.privateKeyPem), pub = put('pub.pem', pair.publicKeyPem);
