@@ -82,7 +82,7 @@ test('every field is a hash, a known harmless value, or gone', () => {
         { type: 'Temperature', value: 4.5, minValue: 1.5, maxValue: 9.5, meanValue: 5.5, sDev: 0.5, percRank: 50, percValue: 5.25, uom: 'CEL', time: at(10), booleanValue: true,
           exception: 'ALARM_CONDITION', uriValue: hashed('https://example.com/VALUE-X'), microorganism: hashed('https://www.ncbi.nlm.nih.gov/taxonomy/1126011'),
           chemicalSubstance: hashed('https://identifiers.org/inchikey:CZMRCDWAGMRECN-UGDNZRGBSA-N') },
-        { type: hashed('https://example.com/MEASURE-X'), value: 3 },
+        { type: hashed('https://example.com/MEASURE-X') },
       ],
     }],
   }]);

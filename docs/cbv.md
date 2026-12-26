@@ -96,7 +96,7 @@ node scripts/epcis.cjs contracts verifyReceipt --receipt receipt.json --file kit
 
 **해시로 알 수 없는 것도 있습니다.** 기본은 서명이 없어서 내용을 고친 사람이 `digest`까지 다시 계산할 수 있습니다. 이렇게 고친 검증 기록은 `--file` 없이는 통과합니다. 서명은 `contracts validationReceipt --sign-key`로 붙이고 `contracts verifyReceipt --verify-key`로 확인합니다([사용법](signing.md#sign)). `cbv validate --receipt`는 서명 옵션을 받지 않습니다.
 
-`--mask`를 쓰면 식별자를 가립니다. 짐작한 번호를 넣어 알아내지 못하도록 비밀값이 필요합니다([만드는 법](signing.md#mask)). 원본과 비밀값을 가진 사람은 원본이 맞는지 확인할 수 있습니다. v0.14.1까지 `--mask`로 만든 검증 기록은 `--file`과 대조할 때 `legacyMask`로 표시하고 거절합니다. 새로 발행하거나 `--allow-legacy`를 붙이세요.
+`--mask`를 쓰면 식별자를 가리고, 확장 필드와 직접 정한 측정 종류의 센서값은 지웁니다([남는 것과 지우는 것](signing.md#mask)). 짐작한 번호를 넣어 알아내지 못하도록 비밀값이 필요합니다([만드는 법](signing.md#mask)). 원본과 비밀값을 가진 사람은 원본이 맞는지 확인할 수 있습니다. v0.14.1까지 `--mask`로 만든 검증 기록은 `--file`과 대조할 때 `legacyMask`로 표시하고 거절합니다. 새로 발행하거나 `--allow-legacy`를 붙이세요.
 
 검증 기록을 포함한 출력은 64 MiB까지 발행하고 읽습니다. `--mask`는 사건 전체를 다시 담으므로 큰 파일을 여러 개 묶으면 넘을 수 있습니다. 이때는 발행을 거절하니 문서를 나눠 발행하세요.
 
