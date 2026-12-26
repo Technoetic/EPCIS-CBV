@@ -94,6 +94,8 @@ test('a command that cannot be read is not_checked, not passed over', () => {
     ['T16', 'not_checked', 'another language', later(`DO $$ plpy.execute("${OFF}") $$ LANGUAGE plpython3u;`)],
     ['T16', 'not_checked', 'another session', later(`SELECT dblink_exec('dbname=mes', '${OFF}');`)],
     ['T16', 'not_checked', 'psql variable from outside', later('ALTER TABLE :t DISABLE ROW LEVEL SECURITY;')],
+    ['T19', 'not_checked', 'triggers off for a whole role', later("ALTER ROLE mes_app SET session_replication_role = 'replica';")],
+    ['', 'quiet', 'triggers off for one load', later("SET session_replication_role = replica;\nDELETE FROM mes.x;\nRESET session_replication_role;")],
     ['T18', 'not_checked', 'grants in a loop', later(block('r record;', "FOR r IN SELECT oid::regprocedure AS sig FROM pg_proc LOOP EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO PUBLIC', r.sig); END LOOP;"))],
   ]);
 });
