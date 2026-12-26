@@ -561,7 +561,7 @@ test('statusBasis decomposes direct, transformation, container-inferred and retr
 
   // r7.json: serial A (1001) is shipped ONLY via pallet scan (container-inferred shipment!)
   const r7Basis = statusBasis([r7, r7Fix], { root: R7_ROOT });
-  assert.equal(r7Basis.schema, 'epcis/status-basis/1.0');
+  assert.equal(r7Basis.schema, 'epcis/status-basis/2.0');
   const serialA = r7Basis.entities.find(e => e.id === r7.epcisBody.eventList[0].outputEPCList[0]);
   assert.ok(serialA);
   assert.equal(serialA.operationalRoles.shipped, true);
@@ -748,7 +748,7 @@ test('audit regression checks: >2^32 Merkle math, key rejection, digest checks, 
   assert.deepEqual(bi.intervals.map(x => x.direction), ['up', 'down']);
 
   // M-7 + m-10: statusBasis at: null, includeRetracted: false, TransactionEvent.parentID, void_shipping
-  assert.equal(statusBasis([r7], { root: R7_ROOT, at: null }).schema, 'epcis/status-basis/1.0');
+  assert.equal(statusBasis([r7], { root: R7_ROOT, at: null }).schema, 'epcis/status-basis/2.0');
   const noRet = statusBasis([r7, r7Fix], { root: R7_ROOT, includeRetracted: false });
   assert.equal(noRet.retractedEntities.length, 0);
   assert.ok(noRet.entities.every(e => !e.evidenceBreakdown['error-retracted']));

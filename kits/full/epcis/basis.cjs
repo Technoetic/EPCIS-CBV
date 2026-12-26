@@ -10,11 +10,12 @@
 // weak-basis promotions (e.g., shipped/received/flagged purely through
 // container inference or retracted records).
 
-const { check, uri, term, instant } = require('./profile.cjs');
+const { check, uri, instant } = require('./profile.cjs');
 const { history } = require('./history.cjs');
 const { foldState } = require('./fold.cjs');
 const { trace } = require('./trace.cjs');
-const { identity } = require('./hash.cjs');
+const { keyOf } = require('./identity.cjs');
+const { name, things } = require('./joins.cjs');
 const { identifierKind } = require('./assurance.cjs');
 
 const compareText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
@@ -27,7 +28,7 @@ const BASIS_LADDER = Object.freeze([
   { basis: 'transformation-output', rank: 3, direct: false,
     meaning: 'Produced as an output of an effective TransformationEvent without a direct object scan.' },
   { basis: 'aggregation-inferred', rank: 2, direct: false,
-    meaning: 'Derived only from container packing or container scans without a direct scan of the item.' },
+    meaning: 'Derived only from packing, attachment to an assembly or scans of what holds the item, without a direct scan of the item.' },
   { basis: 'error-retracted', rank: 1, direct: false,
     meaning: 'Referenced only by events later retracted by ErrorDeclaration; no effective backing event remains.' },
   { basis: 'unverified', rank: 0, direct: false,
@@ -42,11 +43,6 @@ const STATUS_BASIS_LIMITS = Object.freeze([
   'Weak-basis promotion flags entities appearing in shipments, receipts or persistent dispositions through container inference, retracted records or unverified status without direct confirmation.',
 ]);
 
-function normalizeId(id) {
-  if (typeof id !== 'string' || !/^urn:epc:(id|class):/i.test(id)) return id;
-  try { return identity(id); } catch { return id; }
-}
-
 function collectEventTargets(ev) {
   const serialDirect = [];
   const classDirect = [];
@@ -55,22 +51,18 @@ function collectEventTargets(ev) {
   const aggChildren = [];
   const parents = [];
   if (ev.type === 'ObjectEvent' || ev.type === 'TransactionEvent') {
-    for (const id of ev.epcList || []) serialDirect.push(normalizeId(id));
-    for (const q of ev.quantityList || []) classDirect.push(normalizeId(q.epcClass));
+    for (const x of things(ev, 'epc')) (x.serial ? serialDirect : classDirect).push(x.key);
     if (ev.parentID) {
-      const parentId = normalizeId(ev.parentID);
+      const parentId = keyOf(ev.parentID);
       if (ev.type === 'TransactionEvent') serialDirect.push(parentId);
       else parents.push(parentId);
     }
   } else if (ev.type === 'TransformationEvent') {
-    for (const id of ev.outputEPCList || []) transformOut.push(normalizeId(id));
-    for (const q of ev.outputQuantityList || []) transformOut.push(normalizeId(q.epcClass));
-    for (const id of ev.inputEPCList || []) transformIn.push(normalizeId(id));
-    for (const q of ev.inputQuantityList || []) transformIn.push(normalizeId(q.epcClass));
+    for (const x of things(ev, 'output')) transformOut.push(x.key);
+    for (const x of things(ev, 'input')) transformIn.push(x.key);
   } else if (ev.type === 'AggregationEvent' || ev.type === 'AssociationEvent') {
-    if (ev.parentID) parents.push(normalizeId(ev.parentID));
-    for (const id of ev.childEPCs || []) aggChildren.push(normalizeId(id));
-    for (const q of ev.childQuantityList || []) aggChildren.push(normalizeId(q.epcClass));
+    if (ev.parentID) parents.push(keyOf(ev.parentID));
+    for (const x of things(ev, 'child')) aggChildren.push(x.key);
   }
   return { serialDirect, classDirect, transformOut, transformIn, aggChildren, parents };
 }
@@ -93,7 +85,7 @@ function statusBasis(documents, options = {}) {
 
   const atParam = options.at === null ? undefined : options.at;
   const until = atParam === undefined ? null : instant(atParam, 'at');
-  const root = normalizeId(rootRaw);
+  const root = keyOf(rootRaw);
   const traceResult = trace(h, rootRaw, atParam);
 
   // Build scope of entities reached from root.
@@ -103,9 +95,10 @@ function statusBasis(documents, options = {}) {
     ...traceResult.outputClasses,
     ...traceResult.shipped,
     ...traceResult.received,
+    ...traceResult.lots.map(x => x.id),
   ]) scope.add(id);
   for (const flag of traceResult.flags) scope.add(flag.id);
-  for (const pkg of traceResult.packaging) {
+  for (const pkg of [...traceResult.packaging, ...traceResult.associations]) {
     scope.add(pkg.parent);
     for (const m of pkg.members) scope.add(m);
   }
@@ -161,7 +154,8 @@ function statusBasis(documents, options = {}) {
   // Collect effective evidence.
   const effectiveInWindow = h.effective.filter(e => until === null || instant(e.eventTime) <= until);
   const effectiveById = new Map(effectiveInWindow.map(e => [e.eventID, e]));
-  const voidedEventIds = new Set((traceResult.voided || []).map(v => v.prior?.eventID).filter(Boolean));
+  // A void can take back part of a scan: the rest of it still stands.
+  const voided = (eventID, id) => traceResult.voided.some(v => v.prior.eventID === eventID && (!v.partial || v.cancelled.includes(id)));
   for (const ev of effectiveInWindow) {
     const t = collectEventTargets(ev);
     for (const id of t.serialDirect) if (scope.has(id)) slotOf(id)['direct-serial-observation'].add(ev.eventID);
@@ -171,7 +165,7 @@ function statusBasis(documents, options = {}) {
       for (const id of t.aggChildren) if (scope.has(id)) slotOf(id)['aggregation-inferred'].add(ev.eventID);
     }
     if (ev.disposition) {
-      const dispTerm = term('Disp', ev.disposition) || ev.disposition;
+      const dispTerm = name('Disp', ev.disposition);
       const dispTargets = ev.type === 'TransformationEvent' ? t.transformOut
         : [...t.serialDirect, ...t.classDirect];
       for (const id of dispTargets) {
@@ -180,39 +174,35 @@ function statusBasis(documents, options = {}) {
           : (t.serialDirect.includes(id) ? 'direct-serial-observation' : 'direct-class-observation');
         slotOf(id).dispositions.push({
           disposition: dispTerm, kind: 'event', eventID: ev.eventID, eventTime: ev.eventTime, basis: evBasis,
-          ...(voidedEventIds.has(ev.eventID) ? { voided: true } : {}),
+          ...(voided(ev.eventID, id) ? { voided: true } : {}),
         });
       }
     }
   }
 
-  // Record direct vs container-inferred shipments and receipts from trace.
-  for (const scan of traceResult.shipments) {
-    for (const id of scan.affected) if (scope.has(id)) slotOf(id).shipmentEvents.add(scan.eventID);
-    for (const id of scan.direct || []) if (scope.has(id)) slotOf(id).shipmentDirect = true;
-    for (const q of scan.lots || []) if (scope.has(q.epcClass)) {
-      slotOf(q.epcClass).shipmentEvents.add(scan.eventID);
-      slotOf(q.epcClass).shipmentClass = true;
-    }
-    for (const inf of scan.inferred) {
-      if (!scope.has(inf.id)) continue;
-      slotOf(inf.id).shipmentInferred = true;
-      slotOf(inf.id)['aggregation-inferred'].add(scan.eventID);
-      for (const pe of inf.packingEvents || []) slotOf(inf.id)['aggregation-inferred'].add(pe);
-    }
-  }
-  for (const scan of traceResult.receipts) {
-    for (const id of scan.affected) if (scope.has(id)) slotOf(id).receiptEvents.add(scan.eventID);
-    for (const id of scan.direct || []) if (scope.has(id)) slotOf(id).receiptDirect = true;
-    for (const q of scan.lots || []) if (scope.has(q.epcClass)) {
-      slotOf(q.epcClass).receiptEvents.add(scan.eventID);
-      slotOf(q.epcClass).receiptClass = true;
-    }
-    for (const inf of scan.inferred) {
-      if (!scope.has(inf.id)) continue;
-      slotOf(inf.id).receiptInferred = true;
-      slotOf(inf.id)['aggregation-inferred'].add(scan.eventID);
-      for (const pe of inf.packingEvents || []) slotOf(inf.id)['aggregation-inferred'].add(pe);
+  // Record direct vs container-inferred shipments and receipts from trace. An
+  // event about packing names its children as contents, not as a direct scan.
+  for (const [scans, way] of [[traceResult.shipments, 'shipment'], [traceResult.receipts, 'receipt']]) {
+    for (const scan of scans) {
+      const packing = ['AggregationEvent', 'AssociationEvent'].includes(scan.eventType);
+      const infer = (id, events = []) => {
+        const slot = slotOf(id);
+        slot[way + 'Events'].add(scan.eventID);
+        slot[way + 'Inferred'] = true;
+        for (const e of [scan.eventID, ...events]) slot['aggregation-inferred'].add(e);
+      };
+      const direct = (id, kind) => {
+        if (packing) return infer(id);
+        slotOf(id)[way + 'Events'].add(scan.eventID);
+        slotOf(id)[way + kind] = true;
+        return undefined;
+      };
+      for (const id of scan.direct) direct(id, 'Direct');
+      for (const x of scan.inferred) infer(x.id, x.packingEvents);
+      for (const q of scan.lots) {
+        if (q.inferred) infer(q.epcClass, q.packingEvents);
+        else direct(q.epcClass, 'Class');
+      }
     }
   }
   for (const flag of traceResult.flags) {
@@ -320,7 +310,7 @@ function statusBasis(documents, options = {}) {
   };
 
   return {
-    schema: 'epcis/status-basis/1.0',
+    schema: 'epcis/status-basis/2.0',
     root,
     at: options.at ?? null,
     asOfRecordTime: options.recordTime ?? null,

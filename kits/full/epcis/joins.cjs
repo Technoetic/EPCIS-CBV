@@ -23,11 +23,8 @@ const BEFORE_LEAVING = new Set(['loading', 'staging_outbound']);
 
 // The GS1 context maps "cbv:" to the CBV web vocabulary, so the prefixed form
 // of a standard term means the same as its short form.
-function step(ev) {
-  if (!ev.bizStep) return null;
-  const value = ev.bizStep.replace(/^cbv:BizStep-/, '');
-  return term('BizStep', value);
-}
+const name = (kind, value) => term(kind, value.startsWith('cbv:' + kind + '-') ? value.slice(kind.length + 5) : value);
+const step = ev => (ev.bizStep ? name('BizStep', ev.bizStep) : null);
 
 // One entry per thing. A serial is one unit; a quantity entry keeps the amount
 // and unit that the document states, or null when it states none.
@@ -267,4 +264,4 @@ const met = (a, b) => (a.to === null || b.from < a.to) && (b.to === null || a.fr
 const present = (m, time) => m.from <= time && (m.to === null || m.to > time);
 const quantityAt = (m, time) => m.amounts.findLast(x => x.time <= time)?.quantity ?? null;
 
-module.exports = { LEAVES, ARRIVES, BEFORE_LEAVING, step, things, processID, lotNumbers, read, met, present, quantityAt, addUp };
+module.exports = { LEAVES, ARRIVES, BEFORE_LEAVING, name, step, things, processID, lotNumbers, read, met, present, quantityAt, addUp };

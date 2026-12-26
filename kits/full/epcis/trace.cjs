@@ -1,10 +1,10 @@
 'use strict';
 
-const { TERMS, check, uri, term, instant, byTime } = require('./profile.cjs');
+const { TERMS, check, uri, instant, byTime } = require('./profile.cjs');
 const { contentKey } = require('./hash.cjs');
 const { foldState, excludedAtCutoff } = require('./fold.cjs');
 const { describe, keyOf } = require('./identity.cjs');
-const { LEAVES, ARRIVES, BEFORE_LEAVING, step, things, processID, read, met, present, quantityAt, addUp } = require('./joins.cjs');
+const { LEAVES, ARRIVES, BEFORE_LEAVING, name, step, things, processID, read, met, present, quantityAt, addUp } = require('./joins.cjs');
 
 // Ways in which goods get away without a shipment. They are stated, not counted.
 const OTHER_WAYS_OUT = new Set(['retail_selling', 'dispensing', 'entering_exiting', 'collecting']);
@@ -13,9 +13,6 @@ const EXAMPLES = 5;
 function compareText(a, b) {
   return a < b ? -1 : a > b ? 1 : 0;
 }
-
-// Accept the cbv: prefix here for the same reason as step() does.
-const name = (kind, value) => term(kind, value.startsWith('cbv:' + kind + '-') ? value.slice(kind.length + 5) : value);
 
 function push(map, key, value) {
   if (!map.has(key)) map.set(key, []);
@@ -403,7 +400,7 @@ function trace(h, root, at, options = {}) {
 
   const status = new Map(), transactions = ledger(), scans = [], voided = [], voidedAt = new Map();
   const outward = new Map(), arrivals = new Map(); // key -> scans that name it
-  const steps = new Map(), foreign = new Map(), prepared = [], stepless = [], hints = [], others = [], withdrawn = [];
+  const steps = new Map(), foreign = new Map(), prepared = [], stepless = [], hints = [], others = [], withdrawn = [], passing = new Map();
   const touched = view => view.affected.length > 0 || view.lots.length > 0;
   const idsOf = view => [...view.affected, ...view.lots.map(q => q.epcClass)];
 
@@ -537,6 +534,10 @@ function trace(h, root, at, options = {}) {
       const why = !leaving && !arriving && !BEFORE_LEAVING.has(kind) && type !== 'TransformationEvent' && sign(ev, kind);
       if (why) mark(hints, { sign: why });
       else if (kind === null && type === 'ObjectEvent' && action !== 'ADD') mark(stepless, {});
+    }
+    if (!leaving && !arriving && ['ObjectEvent', 'TransactionEvent'].includes(type) && action !== 'ADD' &&
+      (kind === null || !standard || BEFORE_LEAVING.has(kind) || sign(ev, kind))) {
+      for (const id of [...items, ...view.nested]) push(passing, id, { eventID, time, bizStep: kind, shown: new Set(idsOf(view)) });
     }
     if (!leaving && !arriving) continue;
     // A process has two sides, and taking goods out of an order says that they
@@ -684,6 +685,14 @@ function trace(h, root, at, options = {}) {
     }
   }
 
+  // A logistic unit that only passed at a step nobody can read, or was only
+  // loaded, may have left with something in it that is not recorded.
+  for (const [id, all] of passing) {
+    if (moves.has(id) || describe(id).holds !== 'always') continue;
+    const x = all.find(x => unseen(id, x.time) === 'unknown');
+    if (x) alerts.push({ eventID: x.eventID, reason: 'NO_KNOWN_CONTENTS', id, bizStep: x.bizStep });
+  }
+
   // Events about packing. Only those that concern this root are mentioned.
   for (const { ev, time, kind } of events) {
     if (ev.type !== 'AggregationEvent' && ev.type !== 'AssociationEvent') continue;
@@ -698,15 +707,18 @@ function trace(h, root, at, options = {}) {
     const known = new Set((reading.inside.get(parent) || []).filter(m => present(m, time)).map(m => m.member));
     const loose = list.filter(x => !known.has(x.key));
     const missed = idsOf(look(loose.filter(x => x.serial).map(x => x.key), loose.filter(x => !x.serial), time));
-    if (missed.length && (moves.get(parent) || []).some(s => s.eventID !== eventID && missed.some(id => !s.shown.has(id)))) {
+    if (missed.length && [...(moves.get(parent) || []), ...(passing.get(parent) || [])]
+      .some(s => s.eventID !== eventID && missed.some(id => !s.shown.has(id)))) {
       alerts.push({ eventID, reason: 'OBSERVED_NOT_PACKED', id: parent, ids: missed.slice(0, EXAMPLES), ...(kind ? { bizStep: kind } : {}) });
     }
   }
-  const consumed = new Set([...processes.values()].flatMap(p => p.inputs.map(x => x.key)));
   for (const g of reading.gaps) {
     const { eventID, container, member } = g;
     if (member === null) {
-      if (moves.has(container) || consumed.has(container)) alerts.push({ eventID, reason: 'UNMATCHED_DELETE_ALL', id: container });
+      // It held something unknown. That matters if it had moved or been used
+      // since it was last known to be empty.
+      const empty = (reading.inside.get(container) || []).findLast(m => m.to !== null && m.to <= g.time)?.to ?? null;
+      if ([...(moves.get(container) || []), ...(uses.get(container) || [])].some(x => x.time <= g.time && (empty === null || x.time >= empty))) alerts.push({ eventID, reason: 'UNMATCHED_DELETE_ALL', id: container });
     } else if (affected(member) || mayInclude(member).length || touched(look([member], [], g.time))) {
       alerts.push({ eventID, reason: 'UNMATCHED_DELETE', id: member, container });
     }
@@ -771,7 +783,7 @@ function trace(h, root, at, options = {}) {
   // A serial is one thing: it left or it did not. An amount of a lot is
   // answered by the departure of that same load. Without a container, loading
   // is answered by a later departure of exactly that much, a sign of transport
-  // by at least as much, and a scan that gives no step by nothing.
+  // by any departure of that much, and a scan that gives no step by nothing.
   const departures = [...scans.filter(s => s.leaving), ...withdrawn].sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0))
     .flatMap(({ time, first, view }) => first.lots.map(q => ({ id: q.epcClass, time, stands: view === first, quantity: q.quantity ?? null, uom: q.uom ?? null, load: first.loadOf.get(q) })));
   function unanswered(list, what) {
@@ -791,7 +803,7 @@ function trace(h, root, at, options = {}) {
       if (exact) { used.add(exact); continue; }
       let n = 0, sum = 0;
       while (n < free.length && sum < lot.quantity) sum = Number(addUp([sum, free[n++].quantity]));
-      if (n && (what === 'transport' ? sum >= lot.quantity : sum === lot.quantity)) { for (const d of free.slice(0, n)) used.add(d); continue; }
+      if (n && sum === lot.quantity) { for (const d of free.slice(0, n)) used.add(d); continue; }
       out.set(id, x);
     }
     return [...out.values()];
