@@ -65,7 +65,7 @@ node scripts/epcis.cjs trace --file kits/full/examples/epcis/r7.json --root http
 | `USED_LOT_MAY_REMAIN` | 용기에 담은 로트를 쓴 기록이 있는데, 그 용기에서 꺼낸 것인지 남은 양이 얼마인지 모릅니다. 만든 수량이 쓴 것과 남은 것을 모두 채우면 `notices`에 나옵니다. | 용기에서 꺼낸 기록, 입고 수량 |
 | `UNKNOWN_RECORD_TIME` | 저장 시각을 모르는 기록이 기준 시각 조회에 걸렸습니다. | 저장소의 수신 시각 |
 | `PACKING_PARENT_CONFLICT` | 한 제품이 동시에 두 곳에 포장돼 있습니다. `--single-parent`를 주면 경고이고, 주지 않으면 `notices`에 나옵니다. | 해체 기록 누락 |
-| `REVIEW_VOID_SHIPPING` | 출하 취소가 어느 출하를 취소하는지 확실하지 않습니다. 취소한 물건이 다른 단계, 용기, 출하 명세에 나간 것으로 남아 있을 때도 나옵니다. | 취소 기록의 대상 목록 |
+| `REVIEW_VOID_SHIPPING` | 출하 취소가 어느 출하를 취소하는지 확실하지 않습니다. 취소한 물건이 다른 단계, 용기, 출하 명세에 나간 것으로 남아 있을 때, 같은 출하를 한 번 더 취소한 것인지 그 뒤에 나간 물건의 일부를 취소한 것인지 모를 때도 나옵니다. | 취소 기록의 대상 목록 |
 | `LOT_AMOUNT_UNCERTAIN` | 한 기록에 용기와 로트 수량을 함께 적었는데 용기에 담은 수량과 다릅니다. 둘을 더해 셉니다. | 용기 밖에 따로 있던 수량인지 |
 | `CLASS_MEMBERSHIP_NOT_SERIALIZED` | 나가거나 도착한 용기에 로트가 들어 있는데 수량을 적지 않았습니다. | 포장 기록의 수량 |
 | `SERIAL_WITHOUT_LOT` | 대상 로트와 같은 품목인데 로트를 적지 않은 일련번호가 나갔거나 도착했거나 쓰였습니다. 대상 로트의 제품일 수 있습니다. | 일련번호의 로트 |
@@ -76,7 +76,7 @@ node scripts/epcis.cjs trace --file kits/full/examples/epcis/r7.json --root http
 | `ENDED_NOT_DESTROYED` | 번호를 없앤 기록(`decommissioning`)만 있고 물건을 폐기한 기록이 없는데, 같은 품목의 새 번호가 그 뒤에 나타났습니다(`candidates`). 라벨을 바꿔 붙인 물건일 수 있습니다. 새 번호가 없으면 `notices`에 나옵니다. | 새 라벨을 붙인 기록 |
 | `OUTPUT_AFTER_SCAN` | 제품이 만들어지기 전의 시각으로 스캔 기록이 있어 그 스캔을 세지 않았습니다. | 생산과 스캔의 시각 |
 | `LATE_TRANSFORMATION_INPUT` | 제품이 나가거나 도착한 뒤의 시각으로 원료 투입 기록이 있습니다. 공정을 늦게 적은 것으로 보고, 이미 나간 것도 대상 제품으로 셉니다. 그 사이에 나가거나 도착한 스캔이 없으면 `notices`에 나옵니다. | 투입 시각, 제품이 돌아온 기록 |
-| `UNMATCHED_DELETE`, `UNMATCHED_DELETE_ALL` | 넣은 기록이 없는 물건을 용기에서 꺼냈거나, 무엇이 들었는지 모르는 용기를 비웠습니다. 앞서 나간 용기에 그 물건이 들어 있었을 수 있습니다. | 빠진 포장 기록 |
+| `UNMATCHED_DELETE`, `UNMATCHED_DELETE_ALL` | 넣은 기록이 없는 물건을 용기에서 꺼냈거나, 무엇이 들었는지 모르는 용기를 비웠습니다. 앞서 나간 용기에 그 물건이 들어 있었을 수 있습니다. 꺼낸 용기를 잘못 적었다면, 그 물건은 기록과 달리 다른 용기에 없습니다. | 빠진 포장 기록, 꺼낸 용기의 번호 |
 | `UNSUPPORTED_SHIPMENT_OBSERVATION` | 출하나 도착 단계가 생산 기록이나 주문에서 뺀 기록에 적혀 있어 세지 않았습니다. | 실제로 나가거나 도착했는지 |
 | `UNRESOLVED_EPC_SCHEME` | 읽지 못한 번호가 대상의 다른 표기일 수 있습니다. 결과에 영향을 주지 않으면 `notices`에 나옵니다. | 번호의 자릿수와 표기 |
 | `MISSING_ORIGINALS` | 잘못 적었다는 선언만 있고 원래 기록이 문서에 없습니다. | 빠진 파일 |
@@ -90,7 +90,7 @@ node scripts/epcis.cjs trace --file kits/full/examples/epcis/r7.json --root http
 |---|---|
 | `LEFT_BY_OTHER_STEP` | 출하가 아닌 방법으로 나갔습니다. 매장에서 팔았거나(`retail_selling`), 소비자에게 내어 줬거나(`dispensing`), 매장 출입구를 지났거나(`entering_exiting`), 수거해 갔습니다(`collecting`). `shipped`에는 세지 않으므로 **이미 나간 것으로 따로 챙기세요.** |
 | `NOT_SEEN_LEAVING` | 만들었지만 나간 기록이 없습니다. `notLeft`와 같은 대상입니다. 로트의 일부만 나갔으면 그 로트도 들어가며, 남은 수량은 `lots`의 `notLeft`에 있습니다. |
-| `CAME_BACK` | 나갔던 물건이 돌아왔고 다시 나간 기록이 없습니다. `shipped`에는 그대로 셉니다. **지금은 돌아온 곳에 있으므로 고객에게 찾기 전에 창고부터 보세요.** |
+| `CAME_BACK` | 나갔던 물건이 돌아왔고 다시 나간 기록이 없습니다. `shipped`에는 그대로 셉니다. **지금은 돌아온 곳에 있으므로 고객에게 찾기 전에 창고부터 보세요.** 일련번호가 있는 물건만 나옵니다. 수량으로 적은 로트가 돌아왔는지는 `lots`의 `received`를 보세요. |
 | `EARLIER_THAN_REWORK` | 대상 원료가 수리나 재작업에서 들어간 제품입니다. 그 전에 나갔거나 쓰인 것(`eventID`)은 그때 대상 원료가 없었으므로 세지 않았습니다. 재작업 시각이 틀렸다면 이 기록도 대상입니다. |
 | `NOT_SEEN_USED` | 찾은 원료 로트가 문서에 나오지만, 쓴 기록도 나간 기록도 없습니다. 아직 재고이거나 투입 기록이 빠졌습니다. |
 | `ROOT_ITSELF_MOVED` | 찾은 대상 자신이 출하되거나 도착했고, `countedIn`에 적힌 숫자에 들어 있습니다. 예를 들어 원료 로트를 찾았을 때 그 원료를 납품받은 기록이 있으면, 완제품이 하나도 안 나갔어도 `shippedLots`는 1입니다. `lots`에서는 `isRoot: true`로 표시합니다. |
@@ -107,7 +107,7 @@ node scripts/epcis.cjs trace --file kits/full/examples/epcis/r7.json --root http
 | `LOT_NAMED_WITH_ITS_CONTAINER` | 용기와 그 안의 로트 수량을 한 기록에 함께 적었습니다. 한 번만 셌습니다. |
 | `LOT_AMOUNT_NOT_STATED` | 출하나 도착 기록에 로트는 있는데 수량이 없습니다. |
 
-경고 없이 지나가는 경우도 있습니다. 로트를 수량으로만 적었다면 상차 8개와 출하 8개를 같은 물건으로 봅니다. 상차한 8개가 기록 없이 나가고 다른 8개가 나중에 출하됐어도 문서에는 똑같이 적히므로 구별할 수 없습니다.
+경고 없이 지나가는 경우도 있습니다. 로트를 수량으로만 적었다면 상차 8개와 출하 8개를 같은 물건으로 봅니다. 상차를 5개와 3개로 나눠 적었어도 합이 같으면 그렇습니다. 상차한 8개가 기록 없이 나가고 다른 8개가 나중에 출하됐어도 문서에는 똑같이 적히므로 구별할 수 없습니다.
 
 ### 회수 범위(`blastRadius`, `weightedBlastRadius`, `judgmentProfile`)에서 자주 보는 이유
 
@@ -179,7 +179,7 @@ epcis: review required — 1 reason(s): ROOT_NOT_OBSERVED
 | 수집 문서(`EPCISDocument`) | 사건 1,000건 |
 | 조회 결과 문서(`EPCISQueryDocument`) | 사건 10,000건 |
 | PostgreSQL 조회 | 사건 10,000건 |
-| 검증 기록, 판정, 서명하거나 가린 파일 | 64 MiB |
+| 검증 기록, 판정, 투명성 로그, 서명하거나 가린 파일 | 64 MiB |
 
 <a id="save"></a>
 ## 결과를 파일로 저장하기
