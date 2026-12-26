@@ -96,6 +96,21 @@ test('every field is a hash, a known harmless value, or gone', () => {
   assert.deepEqual([result.reviewRequired, result.alerts, result.scheme], [false, [], 'hmac-sha256']);
 });
 
+test('the identifiers of the other event types are hashes too', () => {
+  const box = 'https://id.gs1.org/00/095212340000000013', order = 'https://example.com/ORDER-X';
+  const common = { eventTime: at(12), eventTimeZoneOffset: '+09:00' }, amount = [{ epcClass: LOT, quantity: 2 }], hashedAmount = [{ epcClass: hashed(LOT), quantity: 2 }];
+  const pairs = [
+    [{ type: 'TransformationEvent', transformationID: order, inputEPCList: [SERIAL], inputQuantityList: amount, outputEPCList: [box], outputQuantityList: amount },
+      { type: 'TransformationEvent', transformationID: hashed(order), inputEPCList: [hashed(SERIAL)], inputQuantityList: hashedAmount, outputEPCList: [hashed(box)], outputQuantityList: hashedAmount }],
+    ...['AggregationEvent', 'AssociationEvent'].map(type => [{ type, action: 'ADD', parentID: box, childEPCs: [SERIAL], childQuantityList: amount },
+      { type, action: 'ADD', parentID: hashed(box), childEPCs: [hashed(SERIAL)], childQuantityList: hashedAmount }]),
+    [{ type: 'TransactionEvent', action: 'ADD', parentID: box, epcList: [SERIAL], bizTransactionList: [{ bizTransaction: order }] },
+      { type: 'TransactionEvent', action: 'ADD', parentID: hashed(box), epcList: [hashed(SERIAL)], bizTransactionList: [{ bizTransaction: hashed(order) }] }],
+  ];
+  const { events } = maskEvents(document(...pairs.map(([input], i) => ({ ...input, ...common, eventID: uuid(i) }))), { secret });
+  assert.deepEqual(events, pairs.map(([, expected], i) => ({ ...expected, ...common, eventID: hashed(uuid(i)) })));
+});
+
 test('fields that nobody knows are removed and counted, whatever they hold', () => {
   const strange = { ...event(), unknown: { epcList: [SERIAL] }, epcList: SERIAL, bizStep: { id: 'STEP-X' }, quantityList: [{ epcClass: LOT, quantity: 'AMOUNT-X', uom: 'long unit', batch: 'B-X' }, 'TEXT-X', null],
     eventTime: 'yesterday', eventTimeZoneOffset: 'Seoul', action: 'SECRET-X', readPoint: 'PLACE-X', constructor: 'C-X', sensorElementList: [{ sensorReport: [null, { type: null, value: '4' }] }] };
