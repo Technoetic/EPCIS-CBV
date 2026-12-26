@@ -35,7 +35,7 @@
 - Full이나 Lite 키트의 테이블을 찾지 못했습니다. `--profile full`이나 `--profile lite`를 주었는데 그 키트의 테이블이 없을 때도 같습니다. SQL 파일이 하나도 없어도 마찬가지입니다.
 - `blocking` 항목 가운데 `not_checked`가 있거나, 관련 있는 항목의 절반도 판정하지 못했습니다.
 - 끝까지 읽을 수 없는 SQL이 있거나, 설치 스크립트가 부르는 파일이 없습니다.
-- 테이블을 프로그램 코드(Django 모델, Alembic 등)로 만듭니다.
+- 테이블을 프로그램 코드로 만듭니다. Django 모델, Alembic, SQLAlchemy의 `create_all`, Rails의 `create_table`, Laravel의 `Schema::create`, GORM의 `AutoMigrate`, TypeORM·MikroORM·JPA의 `@Entity`, Drizzle의 `pgTable`을 알아봅니다. Django, Alembic, GORM이 아니면, 읽은 SQL에 같은 이름의 테이블이나 뷰가 있을 때는 묻지 않습니다.
 
 `--profile`에는 `auto`(기본값), `full`, `lite`만 쓸 수 있습니다. 다른 값은 오류이고 종료 코드는 1입니다.
 
@@ -44,6 +44,20 @@
 SQL, `postgresql.conf`, `pg_hba.conf`, `patroni.yml`, PgBouncer·pgBackRest·Keepalived·systemd·Docker·Prometheus 설정, 셸, Python, JavaScript/TypeScript를 읽습니다. Java, C#, Go 등은 비밀번호, 세션 락, 보호 장치를 바꾸는 SQL만 찾습니다. 파일 하나는 4 MiB, 모두 합쳐 64 MiB와 10,000개까지입니다.
 
 UTF-8과 바이트 순서 표시가 있는 UTF-16을 읽습니다. CP949 파일은 읽지 못한 파일로 세고 바꾸는 명령을 알려 줍니다. `.env`, 숨김 폴더, `node_modules`, `dist`, `build` 등은 일부러 열지 않고 `notOpened`에 적습니다.
+
+### 숨은 문자
+
+읽은 파일에 눈에 보이지 않는 문자가 있으면 `unicodeFindings`에 적고 `verdict`는 `fail`입니다. 통제 항목 번호는 없습니다. 화면에 보이는 글과 실제로 실행되는 글이 달라질 수 있기 때문입니다.
+
+| 문자 | 언제 지적하나 |
+| :--- | :--- |
+| 글의 방향을 바꾸는 문자(`U+202A`–`U+202E`, `U+2066`–`U+2069`) | 어디에 있든 지적합니다. |
+| 폭이 없는 이음 문자(`U+200C`, `U+200D`) | 이모지 사이, 그리고 아랍·페르시아·인도계 등의 글자 옆에서는 지적하지 않습니다. |
+| 폭이 없는 공백(`U+200B`) | 태국·라오스·크메르·미얀마·티베트 글자 옆에서는 지적하지 않습니다. 한글 옆에서는 지적합니다. |
+| 방향 표시(`U+200E`, `U+200F`, `U+061C`) | 같은 줄에 아랍·히브리 글자 등이 있으면 지적하지 않습니다. |
+| 파일 맨 앞이 아닌 바이트 순서 표시(`U+FEFF`) | 지적합니다. |
+
+영문자, 숫자, 밑줄 사이에 끼어 있으면 같은 줄에 무엇이 있든 지적합니다. 결과에 적힌 줄과 열에서 그 문자를 지우면 됩니다. 이 밖의 보이지 않는 문자와 모양이 비슷한 다른 글자는 찾지 않습니다.
 
 ### SQL을 읽는 방법
 
@@ -58,7 +72,7 @@ SQL은 줄이 아니라 문장 단위로 읽습니다. 주석과 문자열 안�
 
 모든 항목에 공통된 한계가 있습니다.
 
-- 시험·예제 폴더(`test`, `tests`, `__tests__`, `__mocks__`, `fixtures`, `examples`, `.github`)의 프로그램 코드는 판정하지 않습니다. 파일 이름으로는 시험 도구가 쓰는 형식만 뺍니다: `conftest.py`, `*.test.js`, `*.spec.ts`, `*_test.go`, `*_spec.rb`, 그리고 안에 시험 함수가 있는 `test_*.py`와 `*_test.py`. `leak_test_uploader.py` 같은 수집기는 판정합니다. 판정하지 않은 파일은 `notJudged`에 모두 적습니다.
+- 시험·예제 폴더(`test`, `tests`, `__tests__`, `__mocks__`, `fixtures`, `examples`, `.github`)의 프로그램 코드와 SQL은 판정하지 않습니다. 다른 SQL이 `\i`나 `\ir`로 부르는 SQL은 어느 폴더에 있든 판정합니다. 파일 이름으로는 시험 도구가 쓰는 형식만 뺍니다: `conftest.py`, `*.test.js`, `*.spec.ts`, `*_test.go`, `*_spec.rb`, 그리고 안에 시험 함수가 있는 `test_*.py`와 `*_test.py`. `leak_test_uploader.py` 같은 수집기는 판정합니다. `AUTOINCREMENT`를 쓰는 SQLite용 SQL도 판정하지 않습니다. 판정하지 않은 파일은 `notJudged`에 모두 적습니다.
 - `\if` 조건은 따지지 않고 두 갈래를 모두 읽습니다. `BEGIN ... ROLLBACK`으로 취소한 문장도 실행한 것으로 봅니다.
 - 만들기만 하고 스크립트에서 부르지 않는 함수의 본문은 판정하지 않습니다. 나중에 사람이 부르면 보호 장치가 풀릴 수 있습니다.
 - 문서와 Terraform 등 위에 적지 않은 파일 안의 SQL은 읽지 않습니다. `ALTER TABLE ... SET SCHEMA`로 옮긴 테이블은 옛 이름으로 봅니다.
@@ -79,12 +93,22 @@ SQL은 줄이 아니라 문장 단위로 읽습니다. 주석과 문자열 안�
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `T01` | 일반 | `blocking` | PG 17에서 없어졌거나 PG 18에만 있는 파라미터와 SQL. `vacuum_defer_cleanup_age`, `old_snapshot_threshold`, `io_method`, `io_workers`, `md5_password_warnings`, `pg_aios`, `WITHOUT OVERLAPS`, `PERIOD` 외래 키, `NOT ENFORCED`, `RETURNING old/new`, `STORED` 없는 생성 열, 스키마 없는 `uuidv7()` | PG 17에서 동작하는 표현으로 바꿉니다. | 확장 기능의 버전, 목록에 없는 PG 18 기능, 프로젝트에 없는 `include` 파일(`not_checked`) |
 | `T02` | 일반 | `major` | 서버 전역의 `statement_timeout`·`lock_timeout`·`transaction_timeout`, `jit = on`, UTC가 아닌 시간대. `postgresql.conf`, `patroni.yml`, `ALTER SYSTEM`을 봅니다. | 시간 제한은 `ALTER ROLE ... SET`으로 나누고 `jit = off`, `timezone = 'UTC'`를 둡니다. | `ALTER DATABASE ... SET`, 명령줄 옵션. `jit`이 적혀 있지 않거나, `include`로 부르는 파일이 프로젝트에 없으면 `not_checked` |
-| `T03` | 일반 | `blocking` | 접속 규칙의 `trust`·`md5`·`password`, 모든 주소 허용(`0.0.0.0/0`, `::/0`, `all`), 암호화하지 않는 원격 `host`, `ssl = off`. `pg_hba.conf`, `patroni.yml`의 `pg_hba`, `POSTGRES_HOST_AUTH_METHOD`를 봅니다. `reject` 줄은 지적하지 않습니다. | 사설 대역 `hostssl`과 `scram-sha-256`만 허용합니다. | `pg_hba.conf`가 `include`로 부르는 규칙 파일, `postgresql.conf`가 `include`로 부르지만 프로젝트에 없는 파일(둘 다 `not_checked`), 방화벽 |
+| `T03` | 일반 | `blocking` | 접속 규칙의 `trust`·`md5`·`password`, 모든 주소 허용(`0.0.0.0/0`, `::/0`, `all`), 암호화하지 않는 원격 `host`, `ssl = off`. `pg_hba.conf`, `patroni.yml`의 `pg_hba`, `POSTGRES_HOST_AUTH_METHOD`, 다른 YAML 안의 설정과 명령줄의 `-c`(아래 설명)를 봅니다. `reject` 줄은 지적하지 않습니다. | 사설 대역 `hostssl`과 `scram-sha-256`만 허용합니다. | `pg_hba.conf`가 `include`로 부르는 규칙 파일, `postgresql.conf`가 `include`로 부르지만 프로젝트에 없는 파일, 다른 YAML 안에서 별칭·템플릿으로 쓴 설정, `hba_file`이 가리키지만 프로젝트에 없는 파일(모두 `not_checked`), Ansible 모듈과 Terraform이 만드는 규칙, 방화벽 |
 | `T04` | 일반 | `major` | 같은 서버의 `postgres_exporter`가 쓸 `127.0.0.1` 규칙, `nobarrier` 마운트 옵션, HugePages 조회 명령 | `127.0.0.1/32` `hostssl` 규칙을 두고 `SHOW shared_memory_size_in_huge_pages`를 씁니다. | 다른 서버에서 도는 exporter의 접속 경로 |
 
 **`postgresql.conf`의 `include`**: `include`, `include_if_exists`, `include_dir`이 부르는 파일을 서버가 읽는 순서로 따라가고, 나중 값을 씁니다. 그 파일이 프로젝트에 없으면 `T01`, `T02`, `T03`은 `not_checked`입니다. 이름이 `postgresql.conf`가 아닌 파일은 PostgreSQL 설정 이름이 둘 이상이거나, `conf.d` 폴더에 있고 모든 줄이 PostgreSQL 설정일 때 읽습니다.
 
 **`patroni.yml`**: 여러 줄로 쓴 형식과 `[a, b]`, `{k: v}` 형식을 모두 읽습니다. `pg_hba`나 `parameters`에 별칭(`*이름`), `<<`, 템플릿(`{{ }}`)을 쓰면 `T02`, `T03`, `T21`은 `not_checked`입니다.
+
+**다른 YAML 안의 설정**: `T03`은 다음도 읽습니다. 설정 값은 `T01`과 `T02`에도 씁니다.
+
+- ConfigMap 등에 글로 넣은 `pg_hba.conf`, `postgresql.conf`, 그 밖의 `*.conf`와 `patroni.yml`
+- Helm 값의 `pgHbaConfiguration`, `configuration`, `extendedConfiguration`
+- CloudNativePG 등 오퍼레이터의 `postgresql.parameters`와 `pg_hba`
+
+**명령줄**: Compose, 쿠버네티스, Dockerfile, 셸, systemd의 `-c 이름=값`에서 `ssl`, `password_encryption`, `hba_file`, `config_file`을 봅니다. `--이름=값`은 같은 명령에서 `postgres` 뒤에 적은 것만 봅니다. 다른 이름은 보지 않습니다. `hba_file`과 `config_file`이 가리키는 파일은 이름이 달라도 읽습니다.
+
+시험과 CI에만 쓰는 파일의 설정과 `POSTGRES_HOST_AUTH_METHOD`는 지적하지 않습니다. 어떤 파일인지는 `T15` 설명에 있습니다.
 
 ---
 
@@ -116,19 +140,21 @@ SQL은 줄이 아니라 문장 단위로 읽습니다. 주석과 문자열 안�
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `T13` | 일반 | `blocking` | 매개변수를 준 `SET LOCAL app.plant_id = %s`(구문 오류. 값을 직접 끼워 넣는 `psycopg2`에서는 맞는 문장이라 지적하지 않습니다), 세션 전체에 공장을 남기는 `set_config(..., false)` | `SELECT set_config('app.plant_id', %s, true)`를 씁니다. | 정책이 공장 값을 요구하는데 `set_config`가 보이지 않는 수집기, Python·JavaScript가 아닌 코드(`not_checked`) |
 | `T14` | 일반 | `major` | Python `sqlite3` 버퍼의 WAL, `busy_timeout`(또는 `timeout=`), `BEGIN IMMEDIATE`, 폴더 만들기 | 네 가지를 모두 둡니다. | `aiosqlite`, JavaScript의 SQLite(`not_checked`), 전원 차단 시험 |
-| `T15` | 일반 | `blocking` | `connect_timeout` 없는 `psycopg.connect()`, 파일에 적힌 비밀번호, `COPY` 재전송의 `ON CONFLICT`와 본문 대조 | 접속 제한 시간을 두고, 비밀번호는 환경 변수나 비밀 저장소로 옮깁니다. | 커넥션 풀·SQLAlchemy·JavaScript 드라이버에 제한 시간이 보이지 않으면 `not_checked` |
+| `T15` | 일반 | `blocking` | `connect_timeout` 없는 `psycopg.connect()`, 파일에 적힌 비밀번호, `COPY` 재전송의 `ON CONFLICT`와 본문 대조 | 접속 제한 시간을 두고, 비밀번호는 환경 변수나 비밀 저장소로 옮깁니다. | 커넥션 풀·SQLAlchemy·JavaScript 드라이버에 제한 시간이 보이지 않으면 `not_checked`. PostgreSQL이나 드라이버의 이름이 없는 코드 파일의 비밀번호, `password`가 아닌 이름의 비밀 |
 
 `T15`가 비밀번호로 보는 것은 다음과 같습니다.
 
 - 연결 URL의 `user:비밀번호@`, 연결 문자열의 `password=`
 - `PGPASSWORD`, `POSTGRES_PASSWORD`에 직접 적은 값. 쿠버네티스의 `name:`·`value:` 두 줄 형식과 `${변수:-기본값}`의 기본값도 봅니다.
-- 데이터베이스를 쓰는 코드의 `password`에 직접 적은 값, `ALTER ROLE`·`CREATE USER` 등 SQL의 `PASSWORD '...'`
+- PostgreSQL을 쓰는 코드의 `password`, `db_password`, `dbPassword` 등에 직접 적은 값. 형을 함께 쓴 `password: str = "..."`도 봅니다.
+- 그 코드에 적은 기본값: `getenv("DB_PASSWORD", "...")`의 둘째 값, `||`·`??`·`or` 뒤의 값. 환경 변수가 없으면 그 값을 쓰기 때문입니다.
+- `ALTER ROLE`·`CREATE USER` 등 SQL의 `PASSWORD '...'`
 - YAML, `properties`, `ini`, `toml`의 `password` 항목. 같은 묶음에 `host`, `port`, `url` 등이 있거나 파일이 데이터베이스를 가리킬 때만 봅니다.
 - 키트의 `ChangeMe_*` 견본 값이 그대로 남은 곳
 
 `changeme`, `password`, `secret`처럼 약한 값도 비밀번호입니다. 그 값으로 띄운 데이터베이스는 실제로 그 비밀번호를 받습니다.
 
-지적하지 않는 것은 환경 변수(`${DB_PASSWORD}`, `os.environ`), 명령 결과(`$(...)`), 빈 값, 자리 표시(`REPLACE_WITH_...`, `<...>`, `{{...}}`, `%(...)s`), 비밀 저장소를 가리키는 값(`!vault`, `vault:`, `ENC(...)`), 이미 해시한 값(`SCRAM-SHA-256$...`)입니다. 번역 파일의 `password: 비밀번호` 같은 화면 문구도 지적하지 않습니다. 데이터베이스와 함께 있지 않은 `password` 항목, 시험·예제 폴더와 `.github` 폴더의 파일은 지적하지 않고 개수와 파일 이름만 `evidence`에 적습니다. 찾은 비밀번호는 결과에 다시 쓰지 않습니다. 이름이 `password`가 아닌 비밀(API 키 등)은 찾지 않습니다.
+지적하지 않는 것은 환경 변수(`${DB_PASSWORD}`, `os.environ`), 명령 결과(`$(...)`), 빈 값, 자리 표시(`REPLACE_WITH_...`, `<...>`, `{{...}}`, `%(...)s`), 비밀 저장소를 가리키는 값(`!vault`, `vault:`, `ENC(...)`), 이미 해시한 값(`SCRAM-SHA-256$...`)입니다. 번역 파일의 `password: 비밀번호`나 코드의 `password: 'Password'` 같은 화면 문구, `dbPassword: 'DB_PASSWORD'`처럼 변수 이름을 적은 값, SealedSecret의 `encryptedData`에 든 암호문도 지적하지 않습니다. 데이터베이스와 함께 있지 않은 `password` 항목, 시험·예제 폴더와 `.github` 폴더의 파일, CI 파일(`.gitlab-ci.yml`, `azure-pipelines.yml`, `bitbucket-pipelines.yml` 등), 이름이 `docker-compose.test.yml`이나 `compose.ci.yaml`인 시험용 Compose 파일은 지적하지 않고 개수와 파일 이름만 `evidence`에 적습니다. 찾은 비밀번호는 결과에 다시 쓰지 않습니다. 이름이 `password`가 아닌 비밀(API 키 등)은 찾지 않습니다. 코드는 그 파일 안에 PostgreSQL이나 그 드라이버의 이름이 있을 때만 찾습니다. 설정만 모아 둔 코드 파일에 그 이름이 없으면 비밀번호가 있어도 지적하지 않습니다.
 
 ---
 
