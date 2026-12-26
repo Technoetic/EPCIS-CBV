@@ -247,7 +247,16 @@ test('an older masked receipt is named as one, not as a forgery', () => {
   assert.deepEqual([report.valid, report.mismatches, report.checks.masked, report.checks.documents], [false, ['legacyMask'], 'older-calculation', 'match']);
   assert.ok(report.alerts.some(a => a.reason === 'OLDER_MASK'));
   assert.match(report.errors[0].detail, /older calculation/);
-  assert.equal(verifyReceipt(old, {}, { documents: [doc], allowLegacy: true }).valid, true);
+  // Nobody compared the masked events, whether the caller accepts that or not.
+  const accepted = verifyReceipt(old, {}, { documents: [doc], allowLegacy: true });
+  assert.deepEqual([report.content, accepted.content, accepted.valid, accepted.alerts.map(a => a.reason)], ['partial', 'partial', true, ['OLDER_MASK']]);
+  assert.equal(verifyReceipt(old, {}, { documents: [document(event({ action: 'OBSERVE' }))], allowLegacy: true }).content, 'differs');
+  // A receipt that a version really issued also names its code: the option does not hide that.
+  const issued = structuredClone(old); issued.ruleset.components.code['validate.cjs'] = 'sha256:' + '0'.repeat(64);
+  const { digest: before, ...body } = issued; void before;
+  const upgraded = verifyReceipt({ ...body, digest: digestOf(body) }, {}, { documents: [doc], allowLegacy: true });
+  assert.deepEqual([upgraded.valid, upgraded.mismatches.includes('code'), upgraded.checks.verdict, upgraded.content], [false, true, 'reproduced', 'partial']);
+  assert.match(upgraded.errors[0].detail, /checks\.verdict/);
 });
 
 test('a judgment that masks identifiers masks its root and digests too', () => {

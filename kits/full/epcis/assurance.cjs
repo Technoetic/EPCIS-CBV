@@ -526,7 +526,8 @@ function recordedVerdict({ profile, verdict }) {
 
 const WHY = {
   legacyFormat: 'the receipt was issued by v0.10.0 and holds no hash of the documents or the code',
-  legacyMask: 'the masked events were made by an older calculation; issue the receipt again, or accept it unchecked with --allow-legacy',
+  legacyMask: 'the masked events were made by an older calculation and cannot be compared; issue the receipt again. --allow-legacy only leaves this comparison out',
+  code: 'the receipt was issued with other code, as by another version of this tool; checks.verdict says whether this version gives the same verdict for the documents you supply',
   seal: 'the receipt was edited after it was issued', report: 'the report printed around the receipt is another one',
   documents: 'the supplied documents are not the ones the receipt was issued for',
   verdict: 'the review of the supplied documents gives another verdict',
@@ -588,14 +589,14 @@ function verifyReceipt(input, overrides = {}, options = {}) {
     const mode = typeof receipt.profile === 'string' &&
       /^epcis\/cbv\/2\.0\/(compliant|compatible)$/.exec(receipt.profile)?.[1];
     compare('verdict', !!mode && sameSummary(legacy, receipt.verdict, review(documents, mode), digest), 'reproduced');
-    if (oldMask) {
-      if (options.allowLegacy !== true) mismatches.push('legacyMask');
-    } else if (masked !== 'absent' || receipt.schema === MASKED_RECEIPT_SCHEMA) {
+    if (!oldMask && (masked !== 'absent' || receipt.schema === MASKED_RECEIPT_SCHEMA)) {
       compare('masked', maskedMatches(receipt.masked, documents,
         { ...options.maskOptions, ...(masker ? {} : { allowGuessable: true }) }));
     }
-    // A v0.10.0 receipt holds five counts, no digest of the documents.
-    content = mismatches.length > before ? 'differs' : legacy ? 'partial' : 'matches';
+    // A v0.10.0 receipt holds five counts, no digest of the documents. Events
+    // that were masked by the older calculation cannot be compared at all.
+    content = mismatches.length > before ? 'differs' : legacy || oldMask ? 'partial' : 'matches';
+    if (oldMask && options.allowLegacy !== true) mismatches.push('legacyMask');
   } else notices.push(entry('DOCUMENTS_NOT_COMPARED', 'only the receipt itself was checked; supply the original documents to repeat the review'));
 
   const recorded = recordedVerdict(receipt);

@@ -75,7 +75,7 @@ node scripts/epcis.cjs dte verify --file dte.json --verify-key ../my-keys/signin
 | `signer` | `matches-issuer` / `differs-from-issuer` | 키의 주인이 발행자와 같음 / 다름 |
 | | `matches-key-owner` / `differs-from-key-owner` | 발행자가 적혀 있지 않은 파일에서, 서명에 적힌 키가 말한 주인의 것임 / 아님 |
 | | `not-stated-by-caller` / `not-established` | `--key-owner`를 주지 않음 / 서명이 맞지 않아 말할 수 없음 |
-| `content` | `matches` / `differs` / `partial` / `not-checked` | `--source`나 `--file`로 준 원본과 같음 / 다름 / 일부만 확인함(원본 사건이 봉투에 다 들어 있지 않거나 v0.10.0 검증 기록) / 원본을 주지 않음. 확장 필드의 이름이 같아도 접두사(`ext` 등)가 가리키는 주소가 다르면 `differs`입니다. |
+| `content` | `matches` / `differs` / `partial` / `not-checked` | `--source`나 `--file`로 준 원본과 같음 / 다름 / 일부만 확인함(원본 사건이 봉투에 다 들어 있지 않거나, v0.10.0 검증 기록이거나, v0.14.1까지 가린 검증 기록) / 원본을 주지 않음. 확장 필드의 이름이 같아도 접두사(`ext` 등)가 가리키는 주소가 다르면 `differs`입니다. |
 | `authenticated` | `true` / `false` | 서명이 맞고, 유효 기간 안이고(기간이 없으면 알림을 남김), 키의 주인이 발행자와 같을 때만 `true`입니다. 아래 표의 `CONTEXT_ADDED_AFTER_SIGNING`이나 `CREDENTIAL_STATUS_NOT_CHECKED`가 있으면 `false`입니다. |
 
 | 상황 | `reason` | 종료 코드 |
@@ -131,11 +131,12 @@ node scripts/epcis.cjs contracts verifyTransparency --entry dte.json --receipt i
 | 4 | 항목이 2개였을 때의 로그가 지금 로그의 앞부분 그대로라는 증명을 만듭니다. |
 | 5 | 받은 쪽이 파일과 증명, 여러분의 공개키로 확인합니다. |
 
-**더하기 전에 옛 로그를 먼저 확인합니다.** 로그의 항목이 서명된 머리(`signedTreeHead`)와 맞지 않으면 `transparencyLog`, `transparencyReceipt`, `transparencyConsistency`는 아무것도 만들지 않고 종료 코드 2로 끝납니다. `transparencyLog`에 `--sign-key`를 주면 옛 머리의 서명까지 확인합니다.
+**더하기 전에 옛 로그를 먼저 확인합니다.** 로그의 항목이 옆에 적힌 해시나 서명된 머리(`signedTreeHead`)와 맞지 않으면 `transparencyLog`, `transparencyReceipt`, `transparencyConsistency`는 아무것도 만들지 않고 종료 코드 2로 끝납니다. `transparencyLog`에 `--sign-key`를 주면 옛 머리의 서명까지 확인합니다.
 
 | 상황 | 결과 |
 |---|---|
-| 항목을 바꾸거나 뺀 로그 | `TREE_HEAD_MISMATCH`, 종료 코드 2 |
+| 항목을 고치거나 빼고 해시는 그대로 둔 로그 | `LOG_MISMATCH`, 종료 코드 2. 맞지 않는 자리는 `path`에 나옵니다. |
+| 항목을 고치거나 빼고 해시까지 다시 계산한 로그 | `TREE_HEAD_MISMATCH`, 종료 코드 2 |
 | 다른 키로 서명한 머리 | `INVALID_TREE_HEAD_SIGNATURE`, 종료 코드 2. 키를 새로 만들었다면 `--verify-key`로 옛 공개키를 줍니다. |
 | 서명한 적이 없는 로그에 처음 서명 | `EXISTING_LOG_NOT_SIGNED`, 종료 코드 0, 검토 필요. 새 서명은 이미 들어 있던 항목까지 보증합니다. |
 

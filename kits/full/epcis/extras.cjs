@@ -46,13 +46,13 @@ function outputReview(report, opts) {
   if (report.reviewRequired && opts['fail-on-review']) process.exitCode = 2;
 }
 
-// What was made from a log, or why nothing was. A log that does not fit its own
-// signature is a negative verdict on that log, not a mistake on the command line.
+// What was made from a log, or why nothing was. A log that does not fit itself or
+// its signature is a negative verdict on that log, not a mistake on the command line.
 function outputLog(make) {
   let report;
   try { report = make(); } catch (e) {
     if (!(e instanceof ProfileError) || !LOG_REFUSALS.includes(e.code)) throw e;
-    report = { ok: false, code: e.code, reason: e.reason, reviewRequired: true, alerts: [{ reason: e.code, detail: e.reason }] };
+    report = { ok: false, code: e.code, path: e.path, reason: e.reason, reviewRequired: true, alerts: [{ reason: e.code, detail: e.path + ' — ' + e.reason }] };
     process.exitCode = 2;
   }
   output(report);

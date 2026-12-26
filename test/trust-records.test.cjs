@@ -84,6 +84,31 @@ test('a log that differs from its signed tree head is refused by everything that
   }
 });
 
+// No hash was computed again here: the usual result of an editor or a script.
+test('a log that somebody typed in is refused with the place that does not fit, not as a wrong command', t => {
+  const put = withDir(t), item = put('three.json', { n: 'three' });
+  const typed = {
+    'log.entries[0].leafHash': l => { l.entries[0].statement.n = 'FORGED'; },
+    'log.entries[1].leafHash': l => { l.entries[1].recordedAt = '2020-01-01T00:00:00Z'; },
+    'log.entries[1].artifactSchema': l => { l.entries[1].artifactSchema = 'x/1.0'; },
+    'log.entries[0].artifactDigest': l => { l.entries[0].artifactDigest = named(sha('x')); },
+    'log.entries[0].index': l => { l.entries.shift(); l.treeSize = l.entries.length; },
+    'log.treeSize': l => { l.entries.pop(); },
+    'log.rootHash': l => { l.rootHash = named(sha('x')); },
+  };
+  for (const [place, change] of Object.entries(typed)) {
+    const log = structuredClone(honest); change(log);
+    const file = put('typed.json', log);
+    for (const args of [['transparencyLog', '--existing-log', file, '--file', item], ['transparencyReceipt', '--log', file, '--index', '0'], ['transparencyConsistency', '--log', file, '--old-size', '1']]) {
+      const { code, report, stderr } = cli(t, ...args);
+      assert.deepEqual([code, report.ok, report.code, report.path, report.reviewRequired], [2, false, 'LOG_MISMATCH', place, true], args[0]);
+      assert.ok(stderr.includes('review required — 1 reason(s): LOG_MISMATCH') && report.alerts[0].detail.startsWith(place), stderr);
+    }
+  }
+  // What is no log at all stays a mistake on the command line.
+  assert.throws(() => cli(t, 'transparencyReceipt', '--log', item, '--index', '0'), e => e.code === 'InvalidInput');
+});
+
 test('a head that was made to fit is caught by its signature when the log is signed again', () => {
   const forged = written([{ n: 'FORGED' }, { n: 'two' }]), fitted = { ...forged, signedTreeHead: { ...head, rootHash: forged.rootHash } };
   const { proof, ...bare } = fitted.signedTreeHead;

@@ -205,32 +205,34 @@ const leafOfEntry = (version, { recordedAt, artifactSchema }, statement) => hash
 
 const limitsOf = version => [...(version === LOG_V1 || version === RECEIPT_V1 ? TRANSPARENCY_LIMITS_V1 : TRANSPARENCY_LIMITS)];
 
+// The entries, their numbers and the hashes next to them have to fit together.
+// Where they do not, the log was changed or damaged after it was written.
+const fits = (ok, at, reason) => check(ok, at, reason, 'LOG_MISMATCH');
+
 function entryLeafHashes(log) {
   check(log && typeof log === 'object' && [LOG_V1, LOG_V2].includes(log.schema),
     'log', 'expected an ' + LOG_V2 + ' or ' + LOG_V1 + ' object', 'InvalidInput');
   check(log.hashAlgorithm === 'sha256', 'log.hashAlgorithm', 'only sha256 transparency logs are supported', 'InvalidInput');
   check(Array.isArray(log.entries), 'log.entries', 'expected an array of log entries', 'InvalidInput');
-  check(log.treeSize === log.entries.length, 'log.treeSize', 'log treeSize does not match entries.length', 'InvalidInput');
+  fits(log.treeSize === log.entries.length, 'log.treeSize', 'log treeSize does not match entries.length');
   const hashes = [];
   for (let i = 0; i < log.entries.length; i++) {
     const entry = log.entries[i], at = `log.entries[${i}]`;
-    check(entry && typeof entry === 'object' && entry.index === i,
-      at, 'log entries must be densely indexed starting at 0', 'InvalidInput');
+    check(entry && typeof entry === 'object', at, 'expected an object', 'InvalidInput');
+    fits(entry.index === i, at + '.index', 'log entries must be densely indexed starting at 0');
     const statement = normalizeStatement(entry.statement);
     if (log.schema === LOG_V2) {
       instant(entry.recordedAt, at + '.recordedAt');
-      check(entry.artifactSchema === artifactSchemaOf(statement), at + '.artifactSchema',
-        'entry artifactSchema does not match its statement', 'InvalidInput');
+      fits(entry.artifactSchema === artifactSchemaOf(statement), at + '.artifactSchema', 'entry artifactSchema does not match its statement');
     }
     const computed = leafOfEntry(log.schema, entry, statement);
-    check(entry.leafHash === formatDigest(computed), at + '.leafHash', log.schema === LOG_V1
-      ? 'entry leafHash does not match canonical statement' : 'entry leafHash does not match its statement, recordedAt and artifactSchema', 'InvalidInput');
-    check(entry.artifactDigest === artifactDigestOf(statement),
-      at + '.artifactDigest', 'entry artifactDigest does not match canonical statement', 'InvalidInput');
+    fits(entry.leafHash === formatDigest(computed), at + '.leafHash', log.schema === LOG_V1
+      ? 'entry leafHash does not match canonical statement' : 'entry leafHash does not match its statement, recordedAt and artifactSchema');
+    fits(entry.artifactDigest === artifactDigestOf(statement), at + '.artifactDigest', 'entry artifactDigest does not match canonical statement');
     hashes.push(computed);
   }
   const computedRoot = formatDigest(merkleTreeHash(hashes));
-  check(log.rootHash === computedRoot, 'log.rootHash', 'log rootHash does not match Merkle root of entries', 'InvalidInput');
+  fits(log.rootHash === computedRoot, 'log.rootHash', 'log rootHash does not match Merkle root of entries');
   checkTreeHead(log, computedRoot);
   return hashes;
 }
@@ -238,7 +240,7 @@ function entryLeafHashes(log) {
 // Anybody who can write the file can recompute the hashes of a changed log,
 // but not the signature. So a log that differs from its signed tree head was
 // changed after it was signed, and nothing may be made from it.
-const LOG_REFUSALS = Object.freeze(['TREE_HEAD_MISMATCH', 'INVALID_TREE_HEAD_SIGNATURE', 'MISSING_SIGNED_TREE_HEAD']);
+const LOG_REFUSALS = Object.freeze(['LOG_MISMATCH', 'TREE_HEAD_MISMATCH', 'INVALID_TREE_HEAD_SIGNATURE', 'MISSING_SIGNED_TREE_HEAD']);
 function checkTreeHead({ schema, entries, signedTreeHead: head }, rootHash) {
   if (head === undefined) return;
   check(head !== null && typeof head === 'object' && head.schema === headSchemaOf(schema), 'log.signedTreeHead',
