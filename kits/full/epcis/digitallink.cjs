@@ -89,9 +89,13 @@ function fail(code, message) {
   throw new ProfileError('identifier', message, code);
 }
 
+// Every reader of a web address removes such a part, even in the form %2E.
+const steps = value => /^\.{1,2}$/.test(value)
+  ? bad('a value that is only "." or ".." cannot be written in a web address, because it is read there as a step between folders') : null;
+
 function obey(parts) {
   for (const [ai, value] of parts) {
-    const problem = problemOf(ai, value);
+    const problem = problemOf(ai, value) || steps(value);
     if (problem) fail(problem.code, problem.reason);
   }
 }
@@ -248,15 +252,48 @@ const QUALIFIES = { 10: ['01', '8006'], 21: ['01', '8006'], 22: ['01', '8006'], 
 // Keys without a check digit. Any text can follow these numbers in an address.
 const LOOSE = ['401', '8004', '8010'];
 
+// Names that earlier Digital Link versions allowed instead of the AI numbers.
+const SHORT = { gtin: '01', itip: '8006', cpid: '8010', gln: '414', party: '417', gsrnp: '8017', gsrn: '8018', gcn: '255',
+  sscc: '00', gdti: '253', ginc: '401', gsin: '402', grai: '8003', giai: '8004', cpv: '22', lot: '10', ser: '21' };
+const numberOf = name => Object.hasOwn(SHORT, name) ? SHORT[name] : name;
+
+// All other application identifiers of the GS1 Barcode Syntax Dictionary.
+const DATE = /^(?:1[1-35-7]|7006)$/, MEASURE = /^3(?:1[0-6]|2\d|3[0-7]|4\d|5[0-7]|6\d)[0-5]$/;
+const OTHERS = new RegExp('^(?:0[23]|20|24[0-3]|25[01]|30|37|39[0-3]\\d|394[0-3]|395[0-5]|40[03]|41[0-356]|42[0-7]|43[01]\\d|432[0-6]|433[0-3]|' +
+  '700[1-57-9]|701[01]|702[0-3]|703\\d|7041|71[0-7]|723\\d|724[0-2]|725\\d|800[125789]|801[2-4]|8020|8026|8030|804[0-3]|811[0-2]|8200|9\\d)$');
+
 // An application identifier and its value behind a key, or why it cannot be
 // there. Two serials below a numbered company folder must never get one key,
-// so nothing that names something else is passed over. A number that names
-// nothing (17, 3103) may follow a key that has a check digit.
-function qualifierProblem(ai, k, v) {
+// so nothing that names something else is passed over. A date (17) or a measure
+// (3103) names nothing, and its value has a fixed form. Any other identifier
+// may only follow a key that already names one thing: .../01/<GTIN>/30/1 and
+// /30/2 may be two units.
+function qualifierProblem(ai, k, v, named) {
   if (!/^\d{2,4}$/.test(k) || !v) return bad('expected each application identifier once, with a value');
   if (PRIMARY.includes(k)) return bad(`${k} starts another GS1 key and cannot qualify ${ai}`);
   if (Object.hasOwn(QUALIFIES, k) ? !QUALIFIES[k].includes(ai) : LOOSE.includes(ai)) return bad(`${k} does not qualify ${ai}`);
-  return Object.hasOwn(RULES, k) ? problemOf(k, v) : null;
+  if (Object.hasOwn(QUALIFIES, k)) return (Object.hasOwn(RULES, k) ? problemOf(k, v) : null) || steps(v);
+  if (DATE.test(k)) return /^\d\d(?:0[1-9]|1[0-2])(?:[0-2]\d|3[01])$/.test(v) ? null : bad(`${k} needs a date of 6 digits`);
+  if (MEASURE.test(k)) return /^\d{6}$/.test(v) ? null : bad(`${k} needs 6 digits`);
+  if (!OTHERS.test(k)) return bad(`${k} is not a GS1 application identifier, so the address names something else`);
+  return named ? steps(v) : bad(`${k} does not say which one is meant, and no serial number does`);
+}
+
+// Whether the key itself names one thing, not a class, a lot or a place.
+const ONE = { 253: 13, 255: 13, 8003: 14 };
+const namesOne = (ai, value, ais) => ['00', '402', '8017', '8018'].includes(ai) || value.length > ONE[ai] || ['21', '235', '254'].some(k => ais.includes(k));
+
+// Whether an address of a company that cannot be read was meant to be a GS1
+// Digital Link. Rooms, orders and process steps are not: 01 and 00 are common
+// names of folders, so a long number behind them is not enough.
+function meant(name, ai, written, value, ais) {
+  if (name !== ai) return /^\d{12}/.test(written) || (ai === '01' && /^\d{8}/.test(written));
+  const qualified = ais.some(k => QUALIFIES[k]?.includes(ai));
+  if (LOOSE.includes(ai)) return qualified && /^\d{6}/.test(value);
+  if (!/^\d{12}/.test(written)) return false;
+  if (!problemOf(ai, value)) return true;
+  if (ai === '01') return /^0\d{13}$/.test(written) || qualified;
+  return ai !== '00' || /^\d{16,20}$/.test(value);
 }
 
 /**
@@ -264,16 +301,18 @@ function qualifierProblem(ai, k, v) {
  * own path in front of the key, and add a query string. That path may contain
  * numbers which look like a key, so the last one that is complete counts.
  *
- * { ai, value, qualifiers, home, at, before, url }, or { problem, home }.
+ * { ai, value, qualifiers, home, at, before, url }, or { problem, home, near }.
  * at is the position of the key among the parts of the path. On a private
  * domain a value that breaks its rule may simply not be a GS1 identifier. On
- * id.gs1.org it is a broken one.
+ * id.gs1.org it is a broken one. near is the problem of an address on a private
+ * domain that was probably meant to be one.
  */
 function readLink(address) {
   const url = new URL(address), home = /^id\.gs1\.org\.?$/i.test(url.hostname);
   let segments;
   try {
-    segments = url.pathname.split('/').slice(1).map(decodeURIComponent);
+    // url.pathname has lost the parts "." and ".." and with them a serial.
+    segments = address.replace(/^https?:\/*[^/?#]*/i, '').split(/[?#]/, 1)[0].split('/').slice(1).map(decodeURIComponent);
   } catch {
     return { home, problem: bad('invalid percent-encoding') };
   }
@@ -281,9 +320,9 @@ function readLink(address) {
     if (home) return { home, problem: bad('a GS1 Digital Link does not end in a slash') };
     segments.pop();
   }
-  let problem = null;
+  let problem = null, near = null;
   for (let i = home ? 0 : segments.length - 2; i >= 0 && i + 1 < segments.length; i--) {
-    const ai = segments[i], rest = segments.slice(i + 2);
+    const ai = numberOf(segments[i]), rest = segments.slice(i + 2), ais = rest.filter((_, j) => j % 2 === 0).map(numberOf);
     if (!PRIMARY.includes(ai)) continue;
     const short = ai === '01' && /^(?:\d{8}|\d{12,13})$/.test(segments[i + 1]);
     const value = short ? segments[i + 1].padStart(14, '0') : segments[i + 1];
@@ -293,14 +332,15 @@ function readLink(address) {
     if (!wrong && !home && LOOSE.includes(ai) && !/^\d{6}/.test(value)) wrong = bad('a GS1 Company Prefix has 6 to 12 digits');
     if (!wrong && rest.length % 2) wrong = bad('expected a value after each application identifier in the path');
     for (let j = 0; j < rest.length && !wrong; j += 2) {
-      const [k, v] = [rest[j], rest[j + 1]];
-      wrong = k in qualifiers ? bad('expected each application identifier once, with a value') : qualifierProblem(ai, k, v);
+      const [k, v] = [ais[j / 2], rest[j + 1]];
+      wrong = k in qualifiers ? bad('expected each application identifier once, with a value') : qualifierProblem(ai, k, v, namesOne(ai, value, ais));
       qualifiers[k] = v;
     }
     if (!wrong) return { ai, value, qualifiers, home, at: i, before: segments.slice(0, i).join('/'), url };
     problem ||= wrong;
+    if (!home && meant(segments[i], ai, segments[i + 1], value, ais)) near ||= wrong;
   }
-  return { home, problem: problem || bad(home ? 'unsupported or malformed GS1 Digital Link path' : 'no GS1 key in this web address', home ? 'UnsupportedScheme' : 'UnsupportedDomain') };
+  return { home, near, problem:problem || bad(home ? 'unsupported or malformed GS1 Digital Link path' : 'no GS1 key in this web address', home ? 'UnsupportedScheme' : 'UnsupportedDomain') };
 }
 
 const BY_AI = Object.fromEntries(Object.entries(SCHEMES).filter(([, s]) => s.ai.length === 1).map(([scheme, s]) => [s.ai[0], scheme]));
@@ -403,6 +443,7 @@ module.exports = {
   SCHEMES,
   RULES,
   PRIMARY,
+  numberOf,
   problemOf,
   readLink,
   checkDigit,
