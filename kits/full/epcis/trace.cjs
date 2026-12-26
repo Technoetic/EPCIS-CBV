@@ -637,7 +637,7 @@ function trace(h, root, at, options = {}) {
     const dropped = new Set(view.twice.filter(x => x.same).map(x => x.id));
     for (const m of view.counted) {
       if (!affected(m.member) || !exists(m.member, time) || dropped.has(m.member)) continue;
-      const quantity = quantityAt(m, time), known = loads.get(m);
+      const quantity = quantityAt(m, time, !leaving), known = loads.get(m);
       if (known) {
         known.quantity = known.quantity === null || quantity === null ? null : Math.max(known.quantity, quantity);
         continue;
