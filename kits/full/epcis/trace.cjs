@@ -879,25 +879,36 @@ function trace(h, root, at, options = {}) {
   // right before or after it. What came back in between can go again. Amounts
   // are compared to six decimals.
   function sameTwice(list, between) {
-    const groups = new Map(), size = q => Math.round(q.quantity * 1e6);
+    const groups = new Map(), at = q => q.scan.time, inTime = (x, y) => (x < y ? -1 : x > y ? 1 : 0);
     for (const q of list) if (q.quantity !== null) push(groups, JSON.stringify([q.uom, q.load ? 'load' : q.scan.kind, q.load ? null : q.scan.ev.type]), q);
-    for (const all of groups.values()) all.sort((x, y) => (x.scan.time < y.scan.time ? -1 : x.scan.time > y.scan.time ? 1 : 0));
-    for (const row of groups.values()) {
-      for (const single of groups.values()) {
+    const rows = [...groups.values()].map(all => all.sort((x, y) => inTime(at(x), at(y)))), stops = between.map(at).sort(inTime);
+    for (const row of rows) {
+      const times = row.map(at), sizes = row.map(q => Math.round(q.quantity * 1e6));
+      for (const single of rows) {
         if (single === row || single[0].uom !== row[0].uom) continue;
         for (const q of single) {
-          for (let i = 0, j = 0, sum = 0; j < row.length; j++) {
-            sum += size(row[j]);
-            while (i <= j && sum > size(q)) sum -= size(row[i++]);
+          // Only as far as the last arrival before it and the next one after it.
+          const before = placeOf(stops, at(q), true), after = placeOf(stops, at(q)), size = Math.round(q.quantity * 1e6);
+          const first = before ? placeOf(times, stops[before - 1], true) : 0, end = after < stops.length ? placeOf(times, stops[after]) : row.length;
+          for (let i = first, j = first, sum = 0; j < end; j++) {
+            sum += sizes[j];
+            while (i <= j && sum > size) sum -= sizes[i++];
             if (i > j) sum = 0;
-            if (sum !== size(q) || i > j || (i < j && !lineOf(q, row, i, j))) continue;
-            const from = row[i].scan.time < q.scan.time ? row[i] : q, to = row[j].scan.time > q.scan.time ? row[j] : q;
-            if (!between.some(x => x.scan.time >= from.scan.time && x.scan.time <= to.scan.time)) return to;
+            if (sum === size && i <= j && (i === j || lineOf(q, row, i, j))) return at(row[j]) > at(q) ? row[j] : q;
           }
         }
       }
     }
     return null;
+  }
+  // Where in a list in order of time this moment begins, or where it is over.
+  function placeOf(times, time, over = false) {
+    let from = 0, to = times.length;
+    while (from < to) {
+      const middle = (from + to) >> 1;
+      if (over ? times[middle] <= time : times[middle] < time) from = middle + 1; else to = middle;
+    }
+    return from;
   }
   function lineOf(q, row, i, j) {
     if (q.load || row.slice(i, j + 1).some(x => x.scan.ev.type === q.scan.ev.type)) return false;

@@ -159,6 +159,15 @@ test('one amount on two kinds of record may be counted twice', () => {
   ]);
 });
 
+test('a lot that moves thousands of times is read in seconds', () => {
+  const events = [make(1, [kg(RAW)], [q(PART, 1e6)])];
+  for (let i = 0; i < 1200; i++) for (const [j, step] of ['departing', 'receiving', 'shipping', 'receiving'].entries()) events.push(scan(2 + (4 * i + j) / 600, step, q(PART, 100)));
+  const docs = []; for (let i = 0; i < events.length; i += 900) docs.push(doc(events.slice(i, i + 900)));
+  const start = Date.now(), out = trace(history(docs), RAW);
+  assert.deepEqual([left(out), out.alerts], [[240000], []]);
+  assert.ok(Date.now() - start < 8000, 'took ' + (Date.now() - start) + ' ms');
+});
+
 test('a container that leaves full on paper after its lot was used by name', () => {
   const inbound = (id, hour = 0) => [pack(hour, id, kg(RAW, 500)), scan(hour + 0.5, 'receiving', id)], use = (n = 500) => make(1, [kg(RAW, n)], [NEXT]), out = ship(9, NEXT);
   table([
