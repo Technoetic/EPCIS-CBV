@@ -76,7 +76,7 @@ node scripts/epcis.cjs cbv validate --file kits/full/examples/cbv/base.json --fi
 <a id="receipt"></a>
 ### 검증 기록(receipt) 확인하기
 
-`cbv validate --receipt`는 판정에 검증 기록(receipt, `epcis/validation-receipt/1.1`)을 붙입니다. 어떤 문서를 어떤 규칙으로 검사해 무슨 결과가 나왔는지 해시로 남긴 것입니다. 옵션을 생략한 기본 출력은 그대로입니다. Windows PowerShell 5.1에서는 `>` 대신 [Out-File로 저장](results.md#save)하세요.
+`cbv validate --receipt`는 판정에 검증 기록(receipt, `epcis/validation-receipt/1.1`, `--mask`를 쓰면 `1.2`)을 붙입니다. 어떤 문서를 어떤 규칙으로 검사해 무슨 결과가 나왔는지 해시로 남긴 것입니다. 옵션을 생략한 기본 출력은 그대로입니다. Windows PowerShell 5.1에서는 `>` 대신 [Out-File로 저장](results.md#save)하세요.
 
 ```sh
 node scripts/epcis.cjs cbv validate --file kits/full/examples/epcis/r7.json --profile compatible --receipt > receipt.json
@@ -96,8 +96,7 @@ node scripts/epcis.cjs contracts verifyReceipt --receipt receipt.json --file kit
 
 **해시로 알 수 없는 것도 있습니다.** 기본은 서명이 없어서 내용을 고친 사람이 `digest`까지 다시 계산할 수 있습니다. 이렇게 고친 검증 기록은 `--file` 없이는 통과합니다. 서명은 `contracts validationReceipt --sign-key`로 붙이고 `contracts verifyReceipt --verify-key`로 확인합니다([사용법](signing.md#sign)). `cbv validate --receipt`는 서명 옵션을 받지 않습니다.
 
-<!-- check: x -->
-`--mask`를 쓰면 식별자를 가립니다. 짐작한 번호를 넣어 알아내지 못하도록 비밀값이 필요합니다([만드는 법](signing.md#mask)). 원본과 비밀값을 가진 사람은 원본이 맞는지 확인할 수 있습니다.
+`--mask`를 쓰면 식별자를 가립니다. 짐작한 번호를 넣어 알아내지 못하도록 비밀값이 필요합니다([만드는 법](signing.md#mask)). 원본과 비밀값을 가진 사람은 원본이 맞는지 확인할 수 있습니다. v0.14.1까지 `--mask`로 만든 검증 기록은 `--file`과 대조할 때 `legacyMask`로 표시하고 거절합니다. 새로 발행하거나 `--allow-legacy`를 붙이세요.
 
 검증 기록을 포함한 출력은 64 MiB까지 발행하고 읽습니다. `--mask`는 사건 전체를 다시 담으므로 큰 파일을 여러 개 묶으면 넘을 수 있습니다. 이때는 발행을 거절하니 문서를 나눠 발행하세요.
 
@@ -148,7 +147,7 @@ node scripts/epcis.cjs contracts withdrawalImpact --receipt 내-검증기록-1.j
 | `estimated` | 검증 기록만으로는 제외할 수 없는 후보입니다. 규칙이 문제를 놓친 경우, 목록에 없는 규칙셋, 건수나 해시의 앞뒤가 맞지 않는 검증 기록, 규칙 코드가 없는 v0.10.0 검증 기록이 여기에 들어갑니다. 이유는 `because`에 표시합니다. |
 | `null` | 기록된 철회에 기대지 않았습니다. 규칙이 옳다는 뜻은 아닙니다. |
 
-다시 볼 검증 기록이 있으면 종료 코드 2를 반환합니다. 옛 검증 기록은 고치지 않습니다. 이 명령은 서명을 확인하지 않으므로 앞뒤가 맞게 고친 검증 기록은 가려내지 못합니다. 기본은 서명이 없고 `contracts validationReceipt --sign-key`로 붙입니다. 원본 문서로 `cbv validate --receipt`를 다시 실행해 새로 발행하세요. 전달한 검증 기록만 찾으므로, 검증 기록 없이 `--cbv`로 저장한 사건은 나오지 않습니다.
+다시 볼 검증 기록이 있으면 종료 코드 2를 반환합니다. 옛 검증 기록은 고치지 않습니다. `--verify-key`를 주면 서명도 확인하고, 맞지 않는 검증 기록은 후보로 남깁니다(`doubtful`). 서명이 없는 검증 기록은 앞뒤가 맞게 고쳤을 때 가려내지 못합니다. 기본은 서명이 없고 `contracts validationReceipt --sign-key`로 붙입니다. 원본 문서로 `cbv validate --receipt`를 다시 실행해 새로 발행하세요. 전달한 검증 기록만 찾으므로, 검증 기록 없이 `--cbv`로 저장한 사건은 나오지 않습니다.
 
 <a id="weighted-lineage"></a>
 ### 수량 가중 계보와 판정 프로파일
@@ -178,10 +177,10 @@ node scripts/epcis.cjs contracts weightedBlastRadius --file kits/full/examples/e
 | `massBalance[].status` | 단위별 수지가 `balanced`, `imbalanced`, 수량을 알 수 없어 `unknown` 중 하나입니다. 서로 다른 단위는 환산하지 않습니다. |
 | `custody.model` | `identity-preservation`, `segregation`, `mass-balance`, `unknown` 중 하나와 분율이 알려진 노드의 비율인 `provenanceCoverage`를 함께 표시합니다. |
 
-`judgmentProfile`은 판정 뒤의 선택을 선언으로 고정합니다. 결정은 허용오차(`tolerance`), 마스킹 수준(`masking`), 그래프 깊이(`graphDepth`), 센서 임계(`sensorThreshold`) 네 가지이며, 이름 있는 프로파일 `baseline`, `strict`, `recall` 중 하나를 고르거나 `--profile-file`로 네 결정을 모두 선언합니다. 일부만 선언하면 거절합니다. 판정에는 프로파일, 입력 문서, 규칙셋, 검증 기록의 해시가 남습니다.
+`judgmentProfile`은 판정 뒤의 선택을 선언으로 고정합니다. 결정은 허용오차(`tolerance`), 마스킹 수준(`masking`), 그래프 깊이(`graphDepth`), 센서 임계(`sensorThreshold`) 네 가지이며, 이름 있는 프로파일 `baseline`, `strict`, `recall` 중 하나를 고르거나 `--profile-file`로 네 결정을 모두 선언합니다. 일부만 선언하면 거절합니다. 판정에는 프로파일, 입력 문서, 규칙셋, 검증 기록의 해시가 남습니다. `strict`는 판정 안의 식별자를 가리므로 `--secret-file`이 필요합니다([만드는 법](signing.md#mask)). 다시 확인할 때도 같은 비밀값을 줍니다.
 
 ```sh
-node scripts/epcis.cjs contracts judgmentProfile --file kits/full/examples/epcis/r7.json --root https://id.gs1.org/01/09520123456795/10/R7 --profile strict > judgment.json
+node scripts/epcis.cjs contracts judgmentProfile --file kits/full/examples/epcis/r7.json --root https://id.gs1.org/01/09520123456795/10/R7 --profile baseline > judgment.json
 node scripts/epcis.cjs contracts judgmentStaleness --judgment judgment.json --file kits/full/examples/epcis/r7.json
 ```
 

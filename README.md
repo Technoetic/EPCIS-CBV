@@ -262,7 +262,7 @@ node scripts/epcis.cjs contracts lineageLeadTime --file kits/full/examples/epcis
 node scripts/epcis.cjs contracts validationReceipt --file kits/full/examples/epcis/r7.json > receipt.json
 node scripts/epcis.cjs contracts verifyReceipt --receipt receipt.json --file kits/full/examples/epcis/r7.json
 node scripts/epcis.cjs contracts withdrawalImpact --receipt receipt.json
-node scripts/epcis.cjs contracts judgmentProfile --file kits/full/examples/epcis/r7.json --root https://id.gs1.org/01/09520123456795/10/R7 --profile strict > judgment.json
+node scripts/epcis.cjs contracts judgmentProfile --file kits/full/examples/epcis/r7.json --root https://id.gs1.org/01/09520123456795/10/R7 --profile baseline > judgment.json
 node scripts/epcis.cjs contracts judgmentStaleness --judgment judgment.json --file kits/full/examples/epcis/r7.json
 node scripts/epcis.cjs contracts convertUnit --value 1500 --from GRM --to KGM
 node scripts/epcis.cjs contracts auditUnit --code KGM --code 84  # 종료 코드 2
