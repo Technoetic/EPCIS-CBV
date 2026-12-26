@@ -115,6 +115,7 @@ const commands = {
       ['file', 'any.json', 'file to add, up to 256', 'repeat'],
       ['existing-log', 'log.json', 'continue this log'],
       ['timestamp', 'instant', 'time to write down (default: now)'],
+      ['verify-key', 'key.pub.pem', 'public key that signed --existing-log, when --sign-key is another key'],
       ...SIGN,
     ] },
     transparencyReceipt: { does: 'Prove that one entry is in a log.', guide: 'docs/signing.md#log', options: [

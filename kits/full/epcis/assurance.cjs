@@ -511,6 +511,19 @@ function receiptMasker(receipt, options) {
   return createMasker(options.maskOptions);
 }
 
+// What the receipt says about its documents. An intact receipt of a check that
+// failed must not read like a check that passed.
+function recordedVerdict({ profile, verdict }) {
+  const { valid = null, errors = null, warnings = null, codes } = verdict !== null && typeof verdict === 'object' ? verdict : {};
+  const shown = { profile: typeof profile === 'string' ? profile : null, valid, errors, warnings };
+  if (valid === true && errors === 0) return { shown, alerts: [] };
+  const failed = valid === false || (Number.isSafeInteger(errors) && errors > 0);
+  return { shown, alerts: [failed
+    ? entry('RECORDED_VERDICT_FAILED', 'the receipt records a check that the documents did not pass; valid is about the receipt, not about the documents',
+      { errors, ...(codes !== null && typeof codes === 'object' ? { codes: Object.keys(codes).slice(0, 5) } : {}) })
+    : entry('RECORDED_VERDICT_NOT_READABLE', 'the receipt does not say whether the documents passed')] };
+}
+
 const WHY = {
   legacyFormat: 'the receipt was issued by v0.10.0 and holds no hash of the documents or the code',
   legacyMask: 'the masked events were made by an older calculation; issue the receipt again, or accept it unchecked with --allow-legacy',
@@ -585,6 +598,8 @@ function verifyReceipt(input, overrides = {}, options = {}) {
     content = mismatches.length > before ? 'differs' : legacy ? 'partial' : 'matches';
   } else notices.push(entry('DOCUMENTS_NOT_COMPARED', 'only the receipt itself was checked; supply the original documents to repeat the review'));
 
+  const recorded = recordedVerdict(receipt);
+  alerts.push(...recorded.alerts);
   const own = [...mismatches];
   const trust = assessTrust(receipt, options);
   if (withKey || (!legacy && receipt.proof !== undefined)) {
@@ -602,6 +617,7 @@ function verifyReceipt(input, overrides = {}, options = {}) {
     valid,
     authenticated: valid && trust.authenticated,
     reviewRequired: allAlerts.length > 0,
+    verdict: recorded.shown,
     signature: trust.signature, validity: trust.validity, signer: trust.signer, keyOwner: trust.keyOwner, content,
     receiptSchema: receipt.schema,
     mismatches, changedCode, checks,

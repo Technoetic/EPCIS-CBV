@@ -18,14 +18,15 @@
 //     complements withdrawalImpact, which searches by withdrawn rule; here
 //     the trigger is changed input or rules, not a withdrawn rule.
 
-const { check, object } = require('./profile.cjs');
+const { check, object, ProfileError } = require('./profile.cjs');
+const { history } = require('./history.cjs');
 const { keyOf } = require('./identity.cjs');
-const { things } = require('./joins.cjs');
+const { things, read } = require('./joins.cjs');
 const { digestOf, validationReceipt, rulesetCommitment } = require('./assurance.cjs');
 const { identifierKind, reach, review, unknownInputs, count, aliases, entry } = require('./blast.cjs');
 const { signDataIntegrity, assessTrust, alertsFrom, SIGNING_LIMITS } = require('./signing.cjs');
 const { canonicalJson } = require('./dte.cjs');
-const { createMasker, secretIdOf, KEYED } = require('./masking.cjs');
+const { createMasker, secretIdOf, hiddenValues, KEYED } = require('./masking.cjs');
 const {
   convertUnit, extensiveGroupForCodes, auditUnitCode,
 } = require('./cbv/unit-convert.cjs');
@@ -446,9 +447,12 @@ function judge(documents, options = {}) {
     inputDigest: digestOf(inputs),
     rulesetDigest: receipt.ruleset.digest,
     receiptDigest: receipt.digest,
-    verdict: { valid, errors, warnings },
+    // Everything that was chosen is written down, so that checkJudgment can
+    // calculate the same judgment again.
+    verdict: { profile: receipt.profile, valid, errors, warnings },
     lineage: { calculation: LINEAGE_CALCULATION, observed: lineage.observed, counts: lineage.counts,
-      budget: lineage.budget, truncated: lineage.truncated, omitted: lineage.omitted, depthLimited: lineage.depthLimited,
+      exclude: (options.exclude || []).map(names.hash), budget: lineage.budget,
+      truncated: lineage.truncated, omitted: lineage.omitted, depthLimited: lineage.depthLimited,
       custody: lineage.custody,
       massBalance: lineage.massBalance.map(({ eventIDs, uom, status }) => ({ eventIDs: eventIDs.map(id => names.hash(id)), uom, status })) },
     notEvaluated: threshold ? ['sensorThreshold'] : [],
@@ -474,9 +478,60 @@ function judge(documents, options = {}) {
   return sealed;
 }
 
+// The digest of a judgment protects nothing by itself: whoever edits the
+// numbers can compute it again. With the same documents and the same choices
+// the numbers can be calculated again, and that settles it.
+//
+// { judgment } the same judgment made again, { why } it cannot be made again,
+// { wrong } no judgment of these documents can look like the given one.
+function judgeAgain(judgment, profile, documents, maskOptions, sameRules) {
+  const { lineage, verdict } = judgment;
+  let { root } = judgment, { exclude } = lineage;
+  try {
+    if (profile.decisions.masking === 'identifiers') {
+      if (exclude?.length) return { why: 'it left identifiers out, and they are masked in it' };
+      // The root is masked too. The documents are here, so look for it there.
+      const { hash } = maskedNames(maskOptions), { raw, effective } = history(documents), { seen, lots } = read(effective);
+      const named = new Set([...seen, ...lots.keys(), ...raw.flatMap(ev => hiddenValues(ev).map(x => keyOf(x.value)))]);
+      root = [...named].find(key => hash(key) === judgment.root);
+      if (root === undefined) {
+        return lineage.observed === false ? { why: 'its root is masked and does not occur in these documents' }
+          : { wrong: [{ field: 'root', detail: 'the documents do not name the masked root, and the judgment says that they do' }] };
+      }
+    }
+    return { judgment: judge(documents, { root, budget: lineage.budget, exclude, maskOptions,
+      profile: { name: profile.name, decisions: profile.decisions },
+      mode: /^epcis\/cbv\/2\.0\/(compliant|compatible)$/.exec(verdict?.profile)?.[1] }) };
+  } catch (e) {
+    if (!(e instanceof ProfileError)) throw e;
+    if (!sameRules) return { why: 'the present ruleset refuses these documents (' + e.message + ')' };
+    return { wrong: [{ field: e.path, detail: 'these documents and choices give no judgment: ' + e.message }] };
+  }
+}
+
+// Which fields of two judgments differ. The seal, the ruleset and the signature
+// are compared by themselves, the receipt follows from the documents and the
+// ruleset, and limits and detail are guidance text.
+function differences(judgment, again, sameRules) {
+  const flat = ({ digest, proof, limits, rulesetDigest, receiptDigest, lineage, alerts, notices, ...rest }) => {
+    const bare = list => (Array.isArray(list) ? list.map(x => (x && typeof x === 'object' ? { ...x, detail: undefined } : x)) : list);
+    return { ...rest, alerts: bare(alerts), notices: bare(notices), ...Object.fromEntries(Object.entries(lineage).map(([k, v]) => ['lineage.' + k, v])) };
+  };
+  const text = value => (value === undefined ? undefined : canonicalJson(JSON.parse(JSON.stringify(value))));
+  const a = flat(judgment), b = flat(again), found = [];
+  for (const field of new Set([...Object.keys(b), ...Object.keys(a)])) {
+    if (text(a[field]) === text(b[field]) || (field === 'verdict' && !sameRules)) continue;
+    // Long lists are named and not repeated.
+    const short = [a[field], b[field]].every(v => (text(v) || '').length <= 400);
+    found.push({ field, ...(short ? { recorded: a[field] ?? null, recalculated: b[field] ?? null } : {}) });
+  }
+  return found;
+}
+
 // Stale propagation: the same judgment checked against current inputs and
 // the current ruleset. A withdrawn rule is withdrawalImpact's trigger;
-// changed input or rules are this one's.
+// changed input or rules are this one's. With the documents the judgment is
+// also made again, and other numbers mean that it was edited.
 // verifyKey, keyOwner and at are explained at assessTrust in signing.cjs.
 function checkJudgment(judgment, options = {}) {
   object(judgment, 'judgment');
@@ -495,13 +550,16 @@ function checkJudgment(judgment, options = {}) {
   if (lineageChanged) reasons.push('lineage-calculation-changed');
   const checks = { lineageCalculation: lineageChanged ? 'changed' : 'match', seal: reasons.includes('seal-mismatch') ? 'mismatch' : 'match',
     profile: reasons.includes('profile-changed') ? 'mismatch' : 'match',
-    inputs: 'not-checked', ruleset: 'not-checked' };
+    inputs: 'not-checked', ruleset: 'not-checked', contents: 'not-checked' };
+  let maskOptions;
   if (options.documents !== undefined) {
     check(Array.isArray(options.documents) && options.documents.length > 0,
       'documents', 'supply at least one document');
     const keyed = judgment.masking?.scheme === KEYED, secret = options.maskOptions?.secret;
     check(!keyed || secret !== undefined, 'secret', 'the judgment was masked with a secret; supply it with --secret-file to compare the documents');
     check(!keyed || judgment.masking.secretId === secretIdOf(secret), 'secret', 'this is not the secret that the judgment was masked with');
+    const tag = judgment.masking?.hashTag;
+    maskOptions = { ...(keyed ? { secret } : { allowGuessable: true }), ...(typeof tag === 'string' ? { tag } : {}) };
     const same = digestOf(options.documents.map(keyed ? maskedNames({ secret }).digest : digestOf)) === judgment.inputDigest;
     checks.inputs = same ? 'match' : 'changed';
     if (!same) reasons.push('inputs-changed');
@@ -509,6 +567,14 @@ function checkJudgment(judgment, options = {}) {
   const currentRuleset = rulesetCommitment(options.rulesetOverrides || {}).digest;
   checks.ruleset = currentRuleset === judgment.rulesetDigest ? 'match' : 'changed';
   if (checks.ruleset === 'changed') reasons.push('ruleset-changed');
+  const again = options.documents === undefined ? { why: 'no documents were supplied' }
+    : checks.inputs !== 'match' ? { why: 'these are not the documents it was made from' }
+    : lineageChanged ? { why: 'it was made by another version of the calculation' }
+    : checks.profile !== 'match' ? { why: 'its profile was changed' }
+    : judgeAgain(judgment, profile, options.documents, maskOptions, checks.ruleset === 'match');
+  const wrong = again.wrong || (again.judgment ? differences(judgment, again.judgment, checks.ruleset === 'match') : []);
+  if (!again.why) checks.contents = wrong.length ? 'mismatch' : 'match';
+  if (wrong.length) reasons.push('contents-differ');
   const withKey = options.verifyKey !== undefined || options.publicKey !== undefined;
   const trust = assessTrust(judgment, options);
   if (withKey || proof !== undefined) {
@@ -521,6 +587,21 @@ function checkJudgment(judgment, options = {}) {
   // Current is not the same as complete: repeat what the judgment said about itself.
   const looked = withKey || proof !== undefined;
   const alerts = looked ? alertsFrom(trust.errors, trust.alerts) : [], notices = looked ? [...trust.notices] : [];
+  if (wrong.length) {
+    alerts.push({ reason: 'JUDGMENT_CONTENTS_DIFFER', count: wrong.length, differences: wrong,
+      detail: 'The same documents and choices give another result: the judgment was edited, or another version of this tool made it. Do not use its numbers, judge again.' });
+  }
+  if (again.why) {
+    // A signature that holds says who wrote the numbers. Otherwise nothing does.
+    const signed = trust.signature === 'verified';
+    (signed ? notices : alerts).push({ reason: 'JUDGMENT_NOT_RECALCULATED', why: again.why,
+      detail: 'The numbers in the judgment were not calculated again: ' + again.why + '.' +
+        (signed ? '' : ' No key has confirmed who wrote them either, and anybody who edits a judgment can compute its digest again.') });
+  }
+  if (Array.isArray(judgment.lineage?.exclude) && judgment.lineage.exclude.length) {
+    notices.push({ reason: 'JUDGMENT_LEFT_THINGS_OUT', count: judgment.lineage.exclude.length, examples: judgment.lineage.exclude.slice(0, 5),
+      detail: 'The judgment was made without these identifiers, by the choice of its author. They are not among the affected things.' });
+  }
   if (Array.isArray(judgment.alerts) && judgment.alerts.length) {
     alerts.push({ reason: 'JUDGMENT_HAS_ALERTS', alerts: [...new Set(judgment.alerts.map(x => x?.reason))].sort(),
       detail: 'The judgment itself says that its lineage may be incomplete.' });
@@ -528,18 +609,21 @@ function checkJudgment(judgment, options = {}) {
   if ((profile?.decisions.sensorThreshold ?? null) !== null) notices.push(SENSOR_NOTICE);
   return {
     schema: 'epcis/judgment-staleness/1.1',
-    status: reasons.length ? 'stale' : 'current',
+    // Stale asks for a new judgment. Differs says that this one is not what
+    // the documents give.
+    status: wrong.length ? 'differs' : reasons.length ? 'stale' : 'current',
     authenticated: !reasons.length && trust.authenticated,
     reviewRequired: alerts.length > 0,
     reasons, checks,
     signature: trust.signature, validity: trust.validity, signer: trust.signer, keyOwner: trust.keyOwner,
     alerts, notices,
     judgmentDigest: digest ?? null,
-    profile: profile ? { name: profile.name, digest: profile.digest } : null,
+    root: typeof judgment.root === 'string' ? judgment.root : null,
+    profile: profile ? { name: profile.name, decisions: profile.decisions, digest: profile.digest } : null,
     claimedRulesetDigest: judgment.rulesetDigest ?? null,
     currentRulesetDigest: currentRuleset,
     limits: [
-      'Current means the supplied inputs, installed ruleset and lineage calculation are the ones the judgment records.',
+      'Current means the supplied inputs, installed ruleset and lineage calculation are the ones the judgment records. The numbers were calculated again only if checks.contents says match; its receiptDigest and limits were not compared.',
       'Without the original documents only the seal, profile and ruleset can be checked.',
     ],
   };

@@ -85,11 +85,12 @@ test('no field of a log or a receipt can be changed unnoticed', () => {
 });
 
 // A log as v0.14.1 wrote it: the leaf is the artifact alone.
-function oldLog() {
-  const texts = ['{"n":1}', '{"n":2}'], leaves = texts.map(leaf), rootHash = named(node(...leaves));
-  return { schema: 'epcis/transparency-log/1.0', hashAlgorithm: 'sha256', domainSeparation: { leaf: '0x00', node: '0x01' }, treeSize: 2, rootHash,
+function oldLog(third = []) {
+  const texts = ['{"n":1}', '{"n":2}', ...third.map(x => JSON.stringify(x))], leaves = texts.map(leaf);
+  const treeSize = texts.length, two = node(leaves[0], leaves[1]), rootHash = named(third.length ? node(two, leaves[2]) : two);
+  return { schema: 'epcis/transparency-log/1.0', hashAlgorithm: 'sha256', domainSeparation: { leaf: '0x00', node: '0x01' }, treeSize, rootHash,
     entries: texts.map((text, index) => ({ index, recordedAt: TIME, artifactSchema: null, artifactDigest: named(sha(text)), leafHash: named(leaves[index]), statement: JSON.parse(text) })),
-    signedTreeHead: signDataIntegrity({ schema: 'epcis/transparency-tree-head/1.0', treeSize: 2, rootHash, timestamp: TIME },
+    signedTreeHead: signDataIntegrity({ schema: 'epcis/transparency-tree-head/1.0', treeSize, rootHash, timestamp: TIME },
       { privateKey: pair.privateKeyPem, verificationMethod: OPERATOR + '#1', created: TIME }), limits: [] };
 }
 
@@ -111,7 +112,9 @@ test('an entry of an old log cannot be passed off as one with a protected time',
   // leaf of format 2.0. The signed head names its version.
   const text = '{"n":7}';
   const lookalike = { artifactDigest: named(sha(text)), artifactSchema: null, recordedAt: '1999-01-01T00:00:00Z', schema: 'epcis/transparency-leaf/2.0' };
-  const old = createTransparencyLog([lookalike], { existingLog: oldLog(), timestamp: '2026-02-01T00:00:00Z', ...signed });
+  assert.throws(() => createTransparencyLog([lookalike], { existingLog: oldLog(), timestamp: '2026-02-01T00:00:00Z', ...signed }), /like a leaf/);
+  // v0.14.1 added it without a word, so such a log can exist.
+  const old = oldLog([lookalike]);
   const receipt = { ...transparencyReceipt(old, 2), schema: 'epcis/transparency-receipt/2.0', recordedAt: lookalike.recordedAt, artifactSchema: null, artifactDigest: named(sha(text)) };
   const report = verifyTransparencyReceipt({ n: 7 }, receipt, key);
   assert.equal(report.inclusion, true);
