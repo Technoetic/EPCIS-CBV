@@ -92,7 +92,10 @@ function readReceipt(file) {
 // Refuse to issue what readReceipt could not read back.
 function receiptText(value, what = 'receipt', advice = 'issue receipts for fewer documents at a time or without the masked events') {
   const text = JSON.stringify(value, null, 2);
-  check(Buffer.byteLength(text) < MAX_RECEIPT_BYTES, what,
+  // Windows PowerShell saves it with a mark of three bytes and longer line ends.
+  let bytes = Buffer.byteLength(text) + 5;
+  for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) bytes++;
+  check(bytes <= MAX_RECEIPT_BYTES, what,
     'larger than ' + MAX_RECEIPT_BYTES / 1024 / 1024 + ' MiB, ' + advice, 'TooLarge');
   return text;
 }
