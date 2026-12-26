@@ -255,3 +255,22 @@ test('what this tool wrote it can read back, above 4 MiB too', t => {
   const judgment = JSON.stringify(judge([plain], { root: plain.epcisBody.eventList[0].epcList[0], profile: 'baseline' }));
   assert.equal(run(runContracts, 'judgmentStaleness', '--judgment', put('judgment.json', judgment + ' '.repeat(4 * MIB)), '--file', put('plain.json', plain)).json.status, 'current');
 });
+
+// --- the source and a context that nobody signed ------------------------------
+test('a context added after signing does not change what the events are compared as', () => {
+  const graded = ext => document([event(1, { 'ext:grade': 'A' })], ext);
+  const signed = ext => wrap(graded(ext)), added = (credential, ...more) => ({ ...credential, '@context': [...credential['@context'], ...more] });
+  const check = (credential, source) => {
+    const report = verify(credential, { documents: [source] });
+    return [report.signature, report.content, report.authenticated, report.errors.map(e => e.code), reasons(report.alerts)];
+  };
+  const alert = ['CONTEXT_ADDED_AFTER_SIGNING'];
+  // The addition gives ext another address, once or twice. What was signed is still the source.
+  for (const more of [[OTHER], [OTHER, { x_a: 'https://example.com/a/' }]]) assert.deepEqual(check(added(signed(ONE), ...more), graded(ONE)), ['verified', 'matches', false, [], alert]);
+  // The addition gives ext the address that the source has. What was signed is something else.
+  const hidden = check(added(signed(OTHER), ONE), graded(ONE));
+  assert.deepEqual([hidden[0], hidden[1], hidden[2]], ['verified', 'differs', false]);
+  assert.ok(hidden[3].includes('SOURCE_MISMATCH') && hidden[4].includes(alert[0]));
+  // Nothing added: nothing to say.
+  assert.deepEqual(check(signed(ONE), graded(ONE)), ['verified', 'matches', true, [], []]);
+});
