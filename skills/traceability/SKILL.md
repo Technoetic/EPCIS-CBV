@@ -40,7 +40,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/epcis.cjs" scaffold --project "<target-root>
 
 - **Full**: 14 core tables with monthly partitions and a calibration trigger, three ingestion/EPCIS tables, two SHA-256 audit chain tables, nine queries (`q01`–`q09`), a SQLite store-and-forward collector and example configs in `ops/`.
 - **Lite**: 3 core tables plus `trace.event_correction`, 4 queries (`q01`–`q04`) and a single-server backup config. `finished_part_no` can replace the default shipment rule.
-- The project folder must exist. Existing files stop the run; use `--force` only when the user asks for it. `manifestPath` points to `.pg-traceability/manifest.json` with the SHA-256 of each file.
+- The project folder must exist. Existing files stop the run; use `--force` only when the user asks for it. `manifestPath` points to `.pg-traceability/manifest.json` with the SHA-256 of each file. A second run keeps the earlier list and names it in `previousManifestPath`; a file whose SHA-256 differs from that list was changed on site.
 - Tell the user to replace `REPLACE_WITH_…` values, the example addresses `10.10.20.x` and `auth_pass` in `keepalived.conf`, and to create partitions for their own dates.
 - `README.md` in the new folder has the order of installation and the values to replace. Point the user to it.
 - Copying does not migrate a database. Use the [upgrade guide](../../docs/upgrade-0.2.md) for v0.1.0 or v0.2.0 and the [EPCIS guide](../../docs/epcis.md#upgrade) for the order. Keep the demo seed out of real data.

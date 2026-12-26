@@ -59,7 +59,15 @@ node scripts/epcis.cjs trace --file kits/full/examples/epcis/r7.json --root http
 | `PACKING_PARENT_CONFLICT` | 한 제품이 동시에 두 곳에 포장돼 있습니다. `--single-parent`를 주면 경고이고, 주지 않으면 `notices`에 나옵니다. | 해체 기록 누락 |
 | `REVIEW_VOID_SHIPPING` | 출하 취소가 어느 출하를 취소하는지 확실하지 않습니다. | 취소 기록의 대상 목록 |
 
-로트를 수량으로 관리한다면 `counts.shipped`(일련번호가 있는 제품 수)만 보지 말고 `counts.shippedLots`와 `lots`의 수량을 함께 보세요. `notLeft`는 만들었지만 나간 기록이 없는 대상입니다.
+로트를 수량으로 관리한다면 `counts.shipped`(일련번호가 있는 제품 수)만 보지 말고 `counts.shippedLots`와 `lots`의 수량을 함께 보세요.
+
+경고는 아니지만 **회수할 때 꼭 읽어야 하는** `notices`도 있습니다.
+
+| `reason` | 무슨 일인가 |
+|---|---|
+| `LEFT_BY_OTHER_STEP` | 출하가 아닌 방법으로 나갔습니다. 매장에서 팔았거나(`retail_selling`), 소비자에게 내어 줬거나(`dispensing`), 매장 출입구를 지났거나(`entering_exiting`), 수거해 갔습니다(`collecting`). `shipped`에는 세지 않으므로 **이미 나간 것으로 따로 챙기세요.** |
+| `NOT_SEEN_LEAVING` | 만들었지만 나간 기록이 없습니다. `notLeft`와 같은 대상입니다. 수량으로 적은 로트는 매장에서 일부만 팔았으면 여기에도 남습니다. |
+| `ROOT_ITSELF_MOVED` | 찾은 대상 자신이 출하되거나 도착했고, `countedIn`에 적힌 숫자에 들어 있습니다. 예를 들어 원료 로트를 찾았을 때 그 원료를 납품받은 기록이 있으면, 완제품이 하나도 안 나갔어도 `shippedLots`는 1입니다. `lots`에서는 `isRoot: true`로 표시합니다. |
 
 경고 없이 지나가는 경우도 있습니다. 로트를 수량으로만 적었다면 상차 8개와 출하 8개를 같은 물건으로 봅니다. 상차한 8개가 기록 없이 나가고 다른 8개가 나중에 출하됐어도 문서에는 똑같이 적히므로 구별할 수 없습니다.
 

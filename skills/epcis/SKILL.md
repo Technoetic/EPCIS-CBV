@@ -12,8 +12,10 @@ Below, `epcis` stands for `node "${CLAUDE_PLUGIN_ROOT}/scripts/epcis.cjs"`: put 
 ## Read every result in this order
 
 1. **Exit code.** 0: the command finished, and there may still be something to review. 1: wrong input or command line, or a format this tool does not read. 2: a negative verdict (mismatch, failed check). 3: nothing or too little could be checked.
-2. **`reviewRequired`.** `true` means the answer may be wrong or incomplete. `alerts` holds the reasons, `notices` holds normal facts. Add `--fail-on-review` to `trace`, `blastRadius`, `weightedBlastRadius` or `judgmentProfile` to get exit 2 in automation.
+2. **`reviewRequired`.** `true` means the answer may be wrong or incomplete. `alerts` holds the reasons, `notices` holds normal facts. Add `--fail-on-review` to `trace`, `statusBasis`, `blastRadius`, `weightedBlastRadius` or `judgmentProfile` to get exit 2 in automation; other commands refuse it.
 3. **`observed`.** `false` means the requested identifier is not in the documents: check spelling and missing files.
+
+In a trace, read two notices before you name what left and what is still here: `LEFT_BY_OTHER_STEP` lists goods that were sold in a shop, dispensed or collected, so report them as gone although `shipped` does not count them. `ROOT_ITSELF_MOVED` means that the lot you asked about is in the counts named in `countedIn`; do not report it as a finished lot. `notLeft` is what has no record of leaving.
 
 Do not conclude:
 

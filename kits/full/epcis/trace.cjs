@@ -754,7 +754,7 @@ function trace(h, root, at, options = {}) {
   }
   const lots = [...amounted].filter(affected).sort().map(id => {
     const [p, s, r] = [made, amountsOf.shipped, amountsOf.received].map(map => map.get(id) || []);
-    return { id, produced: perUnit(p), shipped: perUnit(s), received: perUnit(r),
+    return { id, ...(id === root ? { isRoot: true } : {}), produced: perUnit(p), shipped: perUnit(s), received: perUnit(r),
       unknownQuantity: [...p, ...s, ...r].some(q => q.quantity === null) };
   });
   for (const lot of lots) checkAmounts(lot.id);
@@ -823,7 +823,16 @@ function trace(h, root, at, options = {}) {
   open(unanswered(prepared, 'loading'), 'PREPARED_NOT_SHIPPED', alerts);
   open(unanswered(stepless, 'no step'), 'OBSERVED_WITHOUT_STEP', alerts);
   open(unanswered(hints, 'transport'), 'POSSIBLE_SHIPMENT', alerts);
-  open(others.filter((x, i) => !left(x.id) && others.findIndex(y => y.id === x.id) === i), 'LEFT_BY_OTHER_STEP', notices);
+  // Goods that got away without a shipment. An amount is added up within one
+  // step only: the till and the door behind it see the same goods.
+  const perStep = new Map(), otherwise = new Map();
+  for (const x of others) if (!left(x.id)) push(perStep, x.id + ' ' + x.bizStep, x);
+  for (const list of perStep.values()) {
+    const { id, eventID, bizStep } = list[0], [sum, ...more] = perUnit(list.flatMap(x => x.lot || []));
+    const lot = sum && !more.length ? sum : { quantity: null, uom: null };
+    if (!otherwise.has(id) || lot.quantity > otherwise.get(id).lot.quantity) otherwise.set(id, { id, eventID, bizStep, lot });
+  }
+  open([...otherwise.values()], 'LEFT_BY_OTHER_STEP', notices);
   const finished = merge(alerts);
   for (const [bizStep, eventIDs] of foreign) {
     finished.push({ reason: 'UNKNOWN_BUSINESS_STEP', bizStep, count: steps.get(bizStep).things.size + steps.get(bizStep).lots.size,
@@ -831,21 +840,28 @@ function trace(h, root, at, options = {}) {
   }
 
   // Made, and no scan shows that it left. Goods that went into a later process
-  // are in its products; they are counted apart.
-  const fullyUsed = id => {
-    const [a, b] = [perUnit(made.get(id) || []), perUnit(used.get(id) || [])];
+  // are in its products; they are counted apart. A lot of which only a part was
+  // used, or sold in a shop, still has a rest that is here.
+  const covers = (id, b) => {
+    const a = perUnit(made.get(id) || []);
     return a.length === 1 && b.length === 1 && a[0].uom === b[0].uom && b[0].quantity >= a[0].quantity;
   };
+  const fullyUsed = id => covers(id, perUnit(used.get(id) || []));
+  const away = id => otherwise.has(id) && (!amounted.has(id) || covers(id, [otherwise.get(id).lot]));
   const waiting = [...produced, ...(affected(root) && !amounted.has(root) && reading.seen.has(root) ? [root] : [])].filter(id => !left(id));
   const idle = [...outputClasses, ...(made.has(root) ? [root] : [])].filter(id => !left(id));
-  const here = waiting.filter(id => !gone(id)), lotsHere = idle.filter(id => !fullyUsed(id));
+  const here = waiting.filter(id => !gone(id) && !away(id)), lotsHere = idle.filter(id => !fullyUsed(id) && !away(id));
   const notLeft = { things: here.length, lots: lotsHere.length,
-    used: waiting.length - here.length + idle.length - lotsHere.length, examples: [...here, ...lotsHere].slice(0, EXAMPLES) };
+    used: waiting.filter(id => gone(id)).length + idle.filter(fullyUsed).length, examples: [...here, ...lotsHere].slice(0, EXAMPLES) };
   if (here.length + lotsHere.length) {
     notices.push({ reason: 'NOT_SEEN_LEAVING', count: here.length + lotsHere.length, examples: notLeft.examples });
   }
   const arrived = [...received, ...receivedLots].filter(id => id !== root && !left(id));
   if (arrived.length) notices.push({ reason: 'ARRIVED_WITHOUT_LEAVING', count: arrived.length, examples: arrived.slice(0, EXAMPLES) });
+  // What was asked about is counted when it moved itself. Next to its products
+  // the number could be taken for one of them.
+  const countedIn = Object.entries({ shipped, shippedLots, received, receivedLots }).filter(([, set]) => set.has(root)).map(([field]) => field);
+  if (countedIn.length && produced.length + outputClasses.length) notices.push({ reason: 'ROOT_ITSELF_MOVED', id: root, countedIn });
 
   const observed = reading.seen.has(root) || lotSerials.has(root);
   if (!observed) finished.push({ reason: 'ROOT_NOT_OBSERVED', ...lookalikes(reading, root) });

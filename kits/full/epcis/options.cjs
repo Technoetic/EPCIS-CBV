@@ -90,7 +90,7 @@ const commands = {
     ] },
     judgmentProfile: { does: 'Judge the affected things by a stated profile and keep profile, input and result together.', guide: 'docs/cbv.md#weighted-lineage', options: [
       ROOT, DOCS,
-      ['profile', 'baseline|strict', 'built-in profile (default: baseline)'],
+      ['profile', 'baseline|strict|recall', 'built-in profile (default: baseline)'],
       ['profile-file', 'profile.json', 'your own profile instead'],
       ['budget', 'N', 'stop after N results'],
       ['exclude', 'URI', 'leave this identifier out', 'repeat'],

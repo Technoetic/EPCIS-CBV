@@ -131,7 +131,7 @@ node scripts/epcis.cjs trace --file 내-문서.json --file 정정-문서.json --
 | 종료 코드 2 | 검사 결과가 "아니오"입니다. 해시나 서명이 맞지 않는 경우입니다. |
 | 종료 코드 3 | 확인한 것이 없거나 너무 적어 판단하지 않았습니다. |
 
-자동화에는 `--fail-on-review`를 붙이면 검토할 것이 있을 때 2로 끝납니다. [이유별 설명과 오류 코드](docs/results.md)
+자동화에서는 `trace`, `statusBasis`, `blastRadius`, `weightedBlastRadius`, `judgmentProfile`에 `--fail-on-review`를 붙이세요. 검토할 것이 있으면 2로 끝납니다. [이유별 설명과 오류 코드](docs/results.md)
 
 > [!TIP]
 > Windows PowerShell 5.1에서 결과를 파일로 저장할 때 `>`를 쓰면 다음 명령이 그 파일을 읽지 못합니다. [저장하는 법](docs/results.md#save)
@@ -180,7 +180,7 @@ node scripts/epcis.cjs scaffold --project ../my-mes-db --profile full --out trac
 node scripts/epcis.cjs check --project ../my-mes-db --profile full --fail-on-finding
 ```
 
-설치 순서, 바꿀 값, 확인하는 명령은 결과 폴더의 `README.md`에 있습니다. 대상 폴더의 `.pg-traceability/manifest.json`에는 복사한 파일의 크기와 SHA-256이 남습니다. 같은 이름의 파일이 있으면 멈추며, 덮어쓰려면 `--force`를 줍니다. 결과 폴더나 그 위 폴더가 심볼릭 링크나 정션이면 `--force`를 줘도 만들지 않습니다.
+설치 순서, 바꿀 값, 확인하는 명령은 결과 폴더의 `README.md`에 있습니다. 대상 폴더의 `.pg-traceability/manifest.json`에는 복사한 파일의 크기와 SHA-256이 남고, 다시 만들어도 앞선 목록은 `manifest-<시각>.json`으로 남습니다. 같은 이름의 파일이 있으면 멈추며, 덮어쓰려면 `--force`를 줍니다. 결과 폴더나 그 위 폴더가 심볼릭 링크나 정션이면 `--force`를 줘도 만들지 않습니다.
 
 > [!WARNING]
 > `ops/`의 설정은 예시입니다. `REPLACE_WITH_…`로 적힌 비밀번호와 키, 예시 주소 `10.10.20.x`, `keepalived.conf`의 `auth_pass`를 현장 값으로 바꾸기 전에는 쓰지 마세요.

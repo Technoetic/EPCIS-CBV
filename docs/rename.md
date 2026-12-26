@@ -86,7 +86,8 @@ git checkout v0.15.0
 - `hash`가 옛 버전으로 만든 사건 ID를 `mismatch`로 표시할 수 있습니다. 확장 필드가 든 사건의 계산이 표준과 달랐습니다. 내용이 바뀐 것이 아니니 다시 계산해 바꾸세요.
 - `dte mask`, `--mask`, `judgmentProfile --profile strict`는 비밀값이 없으면 멈춥니다. `epcis dte secret --out <새 파일>`로 만들어 `--secret-file`로 주세요. **옛 버전으로 가려서 이미 보낸 파일에는 원래 값이 남아 있을 수 있습니다.**
 - `authenticated`를 보던 자동화는 `--key-owner`를 더해야 합니다. 없으면 서명이 맞아도 `false`입니다.
-- `check`는 다 확인하지 못하면 종료 코드 3으로 끝납니다. 전에는 0이었습니다.
+- `--mask`로 만든 검증 기록(receipt)을 `verifyReceipt --file`로 확인하면 `legacyMask`, 종료 코드 2로 거절합니다. 원본이나 기록이 바뀐 것이 아니라 가리는 방법이 바뀐 것입니다. 새로 발행하거나 `--allow-legacy`를 붙이세요.
+- 종료 코드를 보는 자동화는 [달라진 종료 코드](releases/v0.15.0.md#exit-codes)를 확인하세요. 기간이 지난 봉투에 `dte verify`를 쓰면 0이 아니라 2가 나오고, `check`는 다 확인하지 못하면 3으로 끝납니다.
 
 그 전 버전에서 바뀐 것도 있습니다.
 
@@ -122,7 +123,7 @@ codex plugin marketplace remove epcis-local
 agy plugin disable epcis
 ```
 
-`npm install --global .`로 짧은 명령을 등록했다면 `npm uninstall --global epcis`로 뺍니다. 프로젝트에 복사한 키트와 데이터베이스는 남습니다. 복사한 파일의 목록은 그 프로젝트의 `.pg-traceability/manifest.json`에 있습니다.
+`npm install --global .`로 짧은 명령을 등록했다면 `npm uninstall --global epcis`로 뺍니다. 프로젝트에 복사한 키트와 데이터베이스는 남습니다. 복사한 파일의 목록은 그 프로젝트의 `.pg-traceability/` 폴더에 있습니다.
 
 <a id="cli"></a>
 
@@ -181,7 +182,7 @@ git fetch origin --tags
 | 남아 있는 이름 | 어디에 보이나 |
 |---|---|
 | `pg-traceability/epcis/2.0` 같은 값 | `validate`의 `profile`, `check`와 `scaffold`의 `schema` |
-| `.pg-traceability/manifest.json` | 키트를 복사한 프로젝트 폴더 |
+| `.pg-traceability/` 폴더 | 키트를 복사한 프로젝트 |
 | `PGTRACE_…` 환경 변수 | 로컬 HTTP와 데이터베이스 시험 |
 | `scripts/pg-trace.cjs`, `--skill pg-traceability` | 옛 명령을 쓰는 자동화. 새로 만들 때는 `scripts/epcis.cjs`와 `--skill traceability`를 쓰세요. |
 

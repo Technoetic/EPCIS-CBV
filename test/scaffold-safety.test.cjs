@@ -67,6 +67,31 @@ test('--force does not replace a README that is not from the kit', () => {
   });
 });
 
+test('a second run keeps the file list of the first, which shows what was changed on site', () => {
+  sandbox(({ projectDir, lite }) => {
+    const lists = () => fs.readdirSync(path.join(projectDir, '.pg-traceability')).sort();
+    const first = lite();
+    assert.deepEqual([first.previousManifestPath, lists()], [undefined, ['manifest.json']]);
+    const own = fs.readFileSync(first.manifestPath, 'utf8'), changed = path.join(first.outDir, 'sql', '01_schema.sql');
+    fs.appendFileSync(changed, '-- changed on site\n');
+    const second = lite({ outSubdir: 'traceability-new' });
+    assert.equal(fs.readFileSync(second.previousManifestPath, 'utf8'), own);
+    assert.match(path.basename(second.previousManifestPath), /^manifest-\d{8}T\d{6}Z\.json$/);
+    assert.equal(JSON.parse(fs.readFileSync(second.manifestPath, 'utf8')).outSubdir, 'traceability-new');
+    const differs = JSON.parse(own).files.filter((f) => crypto.createHash('sha256').update(fs.readFileSync(path.join(projectDir, f.path))).digest('hex') !== f.sha256);
+    assert.deepEqual(differs.map((f) => f.path), ['traceability/sql/01_schema.sql']);
+    // Nothing is lost when a list cannot be read, or when two were made in one second.
+    for (const text of ['not JSON', '{"generatedAt":"../../../away"}', '{"generatedAt":"2026-01-02T03:04:05Z"}', '{"generatedAt":"2026-01-02T03:04:05.9Z"}']) {
+      fs.writeFileSync(path.join(projectDir, '.pg-traceability', 'manifest.json'), text);
+      const next = lite({ outSubdir: 'traceability-new', force: true });
+      assert.equal(path.dirname(next.previousManifestPath), path.dirname(next.manifestPath));
+      assert.equal(fs.readFileSync(next.previousManifestPath, 'utf8'), text);
+    }
+    assert.ok(lists().includes('manifest-20260102T030405Z.json') && lists().includes('manifest-20260102T030405Z-2.json'));
+    assert.equal(lists().length, 6);
+  });
+});
+
 test('both kits come with a guide, and the manifest holds the real SHA-256 of every file', () => {
   for (const profile of ['full', 'lite']) {
     sandbox(({ projectDir, lite }) => {

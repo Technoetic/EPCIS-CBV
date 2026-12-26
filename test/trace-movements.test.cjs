@@ -82,9 +82,40 @@ test('a step nobody can read, a scan without a step and other signs of transport
   assert.deepEqual(alerts(run([made, scan(3, 'transporting', [unit(1)])])), ['POSSIBLE_SHIPMENT']);
   const sold = run([made, scan(3, 'retail_selling', [unit(1)])]);
   assert.deepEqual([alerts(sold), notices(sold)], [[], ['LEFT_BY_OTHER_STEP', 'NOT_SEEN_LEAVING']]);
+  // Every product is in one place only: the sold one is not looked for in the stock.
+  assert.deepEqual([sold.notLeft, sold.notices[0].examples.map(x => x.id)], [{ things: 1, lots: 0, used: 0, examples: [unit(2)] }, [unit(1)]]);
   const all = run([made, scan(2, null, [unit(1)]), scan(3, 'inspecting', [unit(1), unit(2)]), scan(4, 'shipping', [unit(1)])]);
   assert.deepEqual(all.steps, [{ bizStep: null, things: 1, lots: 0 }, { bizStep: 'commissioning', things: 2, lots: 1 },
     { bizStep: 'inspecting', things: 2, lots: 0 }, { bizStep: 'shipping', things: 1, lots: 0 }]);
+});
+
+test('a lot that a shop sold in part still has a rest, and the till and the door are not added up', () => {
+  const LOT = 'https://id.gs1.org/01/' + GTIN + '/10/L1', amount = quantity => ({ quantityList: [{ epcClass: LOT, quantity, uom: 'C62' }] });
+  const made = make(1, { outputQuantityList: [{ epcClass: LOT, quantity: 20, uom: 'C62' }] });
+  const at = (...scans) => {
+    const out = run([made, ...scans]), sale = out.notices.find(x => x.reason === 'LEFT_BY_OTHER_STEP').examples[0];
+    return [sale.quantity, sale.bizStep, out.notLeft.lots, alerts(out)];
+  };
+  assert.deepEqual(at(scan(2, 'retail_selling', null, amount(6)), scan(3, 'retail_selling', null, amount(4))), [10, 'retail_selling', 1, []]);
+  assert.deepEqual(at(scan(2, 'retail_selling', null, amount(10)), scan(3, 'entering_exiting', null, amount(10))), [10, 'retail_selling', 1, []]);
+  assert.deepEqual(at(scan(2, 'retail_selling', null, amount(12)), scan(3, 'retail_selling', null, amount(8))), [20, 'retail_selling', 0, []]);
+});
+
+test('what was asked about is marked when it moved itself, and stays counted', () => {
+  const LOT = 'https://id.gs1.org/01/' + GTIN + '/10/L1', raw = { quantityList: [{ epcClass: RAW, quantity: 10, uom: 'KGM' }] };
+  const root = out => out.notices.filter(x => x.reason === 'ROOT_ITSELF_MOVED');
+  // The supplier ships the material, we receive it and make two products. Neither leaves.
+  const bought = run([scan(1, 'shipping', null, raw), scan(2, 'receiving', null, raw), make(3, [unit(1), unit(2)])]);
+  assert.deepEqual([bought.counts.shipped, bought.counts.shippedLots, bought.counts.receivedLots, bought.notLeft.things], [0, 1, 1, 2]);
+  assert.deepEqual([root(bought), alerts(bought)], [[{ reason: 'ROOT_ITSELF_MOVED', id: RAW, countedIn: ['shippedLots', 'receivedLots'] }], []]);
+  assert.deepEqual(bought.lots.map(x => [x.id, x.isRoot]), [[RAW, true]]);
+  // A part of the material was sold on. That has to stay visible.
+  const resold = run([make(1, { outputQuantityList: [{ epcClass: LOT, quantity: 3, uom: 'C62' }] }), scan(2, 'shipping', null, raw)]);
+  assert.deepEqual([resold.lots.map(x => [x.id, x.isRoot, x.shipped.length]), root(resold)[0].countedIn], [[[RAW, true, 1], [LOT, undefined, 0]], ['shippedLots']]);
+  // Asked about a finished lot there is nothing to mix it up with, and no zero.
+  const finished = run([make(1, { outputQuantityList: [{ epcClass: LOT, quantity: 3, uom: 'C62' }] }),
+    scan(2, 'shipping', null, { quantityList: [{ epcClass: LOT, quantity: 3, uom: 'C62' }] })], LOT);
+  assert.deepEqual([finished.counts.shippedLots, root(finished)], [1, []]);
 });
 
 test('CBV 2.0 void_shipping cancels a scan or part of it, and only when one scan can be meant', () => {

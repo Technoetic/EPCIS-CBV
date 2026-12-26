@@ -281,6 +281,9 @@ test('a judgment keeps what was cut off and says what it did not evaluate', () =
   assert.deepEqual([whole.lineage.truncated, whole.reviewRequired, whole.alerts, whole.notEvaluated], [false, false, [], []]);
   // No built-in profile carries a number that nothing reads.
   for (const name of Object.keys(UNIVERSES)) assert.equal(declareProfile(name).decisions.sensorThreshold, null);
+  // The help names every built-in profile.
+  const { commands } = require('../kits/full/epcis/options.cjs');
+  assert.equal(commands.contracts.judgmentProfile.options.find(([name]) => name === 'profile')[1], Object.keys(UNIVERSES).join('|'));
   const mine = judge([d], { root: RAW, profile: { name: 'mine', decisions: { tolerance: 0, masking: 'none', graphDepth: null, sensorThreshold: 3 } } });
   assert.deepEqual(mine.notEvaluated, ['sensorThreshold']);
   assert.deepEqual(reasons(mine.notices), ['SENSOR_THRESHOLD_NOT_EVALUATED']);

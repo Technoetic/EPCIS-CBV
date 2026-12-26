@@ -67,6 +67,6 @@ psql -X -d mes_traceability -f sql/queries/q06_audit_integrity_verify.sql
 
 ## 새 버전으로 올리기
 
-1. 새 버전을 다른 폴더에 만듭니다. `--force`는 고친 설정까지 덮어씁니다.
-2. 두 폴더를 비교해 현장에서 바꾼 값을 옮깁니다. 프로젝트 폴더의 `.pg-traceability/manifest.json`에 처음 받은 파일의 SHA-256이 있습니다.
+1. 새 버전을 같은 프로젝트의 다른 폴더에 만듭니다(`--out traceability-new`). `--force`는 고친 설정까지 덮어씁니다.
+2. 두 폴더를 비교해 현장에서 바꾼 값을 옮깁니다. 처음 받은 파일의 SHA-256은 프로젝트 폴더의 `.pg-traceability/manifest-<만든 시각>.json`에 있습니다. 지금 파일의 SHA-256이 그 값과 다르면 현장에서 고친 파일입니다. `manifest.json`은 방금 만든 폴더의 목록입니다.
 3. 데이터베이스는 파일을 바꿔도 그대로입니다. 맞는 `migrations/` 스크립트를 백업에서 복구한 사본에 먼저 실행합니다.

@@ -182,7 +182,7 @@ function main(argv) {
     console.log(
       opts['--json']
         ? JSON.stringify(out, null, 2)
-        : `Scaffolded PG 17 "${profile}" kit (${result.fileCount} files) into ${result.outDir}\nStart with README.md in that folder.\nPost-scaffold audit: ${postCheck.verdict} (${postCheck.summary.passed} pass, ${postCheck.summary.failed} fail, ${postCheck.summary.notChecked} not checked, ${postCheck.summary.totalFindings} findings)`,
+        : `Scaffolded PG 17 "${profile}" kit (${result.fileCount} files) into ${result.outDir}\nStart with README.md in that folder.\n${result.previousManifestPath ? `The file list of the earlier run is kept in ${result.previousManifestPath}\n` : ''}Post-scaffold audit: ${postCheck.verdict} (${postCheck.summary.passed} pass, ${postCheck.summary.failed} fail, ${postCheck.summary.notChecked} not checked, ${postCheck.summary.totalFindings} findings)`,
     );
     process.exitCode = checkExitCode(postCheck, true);
     return;
