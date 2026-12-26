@@ -187,7 +187,7 @@ test('one balance per lot in time order: what came back or was used elsewhere do
     ['output booked in the evening', [hundred, go(3, 150), make(5, [kg(RAW)], [q(PART, 100)])], []],
     ['a drum feeds two batches, the rest leaves', [hundred, pack(2, C, q(PART, 40)), make(3, [C], [NEXT]), make(4, [C], [serial(10003, 'Y')]), go(5, 60), ship(6, NEXT, serial(10003, 'Y'))], []],
     ['made in kilograms, shipped in grams', [make(1, [kg(RAW)], [kg(PART, 100)]), ship(3, q(PART, 90000, 'GRM'))], []],
-    ['one time for the whole day',[hundred, go(2, 100), go(2, 100, 'receiving'), go(2, 80)], []],
+    ['one time for the whole day', [hundred, go(2, 100), go(2, 100, 'receiving'), go(2, 80)], []],
     ['60 and 60 of 100', [hundred, go(2, 60), go(3, 60)], more],
     ['60 used and 60 shipped of 100', [hundred, use(2, 60), go(3, 60)], more],
     ['30 come back and 40 leave', [hundred, go(2, 100), go(3, 30, 'receiving'), go(4, 40)], more],
