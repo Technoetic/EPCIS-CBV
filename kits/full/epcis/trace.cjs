@@ -699,8 +699,9 @@ function trace(h, root, at, options = {}) {
   const left = id => shipped.has(id) || shippedLots.has(id);
 
   // Two records of one amount: another step, another type of event, or the load
-  // of a container. One line of an order may stand for several scans in a row.
-  // What came back in between can go again. Amounts are compared to six decimals.
+  // of a container. One line of an order may stand for several scans of the dock
+  // right before or after it. What came back in between can go again. Amounts
+  // are compared to six decimals.
   function sameTwice(list, between) {
     const groups = new Map(), size = q => Math.round(q.quantity * 1e6);
     for (const q of list) if (q.quantity !== null) push(groups, JSON.stringify([q.uom, q.load ? 'load' : q.scan.kind, q.load ? null : q.scan.ev.type]), q);
@@ -711,8 +712,9 @@ function trace(h, root, at, options = {}) {
         for (const q of single) {
           for (let i = 0, j = 0, sum = 0; j < row.length; j++) {
             sum += size(row[j]);
-            while (sum > size(q)) sum -= size(row[i++]);
-            if (sum !== size(q) || i > j) continue;
+            while (i <= j && sum > size(q)) sum -= size(row[i++]);
+            if (i > j) sum = 0;
+            if (sum !== size(q) || i > j || (i < j && !lineOf(q, row, i, j))) continue;
             const from = row[i].scan.time < q.scan.time ? row[i] : q, to = row[j].scan.time > q.scan.time ? row[j] : q;
             if (!between.some(x => x.scan.time >= from.scan.time && x.scan.time <= to.scan.time)) return to;
           }
@@ -720,6 +722,10 @@ function trace(h, root, at, options = {}) {
       }
     }
     return null;
+  }
+  function lineOf(q, row, i, j) {
+    if (q.load || row.slice(i, j + 1).some(x => x.scan.ev.type === q.scan.ev.type)) return false;
+    return !(row[j].scan.time < q.scan.time && row[j + 1]?.scan.time < q.scan.time) && !(row[i].scan.time > q.scan.time && row[i - 1]?.scan.time > q.scan.time);
   }
 
   // One running balance per lot and unit, in time order: how much is here, and
@@ -754,17 +760,20 @@ function trace(h, root, at, options = {}) {
     const unit = { uom, rows: [], short: null }, where = new Map(), order = ['made', 'used', 'shipped', 'received'];
     const less = (a, b) => (b ? Number(addUp([a, -b])) : a), more = (a, b) => Number(addUp([a, b])), byName = steps.filter(x => x.named);
     let here = 0, away = 0, origin = 0, used = 0, shipped = 0, returned = 0;
+    // Output is often booked at the end of the day, after the first truck.
+    let late = Number(addUp([0, ...steps.filter(x => x.way === 'made' && x.quantity !== null && x.uom === uom).map(x => x.quantity)]));
     // A load that has left and not come back only brings what was added since.
     const amount = x => (x.load && where.get(x.load)?.away ? added(x.load, where.get(x.load).time, x.time) ?? 0 : x.quantity ?? 0);
-    const enough = x => (x.way === 'used' ? more(here, away) >= amount(x) : x.way === 'shipped' ? here >= amount(x) : true);
+    const enough = x => (x.way === 'used' ? more(more(here, late), away) >= amount(x) : x.way === 'shipped' ? more(here, late) >= amount(x) : true);
     const lacking = x => {
-      if (!unit.short && book.source && origin && !book.unclear) unit.short = { eventID: x.eventID, made: origin, used, shipped, ...(returned ? { returned } : {}), ...(uom === null ? {} : { uom }) };
+      const made = more(origin, late);
+      if (!unit.short && book.source && made && !book.unclear) unit.short = { eventID: x.eventID, made, used, shipped, ...(returned ? { returned } : {}), ...(uom === null ? {} : { uom }) };
     };
     function apply(x) {
       const n = amount(x);
-      if (x.way === 'made') { here = more(here, n); origin = more(origin, n); return; }
+      if (x.way === 'made') { here = more(here, n); origin = more(origin, n); late = less(late, n); return; }
       if (x.way === 'used') {
-        const far = Math.min(n, away), near = Math.min(less(n, far), here), lacks = !enough(x);
+        const far = Math.min(n, away), near = Math.min(less(n, far), more(here, late)), lacks = !enough(x);
         away = less(away, far);
         here = less(here, near);
         used = more(used, n);
@@ -786,7 +795,7 @@ function trace(h, root, at, options = {}) {
       if (x.load && emptied(x, n)) return;
       const lacks = !enough(x);
       if (x.load) where.set(x.load, { away: true, time: x.time });
-      here = less(here, Math.min(here, n));
+      here = less(here, Math.min(more(here, late), n));
       away = more(away, n);
       shipped = more(shipped, n);
       if (lacks) lacking(x);
