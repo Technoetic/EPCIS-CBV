@@ -184,6 +184,36 @@ test('a container that nobody recorded a load for is said, an emptied one is not
   assert.deepEqual(reasons(loose.alerts), ['PACKING_NOT_RECORDED']);
 });
 
+test('a process uses up what was in the crate', () => {
+  // Filled again without an unpack event: the new load never met the old one.
+  const again = doc(pack('ADD', CRATE, S(1), S(2)), make([CRATE], [S(9)]), pack('ADD', CRATE, S(3)));
+  assert.deepEqual(view(blast(again, S(1))), { [S(9)]: 'material exact', [CRATE]: 'container estimated', [S(2)]: 'co-packed estimated' });
+  // Put in and used at one and the same moment: they were together.
+  const fill = pack('ADD', CRATE, S(1), S(2)), use = make([CRATE], [S(9)]);
+  assert.deepEqual(view(blast(doc(fill, { ...use, eventTime: fill.eventTime }), S(1))),
+    { [S(9)]: 'material exact', [CRATE]: 'container estimated', [S(2)]: 'co-packed estimated' });
+  // Unpacked on paper afterwards. Used again, the crate does not bring the old load back.
+  const paper = [pack('ADD', CRATE, S(1)), make([CRATE], [S(9)]), pack('DELETE', CRATE, S(1))];
+  assert.deepEqual(blast(doc(...paper), S(1)).alerts, []);
+  for (const last of [paper[2], pack('DELETE', CRATE)]) {
+    const reused = blast(doc(paper[0], paper[1], last, make([CRATE], [S(8)])), S(1));
+    assert.equal(S(8) in view(reused), false);
+    assert.deepEqual(reasons(reused.alerts), ['UNKNOWN_INPUT_CONTENTS']);
+  }
+});
+
+test('a drum can feed two batches, a serial cannot', () => {
+  const drum = weigh(doc(see([RAW, 40]), pack('ADD', CRATE, [RAW, 40]), make([CRATE], [[LOT('F'), 30]]), make([CRATE, [LOT('B'), 5]], [[LOT('G'), 15]])), RAW);
+  for (const lot of ['F', 'G']) assert.equal(row(drum, LOT(lot)).relation, 'material');
+  // Nobody recorded how much each batch took out of the 40 kg.
+  assert.deepEqual([row(drum, LOT('G')).fraction, row(drum, LOT('G')).fractionLowerBound], [null, 0]);
+  assert.deepEqual(drum.massBalance.map(m => m.status), ['unknown', 'unknown']);
+  assert.equal(drum.reviewRequired, false);
+  const twice = blast(doc(pack('ADD', CRATE, S(1)), make([CRATE], [S(8)]), make([CRATE], [S(9)])), S(1));
+  assert.deepEqual([view(twice)[S(8)], view(twice)[S(9)]], ['material exact', 'material estimated']);
+  assert.deepEqual(reasons(twice.alerts), ['CONTENTS_USED_TWICE']);
+});
+
 test('a lot and its serials: known members are listed, unclear amounts are said', () => {
   const born = event('ObjectEvent', { action: 'ADD', bizStep: 'commissioning', epcList: [S(1), S(2)], ilmd: { 'ext:lotNumber': 'L7' } });
   assert.deepEqual(view(blast(doc(born), LOT('L7'))), { [S(1)]: 'material estimated', [S(2)]: 'material estimated' });

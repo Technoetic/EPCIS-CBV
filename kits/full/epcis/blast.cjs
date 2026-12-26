@@ -33,6 +33,11 @@ function identifierKind(id) {
   return level === 'instance' ? 'serial' : level === 'lot' ? 'lot' : 'other';
 }
 
+// A process that uses a container ends the stay of what was in it. At that
+// moment everything was still together, so the stay includes it.
+const lasting = (map, steps) => new Map([...map].map(([key, list]) => [key, list.map(m =>
+  (steps.has(m.removedBy) ? { ...m, to: m.to + 1n, used: m.to } : m))]));
+
 // The time that two stays share, or null. Two things packed at one instant were
 // together even if they were taken out again at that same instant.
 function meet(a, b) {
@@ -88,7 +93,10 @@ function reach(documents, options, report) {
 
   const h = history(documents);
   check(!h.unresolved.length, 'correctiveEventIDs', 'include the missing corrective events before computing a ' + report);
-  const J = read(h.effective);
+  const J = read(h.effective), steps = new Set();
+  for (const p of J.processes.values()) for (const e of p.events) steps.add(e.eventID);
+  J.inside = lasting(J.inside, steps);
+  J.holding = lasting(J.holding, steps);
   const root = keyOf(options.root);
 
   // An exclusion prefix may be written in any spelling that the documents use.
@@ -130,7 +138,7 @@ function reach(documents, options, report) {
     for (const x of p.contents) {
       let c = x.membership.container, all = serial(c);
       while (all && c !== x.container) { c = around.get(x.eventID + ' ' + c); all = serial(c); }
-      push(uses, x.key, { p, eventID: x.eventID, time: x.time, container: x.container, serial: all });
+      push(uses, x.key, { p, eventID: x.eventID, time: x.time, container: x.container, serial: all && !x.again, again: x.again });
     }
   }
   const made = (from, use, out) => ({ via: 'transformation', eventID: out.eventID, from,
@@ -344,6 +352,12 @@ function review(r) {
     .map(({ eventID, id }) => [eventID + ' ' + id, { eventID, id }]));
   alert('UNKNOWN_INPUT_CONTENTS', 'A container went into a process and nothing is known to be packed in it. Affected goods may have gone in with it.', [...unknown.values()]);
 
+  const twice = [];
+  for (const key of affected) for (const x of uses.get(key) || []) {
+    if (x.again && identifierKind(key) === 'serial') twice.push({ eventID: x.eventID, id: key, container: x.container });
+  }
+  alert('CONTENTS_USED_TWICE', 'This serial went into a process inside the container, and the container was used again without being filled in between. It can have been used only once.', twice);
+
   // Seen or removed together, although no event put them together. A lot and
   // its serials count as the same goods here.
   const same = (a, b) => a === b || J.lotOf.get(a)?.has(b) || J.lotOf.get(b)?.has(a) ||
@@ -353,7 +367,9 @@ function review(r) {
     if (!['AggregationEvent', 'AssociationEvent'].includes(ev.type) || !ev.parentID || ev.action === 'ADD') continue;
     const id = keyOf(ev.parentID), time = instant(ev.eventTime), children = things(ev, 'child').map(x => x.key).filter(key => !excluded(key));
     if (excluded(id) || !(near(id, time) || children.some(key => near(key, time)))) continue;
-    const here = (J.inside.get(id) || []).filter(m => during(m, time));
+    // What a process used may still be scanned in the drum, or taken out on paper.
+    const all = (J.inside.get(id) || []).filter(m => m.from <= time);
+    const here = all.filter(m => during(m, time) || (m.used !== undefined && !all.some(x => x.from > m.used)));
     const missing = children.filter(key => !here.some(m => same(key, m.member)));
     if (missing.length && (near(id, time) || missing.some(key => near(key, time)))) {
       unrecorded.push({ eventID: ev.eventID, id, things: missing.slice(0, 3) });

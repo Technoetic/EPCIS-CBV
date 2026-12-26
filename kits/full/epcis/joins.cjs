@@ -177,10 +177,17 @@ function read(events, options = {}) {
         const all = [...now].filter(([, m]) => m.kind === kind);
         if (!all.length) gap(null);
         for (const [slot, m] of all) close(slot, m);
+        // Emptied on record: used again, it no longer brings the old load.
+        for (const [slot, m] of spent || []) if (m.kind === kind) spent.delete(slot);
       }
       for (const child of children) {
         const slot = kind + ' ' + child.key, m = now.get(slot);
-        if (!m) { gap(child.key); continue; }
+        if (!m) {
+          gap(child.key);
+          const old = spent?.get(slot);
+          if (old && !(child.quantity !== null && child.uom === old.uom && child.quantity < old.quantity)) spent.delete(slot);
+          continue;
+        }
         // Part of a lot leaves. Without both amounts nobody can say how much
         // stays, so the lot stays and its amount becomes unknown.
         if (!child.serial && (child.quantity === null || m.quantity === null || child.uom !== m.uom)) amount(m, null);
