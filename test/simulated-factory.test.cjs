@@ -42,6 +42,17 @@ function randomFrom(seed) {
 
 // ---------- the factory ----------
 
+// An amount that was loaded, left, and nobody wrote that down. Whoever reads the record takes it for one of the later
+// departures if that is as much, or for the next ones if they are as much together. Scanned twice, it reads as double.
+function readsAsOne(dock) {
+  return dock.some((x, i) => {
+    const later = dock.slice(i + 1).filter(y => !y.lost).map(y => y.n);
+    let sum = 0;
+    const amounts = new Set([...later, ...later.map(n => (sum += n))]);
+    return x.lost && (amounts.has(x.n) || amounts.has(x.n * x.scans));
+  });
+}
+
 class Factory {
   // A careless factory writes some departures in a way that only it can read, or not at all.
   constructor(seed, { careless = false } = {}) {
@@ -55,7 +66,7 @@ class Factory {
     this.mixed = this.chance(0.6); // several spellings of one identifier in one document
     this.raws = [];
     this.serials = []; // { name, madeFrom, semi, where: 'here' | 'used' | 'left', box, holder, parts }
-    this.lots = []; //    { name, madeFrom, semi, stock, left, sent, onlyLoaded, scannedTwice }
+    this.lots = []; //    { name, madeFrom, semi, stock, left, sent, scannedTwice, dock }; dock: what the dock wrote down, in order
     this.crates = [0, 1, 2].map(n => this.container(crateName(n)));
     this.boxes = [...this.crates];
     this.newRaw();
@@ -146,7 +157,7 @@ class Factory {
     const item = (semi ? '20' : '10') + this.between(100, 102);
     const made = {};
     if (this.chance(0.35)) {
-      const lot = { name: lotName(item, 'L' + ++this.count), madeFrom, semi, stock: this.between(5, 200), left: 0, sent: [], onlyLoaded: [], scannedTwice: false };
+      const lot = { name: lotName(item, 'L' + ++this.count), madeFrom, semi, stock: this.between(5, 200), left: 0, sent: [], scannedTwice: false, dock: [] };
       this.lots.push(lot);
       made.outputQuantityList = [this.amount(lot.name, lot.stock)];
     } else {
@@ -256,7 +267,9 @@ class Factory {
     };
     const stay = () => { if (byAmount) lot.stock += byAmount.n; };
 
-    if (this.chance(0.25)) scan({ bizStep: this.step('loading') });
+    const noted = more => amounts.forEach(({ lot: l, n }) => { l.dock.push({ n, ...more }); });
+    const loaded = this.chance(0.25);
+    if (loaded) scan({ bizStep: this.step('loading') });
     if (this.careless && this.chance(0.25)) {
       this.unreadable++;
       const kind = this.between(1, 3);
@@ -264,7 +277,7 @@ class Factory {
       if (kind === 2) scan({}); // no business step at all
       if (kind === 3) { // loaded, and nobody scanned the departure
         scan({ bizStep: this.step('loading') });
-        if (byAmount) lot.onlyLoaded.push(byAmount.n);
+        noted({ lost: true, scans: loaded ? 2 : 1 });
       }
       leave(goods);
       return;
@@ -272,6 +285,7 @@ class Factory {
 
     const step = this.pick(['shipping', 'shipping', 'departing', 'consigning']);
     const event = scan({ bizStep: this.step(step), disposition: 'in_transit' });
+    noted({});
     const next = this.random();
     if (next < 0.08) { // the whole shipment is taken back
       scan({ bizStep: this.step('void_shipping') });
@@ -331,7 +345,7 @@ class Factory {
       lotsMade: affected(this.lots).map(l => web(l.name)).sort(),
       // Two scans of the same amount of a lot: nobody can say from the record whether that is one load or two.
       lots: affected(this.lots).filter(l => l.left).map(l => ({ id: web(l.name), n: l.left,
-        unclear: l.scannedTwice || new Set(l.sent).size < l.sent.length, sameAsLoaded: l.onlyLoaded.some(n => l.sent.includes(n)) }))
+        unclear: l.scannedTwice || new Set(l.sent).size < l.sent.length, readsAsOne: readsAsOne(l.dock) }))
         .sort((a, b) => (a.id < b.id ? -1 : 1)),
     };
   }
@@ -387,8 +401,9 @@ test('records that only their author can read: the answer is right or it says wh
     const run = simulate(seed, { careless: true });
     const report = trace(history(run.documents), run.start, undefined, {});
     const wrong = difference(run, report);
-    // One gap stays silent, and docs/results.md says so: 8 loaded without a departure, and 8 others that did depart.
-    const same = run.truth.lots.some(l => l.sameAsLoaded);
+    // One gap stays silent, and docs/results.md says so: 8 loaded without a departure, and 8 others that did depart,
+    // in one piece or in the next departures together.
+    const same = run.truth.lots.some(l => l.readsAsOne);
     if (wrong && !same) assert.ok(report.reviewRequired && report.alerts.length, `seed ${seed}: a silent gap${wrong}`);
     silent += wrong !== null && !report.reviewRequired;
     if (!run.factory.unreadable) assert.equal(wrong, null, 'seed ' + seed);

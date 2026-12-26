@@ -369,8 +369,10 @@ function read(events, options = {}) {
 // Could this thing, or this much of a lot, have been at hand when it went into
 // the process? It could unless it had been used up or had left before. After a
 // departure something has to show it back: a void, an arrival for the process
-// or at its place, or another scan at that place. What goes in after the first
-// output may be the output, so only what went in up to then has to be there.
+// or at its place, or another scan at that place. An arrival at another place
+// shows it there, and what was sold, sent on or used of it there was theirs.
+// What goes in after the first output may be the output, so only what went in
+// up to then has to be there.
 function presence(list, { processes, holding, siteOf }) {
   const trips = new Map(), taken = new Map(), made = new Map();
   const push = (map, key, value) => { if (!map.has(key)) map.set(key, []); map.get(key).push(value); };
@@ -419,27 +421,50 @@ function presence(list, { processes, holding, siteOf }) {
     const sums = [...kinds.values()].map(one => sum(one, uom));
     return sums.includes(null) ? null : Math.max(0, ...sums);
   };
+  // Added as decimals: 0.1 and 0.2 cover 0.3.
+  const covers = (have, want) => Number(addUp([0, ...have])) >= Number(addUp([0, ...want]));
   return (p, x, first) => {
     const { key, time, serial, uom } = x, before = (taken.get(key) || []).filter(u => u.p !== p && u.time < time);
-    const way = tripsOf(key), left = way.filter(t => t.way === 'out' && t.time < time), place = siteOf(x.eventID), rework = REWORK.has(steps.get(x.eventID));
+    const way = tripsOf(key), place = siteOf(x.eventID), rework = REWORK.has(steps.get(x.eventID));
+    const away = t => t.way === 'in' && !t.returned && !rework && place !== null && ![null, place].includes(siteOf(t.eventID));
     if (serial) {
       if (before.some(u => !(made.get(key) || []).some(o => o.p !== p && o.time >= u.time && o.time <= time))) return false;
-      if (!left.length) return true;
-      const last = left.map(t => t.time).reduce((a, b) => (a > b ? a : b)), same = eventID => siteOf(eventID) === place;
-      return way.some(t => t.time > last && t.time <= time && (t.way === 'void' || (t.way === 'here' && place !== null && same(t.eventID)) ||
-        (t.way === 'in' && (t.returned || rework || place === null || siteOf(t.eventID) === null || same(t.eventID)))));
+      const gone = way.filter(t => (t.way === 'out' && t.time < time) || (away(t) && t.time <= time));
+      const back = t => t.way === 'void' || (t.way === 'in' && !away(t));
+      const shown = t => back(t) || (t.way === 'here' && place !== null && siteOf(t.eventID) === place);
+      // Out and back at one instant leaves it where it had been before.
+      for (let end = null; ;) {
+        const left = gone.filter(t => end === null || t.time < end).map(t => t.time);
+        if (!left.length) return true;
+        const last = left.reduce((a, b) => (a > b ? a : b));
+        if (way.some(t => t.time > last && (end === null ? t.time <= time : t.time < end) && shown(t))) return true;
+        if (!way.some(t => t.time === last && back(t))) return false;
+        end = last;
+      }
     }
-    if (!left.length && !before.length) return true;
-    const start = left.length ? left.map(t => t.time).reduce((a, b) => (a < b ? a : b)) : time, came = way.filter(t => t.way === 'in' && t.time <= time);
-    const source = (made.get(key) || []).filter(o => o.p !== p && o.time <= time), voids = way.filter(t => t.way === 'void' && t.time <= time);
-    const got = source.length ? sum(source, uom) : most(came.filter(t => t.time <= start), uom);
-    const [sold, sent] = [true, false].map(shop => most(left.filter(t => SOLD.has(t.kind) === shop), uom));
-    const parts = [got, sold, sent, sum(voids, uom), most(came.filter(t => t.time > start), uom), sum(before, uom),
-      sum([...p.inputs, ...p.contents].filter(y => y.key === key && y.time <= first && !y.again), uom)];
-    if (parts.includes(null)) return false;
-    const [had, shop, truck, undone, back, spent, needed] = parts;
-    const out = Math.max(0, truck - undone);
-    return had - shop - out + Math.min(back, out) - spent >= needed;
+    const outs = way.filter(t => t.way === 'out' && t.time < time), came = way.filter(t => t.way === 'in' && t.time <= time);
+    if (!outs.length && !before.length && !came.some(away)) return true;
+    const source = (made.get(key) || []).filter(o => o.p !== p && o.time <= time);
+    const start = outs.length ? outs.map(t => t.time).reduce((a, b) => (a < b ? a : b)) : time;
+    const later = came.filter(t => (source.length ? t.time >= start || away(t) : t.time > start));
+    // Place -> what others received there, and with it what went on from there.
+    const theirs = new Map();
+    for (const t of later) if (away(t)) push(theirs, siteOf(t.eventID), t);
+    const at = t => (theirs.get(siteOf(t.eventID))?.some(got => got.time <= t.time) ? siteOf(t.eventID) : null);
+    const amounts = where => {
+      const [some, uses] = [outs, before].map(list => list.filter(t => at(t) === where));
+      return [most(some.filter(t => !SOLD.has(t.kind)), uom), most(some.filter(t => SOLD.has(t.kind)), uom), sum(uses, uom)];
+    };
+    const had = source.length ? sum(source, uom) : most(came.filter(t => t.time <= start), uom);
+    const undone = sum(way.filter(t => t.way === 'void' && t.time <= time && at(t) === null), uom), back = most(later.filter(t => !away(t)), uom);
+    const needed = sum([...p.inputs, ...p.contents].filter(y => y.key === key && y.time <= first && !y.again), uom);
+    const [sent, ...ended] = amounts(null), others = [...theirs].map(([where, all]) => [most(all, uom), ...amounts(where)]);
+    if ([had, undone, back, needed, sent, ...ended, ...others.flat()].includes(null)) return false;
+    // What others received went out from here, even if nobody wrote that down.
+    const truck = Math.max(sent, ...others.map(([got]) => got), others.reduce((n, [got, on]) => n + Math.max(0, got - on), 0));
+    const still = Math.min(undone, truck), more = others.filter(([got, ...on]) => !covers([got], on));
+    return covers([had, ...(covers([back, still], [truck]) ? [truck] : [still, back]), ...more.map(([got]) => got)],
+      [truck, ...ended, needed, ...more.flatMap(([, ...on]) => on)]);
   };
 }
 

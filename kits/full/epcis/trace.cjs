@@ -1491,7 +1491,9 @@ function trace(h, root, at, options = {}) {
       const known = taken.get(x.bizStep) || new Set(), either = ['despatch advice', 'source or destination'].includes(x.sign);
       const all = departures.filter(d => d.id === id && (what === 'loading' ? d.time >= time : d.stands && (lot.load || either || d.time <= time)));
       taken.set(x.bizStep, known);
-      if (lot.load && all.some(d => d.load === lot.load)) continue;
+      // The same container at the same step again is the same load.
+      if (lot.load && (known.has(lot.load) || all.some(d => d.load === lot.load))) continue;
+      if (lot.load) known.add(lot.load);
       // An amount that nobody stated, in a container, only leaves with it.
       if (what === 'no step' || (lot.load && lot.quantity === null)) { out.set(id, x); continue; }
       const once = new Set(); // a container that is scanned at two steps leaves once
@@ -1504,19 +1506,24 @@ function trace(h, root, at, options = {}) {
       if (n && sum === lot.quantity) { for (const d of free.slice(0, n)) known.add(d); continue; }
       push(rest, JSON.stringify([id, x.bizStep ?? null, lot.uom]), x);
     }
-    // Several loads that left together: every departure takes from what waits,
-    // and at the end nothing waits any more. A container that was full before
-    // the first of them is another load.
+    // Several loads that left together. A departure takes whole loads, the first
+    // or the last of those that wait; anything else was not among them. Or all of
+    // the loads left in all of the departures, whatever went with which. A
+    // container that was full before the first of them is another load.
+    const add = (a, b) => Number(addUp([a, b]));
+    const run = (loads, amount) => { let n = 0, sum = 0; while (n < loads.length && sum < amount) sum = add(sum, loads[n++].lot.quantity); return n && sum === amount ? n : 0; };
     for (const all of rest.values()) {
       const { id, bizStep, lot: { uom } } = all[0], once = new Set();
-      const next = what !== 'loading' ? [] : departures.filter(d => d.id === id && d.uom === uom && d.quantity !== null && !taken.get(bizStep).has(d) &&
-        !all.some(x => apart(x.lot.load, d.load, d.time)) && (!d.load || (d.load.from >= all[0].time && !once.has(d.load) && once.add(d.load))));
-      let waits = 0, i = 0;
+      const next = what !== 'loading' || all.some(x => x.lot.quantity === null) ? [] : departures.filter(d => d.id === id && d.uom === uom && d.quantity !== null &&
+        !taken.get(bizStep).has(d) && !all.some(x => apart(x.lot.load, d.load, d.time)) && (!d.load || (d.load.from >= all[0].time && !once.has(d.load) && once.add(d.load))));
+      let waits = [], i = 0, sum = 0;
       for (const d of next) {
-        while (i < all.length && all[i].time <= d.time) waits = Number(addUp([waits, all[i++].lot.quantity]));
-        if (d.quantity <= waits) waits = Number(addUp([waits, -d.quantity]));
+        for (; i < all.length && all[i].time <= d.time; i++) { waits.push(all[i]); if (sum !== null) sum = add(sum, all[i].lot.quantity); }
+        const first = run(waits, d.quantity), last = first ? 0 : run(waits.toReversed(), d.quantity);
+        waits = waits.slice(first, waits.length - last);
+        sum = sum === null || sum < d.quantity ? null : add(sum, -d.quantity);
       }
-      if (i < all.length || waits > 0 || all.some(x => x.lot.quantity === null)) out.set(id, all.at(-1));
+      if (i < all.length || (waits.length && sum !== 0)) out.set(id, all.at(-1));
     }
     return [...out.values()];
   }
