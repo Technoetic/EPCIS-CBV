@@ -44,7 +44,7 @@ test('a lot that leaves by amount is in the summary, added up per unit without r
     scan(4, 'shipping', some(amount(lot('F1'), 0.2, 'KGM'))), scan(5, 'shipping', some(amount(lot('F1'), 7)))]);
   assert.deepEqual(entry(mixed).shipped, [{ quantity: 7, uom: null }, { quantity: 0.3, uom: 'KGM' }]);
   const vague = run([make(1, [amount(lot('F1'), 10)]), scan(3, 'shipping', some(amount(lot('F1'))))]);
-  assert.deepEqual([vague.counts.shippedLots, entry(vague).unknownQuantity], [1, true]);
+  assert.deepEqual([vague.counts.shippedLots, entry(vague).unknownQuantity, vague.notices.map(n => n.reason)], [1, true, ['LOT_AMOUNT_NOT_STATED']]);
 });
 
 test('a lot inside a box leaves with the box, as much of it as is left inside', () => {
@@ -105,6 +105,9 @@ test('a drum used for several batches, or sent away after use, still counts', ()
   const out = run([...base, make(4, null, { inputEPCList: [CRATE] }, { outputEPCList: [unit(2)] })]);
   assert.deepEqual([out.produced, out.alerts], [[unit(1), unit(2)], []]);
   assert.deepEqual(alerts(run([...base, scan(4, 'shipping', [CRATE])])), ['USED_LOT_MAY_REMAIN']);
+  // The process gives the drum back, and says nothing about what is left in it.
+  const back = [...base.slice(0, 2), make(3, null, { inputEPCList: [CRATE] }, { outputEPCList: [unit(1), CRATE] }), scan(4, 'shipping', [CRATE])];
+  assert.deepEqual(alerts(run(back)), ['GONE_BEFORE_SCAN']);
 });
 
 test('serials of an affected lot are affected, and amounts that may hide them are said', () => {
@@ -122,6 +125,7 @@ test('serials of an affected lot are affected, and amounts that may hide them ar
   }
   assert.deepEqual(alerts(run([made, scan(3, 'shipping', some(amount(lot('F2'), 60)))])), [], 'another lot of the same item');
   assert.deepEqual(alerts(run([made, scan(3, 'shipping', [unit(8)])])), ['SERIAL_WITHOUT_LOT']);
+  assert.deepEqual(alerts(run([made, make(3, null, { inputEPCList: [unit(8)] }, { outputEPCList: [unit(9)] })])), ['SERIAL_WITHOUT_LOT']);
 });
 
 test('trace, status basis and lead time agree about the same goods', () => {

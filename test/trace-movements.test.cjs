@@ -212,6 +212,33 @@ test('ordinary work raises no alert, and what it leaves open is a notice', () =>
   assert.deepEqual(alerts(run([make(1, [unit(1)]), scan(2, 'receiving', [BOX]), pack(3, 'DELETE', BOX)])), ['NO_KNOWN_CONTENTS', 'UNMATCHED_DELETE_ALL']);
 });
 
+test('records that contradict each other are said, each with its own reason', () => {
+  const made = make(1, [unit(1)]), later = { transformationID: 'https://example.com/run/1' }, order = [{ type: 'po', bizTransaction: 'https://example.com/po/1' }];
+  const end = event('ObjectEvent', 3, { action: 'DELETE', epcList: [unit(1)], bizStep: 'destroying' });
+  const wrong = scan(3, 'shipping', [unit(1)], { errorDeclaration: { declarationTime: '2026-12-01T05:00:00Z', reason: 'incorrect_data' } });
+  const cases = {
+    OUTPUT_AFTER_SCAN: [scan(1, 'shipping', [unit(1)]), make(3, [unit(1)])],
+    LATE_TRANSFORMATION_INPUT: [make(1, [unit(1)], {}, later), scan(2, 'shipping', [unit(1)]), make(3, {}, undefined, later)],
+    GONE_BEFORE_SCAN: [made, end, scan(4, 'shipping', [unit(1)])],
+    'GONE_BEFORE_SCAN in a box': [made, pack(2, 'ADD', BOX, [unit(1)]), end, scan(4, 'shipping', [BOX])],
+    PACKING_CYCLE: [made, pack(2, 'ADD', BOX, [PALLET, unit(1)]), pack(3, 'ADD', PALLET, [BOX]), scan(4, 'shipping', [BOX])],
+    'UNMATCHED_DELETE from a box': [made, pack(2, 'ADD', BOX, [unit(2)]), pack(3, 'DELETE', BOX, [unit(1)])],
+    'UNMATCHED_DELETE from an order': [made, event('TransactionEvent', 3, { action: 'DELETE', epcList: [unit(1)], bizTransactionList: order })],
+    'UNKNOWN_INPUT_CONTENTS of a box in a box': [made, pack(2, 'ADD', PALLET, [BOX]), make(4, [unit(9)], { inputEPCList: [PALLET] })],
+    MISSING_ORIGINALS: [made, wrong],
+  };
+  for (const [name, events] of Object.entries(cases)) assert.deepEqual(alerts(run(events)), [name.split(' ')[0]], name);
+  const parents = [made, pack(2, 'ADD', BOX, [unit(1)]), pack(3, 'ADD', PALLET, [unit(1)]), scan(4, 'shipping', [BOX])];
+  assert.deepEqual([alerts(run(parents)), notices(run(parents))], [[], ['PACKING_PARENT_CONFLICT']]);
+  assert.deepEqual(alerts(run(parents, RAW, { singleParent: true })), ['PACKING_PARENT_CONFLICT']);
+  assert.deepEqual(notices(run([made, scan(3, 'receiving', [unit(1)])])), ['NOT_SEEN_LEAVING', 'ARRIVED_WITHOUT_LEAVING']);
+  assert.deepEqual(notices(run([made, pack(2, 'ADD', CRATE, [unit(1)]), pack(3, 'DELETE', CRATE, [unit(1)]), scan(4, 'shipping', [CRATE, unit(1)])])), ['EMPTY_CONTAINER_SCANNED']);
+  // Asked for a whole item: its lots are other names, and what they reached is not in the answer.
+  const item = 'https://id.gs1.org/01/' + OTHER;
+  const wide = run([make(1, [unit(1)], { inputQuantityList: [{ epcClass: item, quantity: 5 }] }), make(2, [unit(2)])], item);
+  assert.deepEqual([wide.produced, wide.alerts], [[unit(1)], [{ reason: 'CLASS_ROOT_NOT_EXPANDED', count: 1, examples: [RAW] }]]);
+});
+
 test('every spelling of one thing is one thing, and only unreadable names near the goods are alerts', () => {
   const urn = n => 'urn:epc:id:sgtin:9521234.054321.' + n, own = n => 'https://brand.example.com/p/01/' + GTIN + '/21/' + n;
   const out = run([make(1, [urn(1), own(2), unit(3)]), scan(3, 'shipping', [own(1), unit(2) + '?linkType=all', urn(3)])], 'urn:epc:class:lgtin:9521000.000000.RAW1');
