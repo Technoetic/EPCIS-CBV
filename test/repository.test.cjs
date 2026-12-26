@@ -53,13 +53,13 @@ test('the one required check waits for every other job and accepts only success'
 test('a required check that is always green is noticed, and a comment or a newer runner is not', () => {
   const text = read('.github/workflows/verify.yml');
   const at = text.indexOf('\n  all-passed:\n');
-  // In the last job only.
+  // In the last job only. A value that may change (runner, timeout, names) is not named here.
   const change = (from, to) => {
     assert.equal(text.slice(at).split(from).length, 2, from);
     return text.slice(0, at) + text.slice(at).replace(from, () => to);
   };
   const loop = 'for result in $RESULTS; do test "$result" = success; done\n', name = '    name: all-passed\n';
-  const step = '      - name: Fail unless every job succeeded\n', env = "          RESULTS: ${{ join(needs.*.result, ' ') }}\n";
+  const step = /^ {6}- name: .*\n/m.exec(text.slice(at))[0], env = "          RESULTS: ${{ join(needs.*.result, ' ') }}\n";
   const broken = {
     '|| true': change(loop, loop.trimEnd() + ' || true\n'),
     '|| true on the next line': change(loop, loop.trimEnd() + ' \\\n            || true\n'),
@@ -77,16 +77,16 @@ test('a required check that is always green is noticed, and a comment or a newer
     'a step before it': change(step, '      - run: echo "RESULTS=success" >> "$GITHUB_ENV"\n' + step),
     'skipped when a job fails': change('    if: always()\n', ''),
     'another name': change(name, '    name: passed\n'),
-    'a job that is not waited for': change('[unit-and-parity, platforms, ', '[unit-and-parity, '),
+    'a job that is not waited for': text.slice(0, at) + text.slice(at).replace(/needs: \[[\w-]+, /, 'needs: ['),
     'a new job that is not waited for': text.slice(0, at) + '\n  lint: # new\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm test\n' + text.slice(at),
-    'another job may fail': text.replace('    timeout-minutes: 30\n', '    timeout-minutes: 30\n    continue-on-error: true\n'),
+    'another job may fail': text.replace('\n  platforms:\n', '\n  platforms:\n    continue-on-error: true\n'),
   };
   for (const [why, changed] of Object.entries(broken)) {
     assert.notEqual(changed, text, why);
     assert.throws(() => requiredCheck(changed), { code: 'ERR_ASSERTION' }, why);
   }
   for (const fine of [text.replace(/\n/g, '\r\n'), change(env, '          # why\n\n' + env), change(loop, '# why\n          ' + loop),
-    change('    runs-on: ubuntu-latest\n', '    runs-on: ubuntu-26.04 # newer\n'), change('    timeout-minutes: 5\n', '    timeout-minutes: 10 # slow\n'),
+    text.slice(0, at) + text.slice(at).replace(/runs-on: .*/, 'runs-on: ubuntu-28.04 # newer'), text.slice(0, at) + text.slice(at).replace(/timeout-minutes: .*/, 'timeout-minutes: 11 # slow'),
     change(step, '      - name: Look at every job\n')]) requiredCheck(fine);
 });
 

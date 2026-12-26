@@ -446,7 +446,7 @@ test('the trial notices a step that is switched off, whichever way it is written
   }
   for (const [name, broken] of Object.entries(refused)) assert.throws(() => signingStep(broken), /in that order: ./, name);
   for (const fine of [text.replace(/\n/g, '\r\n'), change(sign, '      # why\n\n      - name: Sign the files\n'),
-    change('4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2', 'a'.repeat(40) + ' # v5.0.0'),
+    text.replace(/(attest-build-provenance@).*/, '$1' + 'a'.repeat(40) + ' # v5.0.0'),
     change('      id-token: write', '      # a comment\n      id-token: write')]) assert.match(signingStep(fine), /^attest-build-provenance@/);
 });
 
@@ -474,7 +474,7 @@ test('the trial notices any other action, checkout or order in the job that publ
     'a checkout of another repository': instead(0, 'persist-credentials: false', 'repository: someone/copy\n          persist-credentials: false'),
     'a checkout that keeps its token': instead(0, 'persist-credentials: false', 'persist-credentials: true'),
     'a checkout with settings in braces': instead(0, 'with:\n          persist-credentials: false', 'with: { ref: topic }'),
-    'setup-node with another server': instead(1, 'node-version: "22"', 'node-version: "22"\n          mirror: https://example.org/node'),
+    'setup-node with another server': steps.with(1, node + '\n          mirror: https://example.org/node'),
     'a tag in place of a hash': steps.with(0, checkout.replace(/@.*/, '@v7')),
     'a name without its owner': steps.with(0, checkout.replace(/actions\/checkout.*/, 'checkout')),
     'another action in place of the signature': instead(4, 'actions/attest-build-provenance', 'actions/attest-nothing'),
@@ -484,7 +484,7 @@ test('the trial notices any other action, checkout or order in the job that publ
   for (const [name, list] of Object.entries(refused)) assert.throws(() => signingStep(build(list)), /^Error: release\.yml must .* in that order: ./, name);
   const newer = build(steps).replace(/@[0-9a-f]{40} # v[\d.]+/g, `@${hash} # v9.0.0`);
   assert.equal(signingStep(newer), `attest-build-provenance@${hash} # v9.0.0`);
-  for (const list of [instead(1, '"22"', "'24.x' # the newest LTS"), instead(0, 'with:', 'with: # nothing else'), steps.with(0, checkout + '\n          # why\n')]) signingStep(build(list));
+  for (const list of [steps.with(1, node.replace(/node-version: .*/, "node-version: '24.x' # the newest LTS")), instead(0, 'with:', 'with: # nothing else'), steps.with(0, checkout + '\n          # why\n')]) signingStep(build(list));
 });
 
 test('a draft that differs from what was sent is not published', async () => {
