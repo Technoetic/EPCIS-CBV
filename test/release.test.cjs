@@ -487,6 +487,29 @@ test('the trial notices any other action, checkout or order in the job that publ
   for (const list of [steps.with(1, node.replace(/node-version: .*/, "node-version: '24.x' # the newest LTS")), instead(0, 'with:', 'with: # nothing else'), steps.with(0, checkout + '\n          # why\n')]) signingStep(build(list));
 });
 
+test('the trial notices another job that can write, and a key that only YAML sees', () => {
+  const text = fs.readFileSync(path.join(__dirname, '../.github/workflows/release.yml'), 'utf8').replace(/\r\n/g, '\n');
+  const job = permissions => `  early:\n    needs: check\n    runs-on: ubuntu-latest\n    permissions:${permissions}\n    steps:\n      - name: write\n        run: node scripts/release.cjs check\n\n`;
+  const before = more => text.replace('\n  publish:\n', () => '\n' + more + '  publish:\n'), after = more => text + '\n' + more;
+  for (const place of [before, after]) {
+    for (const permissions of ['\n      contents: write', '\n      contents: "write"', "\n      contents:  'write' # why", '\n      contents: # why\n        write',
+      ' write-all', ' "write-all"', ' { contents: write }', ' {contents: "write", actions: read}', ' *same']) {
+      assert.throws(() => signingStep(place(job(permissions)).replace('name: write', 'name: Early')), /in that order: another job has write access/, permissions);
+    }
+    // A job that reads, whatever its names and comments say.
+    signingStep(place(job('\n      contents: read # contents: write is only in the last job').replace('name: write', 'name: write the notes')));
+  }
+  assert.throws(() => signingStep(text.replace('\npermissions:\n  contents: read\n', '\npermissions: "write-all"\n')), /another job has write access/);
+
+  const sign = '      - name: Sign where these files were built\n';
+  assert.equal(text.split(sign).length, 2);
+  for (const end of ['\r', '\x85', '\u2028', '\u2029']) {
+    for (const hidden of ['if: false', 'continue-on-error: true']) {
+      assert.throws(() => signingStep(text.replace(sign, `${sign}        # why${end}        ${hidden}\n`)), /in that order: a line ends with/, hidden);
+    }
+  }
+});
+
 test('a draft that differs from what was sent is not published', async () => {
   const changes = [r => { r.body += 'x'; }, r => { r.name = 'x'; }, r => { r.tag_name = 'v0.0.1'; }, r => { r.target_commitish = OTHER; }, r => { r.assets.pop(); },
     r => { r.assets.push({ id: 1, name: 'extra' }); }, (r, hub) => { hub.files[r.assets[0].id] = Buffer.from('x'); }];
