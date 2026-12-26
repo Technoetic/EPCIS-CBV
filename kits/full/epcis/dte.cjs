@@ -519,10 +519,16 @@ function collectHashOccurrences(events) {
   return found;
 }
 
+// Where a masked file names goods or an event. Places, parties, devices and
+// orders are named elsewhere, and two unrelated deliveries can share them.
+const GOODS_OR_EVENT = /\.(?:epcList|childEPCs|inputEPCList|outputEPCList|correctiveEventIDs)\[\d+\]$|\.(?:parentID|epcClass|eventID|transformationID)$/;
+
 /**
  * Which of the candidates (URIs, or the documents that hold them) occur in a
  * masked file. A file that was masked with a secret can only be compared by
  * somebody who has it, and a wrong secret is an error, not "not linked".
+ * goodsOrEventMatched says whether a match names goods or an event. A whole
+ * document that only shares its places with the file needs a look.
  */
 function verifyConnectivity(maskedInput, candidates, options = {}) {
   const holder = maskedInput?.advisory ?? maskedInput;
@@ -537,15 +543,20 @@ function verifyConnectivity(maskedInput, candidates, options = {}) {
   check(!keyed || holder?.secretId === undefined || holder.secretId === secretIdOf(options.secret), 'secret',
     'this is not the secret that the file was masked with', 'InvalidInput');
   const masker = createMasker({ tag: options.tag || holder?.hashTag, ...(keyed ? { secret: options.secret } : { allowGuessable: true }) });
-  const list = Array.isArray(candidates) && candidates.every(c => typeof c === 'string') ? candidates
-    : collectIdentifiers(candidates, { legacy: holder?.schema === LEGACY_MASK_SCHEMA });
+  const single = Array.isArray(candidates) && candidates.every(c => typeof c === 'string');
+  const list = single ? candidates : collectIdentifiers(candidates, { legacy: holder?.schema === LEGACY_MASK_SCHEMA });
   const matches = [], unmatched = [];
   for (const candidate of [...new Set(list)]) {
     const slot = found.get(masker.hash(candidate));
     if (slot) matches.push({ uri: candidate, eventIDs: [...slot.eventIDs].sort(), fields: [...slot.fields].sort() });
     else unmatched.push(candidate);
   }
-  return { schema: 'epcis/dte-connectivity/1.1', scheme: masker.scheme, linked: matches.length > 0, ok: matches.length > 0,
+  const goodsOrEventMatched = matches.some(m => m.fields.some(f => GOODS_OR_EVENT.test(f)));
+  const alerts = single || goodsOrEventMatched || !matches.length ? []
+    : [entry('NO_GOODS_OR_EVENT_MATCHED', 'the document and the masked file share only places, parties or the like, and no goods and no event. That does not show that they are about the same delivery',
+      { count: matches.length, fields: [...new Set(matches.flatMap(m => m.fields.map(f => f.replace(/^events\[\d+\]\./, '').replace(/\[\d+\]/g, '[]'))))].slice(0, 5) })];
+  return { schema: 'epcis/dte-connectivity/1.1', scheme: masker.scheme, linked: matches.length > 0, ok: matches.length > 0, goodsOrEventMatched,
+    reviewRequired: alerts.length > 0, alerts,
     candidates: new Set(list).size, matches, unmatched };
 }
 
