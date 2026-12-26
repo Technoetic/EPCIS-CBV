@@ -231,7 +231,8 @@ test('CBV 2.0 hash vectors across all five types, measured quantities and scalar
   assert.equal(eventHash({ ...ship, readPoint: receive.readPoint }).matches, false);
   assert.equal(eventHash({ ...pack, childEPCs: [b, a] }).eventID, eventHash(pack).eventID);
   assert.throws(() => eventHash(rows(fix)[0]), /reuse/);
-  assert.throws(() => eventHash({ ...ship, eventTime: '2026-12-16T05:30:00.001001Z' }), /millisecond/);
+  assert.equal(eventHash({ ...ship, eventTime: '2026-12-16T05:30:00.001001Z' }).eventID,
+    eventHash({ ...ship, eventTime: '2026-12-16T05:30:00.001Z' }).eventID);
   assert.equal(identity('urn:epc:id:sgln:4012345.00011.987'), 'https://id.gs1.org/414/4012345000115/254/987');
   assert.equal(identity('urn:epc:id:pgln:0614141.00001'), 'https://id.gs1.org/417/0614141000012');
   assert.equal(identity('urn:epc:id:sgtin:9520123.045678.1001'), a);
@@ -308,7 +309,7 @@ test('mixed Digital Link and URN evidence is reconciled only for recalls, not ex
   assert.equal(count({ MATCH_anyEPC: [p] }, mixed), 5);
   assert.equal(count({ MATCH_anyEPC: [urn] }, mixed), 1);
   assert.equal(eventHash(mixed[5]).matches, true);
-  assert.throws(() => eventHash({ ...ship, epcList: [p.replace('id.gs1.org', 'id.gs1.org.example')] }));
+  assert.equal(eventHash({ ...ship, epcList: [p.replace('id.gs1.org', 'id.gs1.org.example')] }).matches, true);
   assert.throws(() => eventHash({ ...ship, epcList: [p.replace('id.gs1.org', 'id.gs1.org:8443')] }));
 });
 

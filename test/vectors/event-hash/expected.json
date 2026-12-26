@@ -1,0 +1,101 @@
+{
+ "AggregationEvent_all_possible_fields.jsonld": [
+  "ni:///sha-256;41cf5d2be6b6926acc531597e43932eb4b9b23926ccb6ce08c882bda7a74d1a8?ver=CBV2.0"
+ ],
+ "AssociationEvent_all_possible_fields.jsonld": [
+  "ni:///sha-256;3dada0cdabe84618e9f0b842031159cb49534f487d5714cac9cfd647bf5f6c54?ver=CBV2.0"
+ ],
+ "CertificationInfoAndSensorReportWithCRS.jsonld": [
+  "ni:///sha-256;db3f717972b6be7ce2eb2f31a12b00beda1f9a7de63c23948f4b7314ffe0581b?ver=CBV2.0"
+ ],
+ "ObjectEvent_all_possible_fields.jsonld": [
+  "ni:///sha-256;9811bfb2672e9c3a0f6151be339d22b60db375c8b23d2740f6137cc6539f0639?ver=CBV2.0"
+ ],
+ "ReferenceEventHashAlgorithm.jsonld": [
+  "ni:///sha-256;6ae96341e0acc6d7a261364751f60e68278a81cdf51da0abb6b4e617014e39d7?ver=CBV2.0"
+ ],
+ "ReferenceEventHashAlgorithm2.jsonld": [
+  "ni:///sha-256;271565c346ae2fb28c4583c4dca4ab4772d465eb4e0b6e548d77d8b49377d95c?ver=CBV2.0"
+ ],
+ "ReferenceEventHashAlgorithm3.jsonld": [
+  "ni:///sha-256;3ae14c02c4bdc220cc31942cf804f6845eb8dec96ba6483391c92a9b165f9329?ver=CBV2.0"
+ ],
+ "TimeStampRoundOff.jsonld": [
+  "ni:///sha-256;af7658e711574363633f20b3dadc7bc4c13c6f612cf96d95e03c421c0e58f3c6?ver=CBV2.0",
+  "ni:///sha-256;0550df44527332c1fe417c5837fe61b9e71eaa93307b88519dac549bf2d4dcf9?ver=CBV2.0",
+  "ni:///sha-256;bf052637920f56c28bd6bc4ce10bb296203fcddc543f1e293d5a77b07592dcec?ver=CBV2.0"
+ ],
+ "TransactionEvent_all_possible_fields.jsonld": [
+  "ni:///sha-256;4a85d64a96409f0c57baed258666b26d83e6690d204a8aaed4c7e2624d8b0c81?ver=CBV2.0"
+ ],
+ "TransformationEvent_all_possible_fields.jsonld": [
+  "ni:///sha-256;7c49695d307a6e35c4d634c14243919e451cf9fdcff4053b5a5a6c46b24a4b50?ver=CBV2.0"
+ ],
+ "epcisDocHavingEventWithComment.jsonld": [
+  "ni:///sha-256;df6523665bc5e5803d6c7b84f5a04e103694d8220f2abc4f2c74310e89f31bc6?ver=CBV2.0"
+ ],
+ "epcisDocWithAllGS1Keys.jsonld": [
+  "ni:///sha-256;40744f32beff53a4bf5bb5956d465cb52de5bbcc9f131409d8efb903b04d9351?ver=CBV2.0"
+ ],
+ "epcisDocWithCustomExtensions.jsonld": [
+  "ni:///sha-256;81d42556b26127560fee1c57e0b7775cbd58aa401af0565e58ce043472ab3a5b?ver=CBV2.0",
+  "ni:///sha-256;b3d481c5590757ab8361a6cb0e924820feb3b61eb568e7d7703f21a96f76f51d?ver=CBV2.0"
+ ],
+ "epcisDocWithCustomSchemaInContext.jsonld": [
+  "ni:///sha-256;21dd1a31d0f157e383537b622583411b57f181f4bdec078ca8cce09f8f08d03a?ver=CBV2.0",
+  "ni:///sha-256;d21abb0ead338a45eb866683e402e3c94fcf8fb80904160e476d3213c64ce41e?ver=CBV2.0"
+ ],
+ "epcisDocWithDefaultSchemaInContext.jsonld": [
+  "ni:///sha-256;ffa491b16867e34a7791a8d5389d826afc24e63a121026b6a4004ace38631b4b?ver=CBV2.0",
+  "ni:///sha-256;a207f523e4888a5cf75b5ee1110ebe019baba7e99aafde1d809d50b80727114e?ver=CBV2.0"
+ ],
+ "epcisDocWithSensorComponent.jsonld": [
+  "ni:///sha-256;14faa21345eb49fa31e5578aed52a2c291b7dc8ded0d53c88135955173ea91fc?ver=CBV2.0"
+ ],
+ "epcisDocWithSensorDataObjectEvent.jsonld": [
+  "ni:///sha-256;bea63f2741e3f4ae7cab8abba1be5bf172109f749bedaa7e8620fb9bd26847b5?ver=CBV2.0"
+ ],
+ "epcisDocWithShippingAndTransportingEvent.jsonld": [
+  "ni:///sha-256;2919bf0587534fef0e25eea97b5dda68f345e6bbf2c6b4cb27b2a52e0039272b?ver=CBV2.0",
+  "ni:///sha-256;1d2ec4174d8f0b5988a44795b31a636e8bc7f88ebc4bdc0d35c14f215a842e80?ver=CBV2.0"
+ ],
+ "epcisDocWithSingleEvent.jsonld": [
+  "ni:///sha-256;ffa491b16867e34a7791a8d5389d826afc24e63a121026b6a4004ace38631b4b?ver=CBV2.0"
+ ],
+ "epcisDocWithVariousEventTypes.jsonld": [
+  "ni:///sha-256;253f0178f96349eedc207505b49044a602129605cf692e3d9f1f36c8bd1dfb0d?ver=CBV2.0",
+  "ni:///sha-256;ef43acf0e69951f79739f603f714893784648a41bac3f58035b5830a978a2631?ver=CBV2.0",
+  "ni:///sha-256;c50842eb714406394a77fb7b517fea621c78a61f65549874de7c9e019afe7b6f?ver=CBV2.0",
+  "ni:///sha-256;5f396ea5cb32fe4d0980cb79f5a5eb9640559e9f5a6cefa5c98a7d6ad554b50b?ver=CBV2.0",
+  "ni:///sha-256;c941e6486c561c2be83c28dc228c150eaef9a6befb1015e6cc563982fb7414b6?ver=CBV2.0",
+  "ni:///sha-256;cfda50b7ff23682e989bafc3747ac9b752f405305fcde6618280f6be27344f35?ver=CBV2.0",
+  "ni:///sha-256;c4bdb87c8d59d6ab569d0cfc6583e9dd4c314cdf71799b0ef8d4febe5239d9c5?ver=CBV2.0",
+  "ni:///sha-256;a62b9f9e429fcba628ea47d073542ca67e9fbe4688df2c649b8cd13b8519b91f?ver=CBV2.0",
+  "ni:///sha-256;cf6559dc931963f19ed9cd2fe33c02ef64c8cfd557e5a96b086a87db315b7122?ver=CBV2.0",
+  "ni:///sha-256;b741a543ea0b2a4c4bdb3441c7dc196b41710e5b2c9870b211fac8d6d4c93427?ver=CBV2.0",
+  "ni:///sha-256;335da6c3ab1d932824748791beec4d7ed261ed383f6849f6b8718e8fafb4d298?ver=CBV2.0",
+  "ni:///sha-256;36ab2ba0e3eac03d14a630148c63c31da00b8c4f1c311f501eb459e89a6e6350?ver=CBV2.0",
+  "ni:///sha-256;756558aa09b2d38c6bcb6e50eab2fcbebd9bde17362a7c4f4686a5d7f5fb013f?ver=CBV2.0"
+ ],
+ "epcisDocWithXMLstartTagAndErrorDeclaration.jsonld": [
+  "ni:///sha-256;e16ce101f3d7383612e00b74419b2d88f12baa6a124b0e390252d396687d5cf7?ver=CBV2.0"
+ ],
+ "epcisEventWithCURIEs.jsonld": [
+  "ni:///sha-256;65f196f1b17e2525de2b6f45f5d31d74fa3fdf1e689863484f8e9660cc36f69f?ver=CBV2.0"
+ ],
+ "epcisQueryDocWithCustomExtensions.jsonld": [
+  "ni:///sha-256;81d42556b26127560fee1c57e0b7775cbd58aa401af0565e58ce043472ab3a5b?ver=CBV2.0",
+  "ni:///sha-256;b3d481c5590757ab8361a6cb0e924820feb3b61eb568e7d7703f21a96f76f51d?ver=CBV2.0"
+ ],
+ "epcisQueryDocument.jsonld": [
+  "ni:///sha-256;df6523665bc5e5803d6c7b84f5a04e103694d8220f2abc4f2c74310e89f31bc6?ver=CBV2.0",
+  "ni:///sha-256;32547b2344d525ea60ab1b899d82a9011fd9c39bb26ed936e113066146f49941?ver=CBV2.0"
+ ],
+ "persistentDisposition.jsonld": [
+  "ni:///sha-256;f6a9d89f2cd8d7931daa3d4c3d48399c2173b88417932f8cc04d021671e7d01e?ver=CBV2.0",
+  "ni:///sha-256;4dbb5d87794987ec4a7c519cff1260d00163e78bf44144d09aee135294d39d10?ver=CBV2.0"
+ ],
+ "ralfsChaosExample.jsonld": [
+  "ni:///sha-256;962b81a19a5d2652b43016c17c1a85acfa667155c53523086d22a0b566e7ee04?ver=CBV2.0"
+ ]
+}
