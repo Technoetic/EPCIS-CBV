@@ -135,7 +135,7 @@ test('multibase Base58btc round-trips arbitrary and leading-zero buffers', () =>
 test('eddsa-jcs-2022 signs and verifies JSON & JSON-LD artifacts and detects any tamper', () => {
   const kp1 = createEd25519KeyPair();
   const kp2 = createEd25519KeyPair();
-  const vm = 'did:example:ns-electric#key-1';
+  const vm = 'did:example:issuer#key-1';
   const payload = {
     '@context': ['https://www.w3.org/ns/credentials/v2'],
     id: 'urn:uuid:aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',

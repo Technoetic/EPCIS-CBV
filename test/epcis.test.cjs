@@ -400,7 +400,6 @@ test('offline HTML exercise derives each screen from the replay and refuses to o
     assert.equal(fs.readFileSync(target, 'utf8'), html);
   } finally {
     assert.equal(path.dirname(target), tmp);
-    if (fs.existsSync(target)) fs.unlinkSync(target);
-    fs.rmdirSync(tmp);
+    fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
