@@ -8,13 +8,12 @@
 // No URL, context, DID document or remote key is fetched; without verifyKey a
 // signature is reported as present and not checked.
 const { createHash, randomBytes, timingSafeEqual } = require('node:crypto');
-const { isDeepStrictEqual } = require('node:util');
 const {
-  PINNED, CANONICAL, TYPES, check, ProfileError, object, instant, uri, context,
+  PINNED, CANONICAL, TYPES, check, ProfileError, object, uri, context, sameContent,
 } = require('./profile.cjs');
 const { validateDocument, validateEvent } = require('./validate.cjs');
 const { keyOf } = require('./identity.cjs');
-const { signDataIntegrity, assessTrust, alertsFrom, entry, SIGNING_LIMITS } = require('./signing.cjs');
+const { signDataIntegrity, assessTrust, alertsFrom, moment, entry, SIGNING_LIMITS } = require('./signing.cjs');
 const {
   HASH_PREFIX, HASH_TAG, KEYED_PREFIX, hashUri, createMasker, maskEvent, hiddenValues, secretIdOf,
 } = require('./masking.cjs');
@@ -112,11 +111,11 @@ function wrapDte(documents, options = {}) {
   }
   let from = null, until = null;
   if (options.validFrom !== undefined) {
-    const t = instant(options.validFrom, 'validFrom'); from = t;
+    const t = moment(options.validFrom, 'validFrom'); from = t;
     credential.validFrom = options.validFrom;
   }
   if (options.validUntil !== undefined) {
-    const t = instant(options.validUntil, 'validUntil'); until = t;
+    const t = moment(options.validUntil, 'validUntil'); until = t;
     check(from === null || until >= from, 'validUntil', 'validUntil precedes validFrom', 'InvalidInput');
     credential.validUntil = options.validUntil;
   }
@@ -205,11 +204,11 @@ function readEnvelope(credential, err) {
     }
     let from = null, until = null;
     if (credential.validFrom !== undefined) {
-      try { from = instant(credential.validFrom, 'validFrom'); }
+      try { from = moment(credential.validFrom, 'validFrom'); }
       catch (e) { err('VALID_FROM', 'validFrom', e.reason || e.message); }
     }
     if (credential.validUntil !== undefined) {
-      try { until = instant(credential.validUntil, 'validUntil'); }
+      try { until = moment(credential.validUntil, 'validUntil'); }
       catch (e) { err('VALID_UNTIL', 'validUntil', e.reason || e.message); }
     }
     if (from !== null && until !== null && until < from) {
@@ -236,20 +235,56 @@ function readEnvelope(credential, err) {
   return events;
 }
 
+// What the prefixes in an event stand for, in extension names and in compact
+// addresses. ext:grade is another field when ext is another namespace. A colon
+// in free text means nothing.
+function namespacesIn(event, ext) {
+  const used = {};
+  const note = text => {
+    const prefix = /^(ext|x_[a-zA-Z0-9_]{1,30}):(?!\/\/)/.exec(text)?.[1];
+    if (prefix) used[prefix] = Object.hasOwn(ext, prefix) ? ext[prefix] : null;
+    return !!prefix;
+  };
+  const walk = value => {
+    if (typeof value === 'string') note(value);
+    else if (Array.isArray(value)) value.forEach(walk);
+    else if (value && typeof value === 'object') {
+      for (const [key, inner] of Object.entries(value)) if (!note(key) && key !== 'stringValue') walk(inner);
+    }
+  };
+  walk(event);
+  return used;
+}
+
 function compareSource(credential, sources, err) {
   try {
     const sourceEvents = [];
-    for (const doc of sources) sourceEvents.push(...validateDocument(doc, true));
-    const remaining = [...sourceEvents];
+    for (const doc of sources) {
+      const list = validateDocument(doc, true), ext = context(doc['@context']);
+      for (const event of list) sourceEvents.push({ event, ext });
+    }
+    let own = {};
+    try { own = credentialContext(credential).ext; } catch { /* reported with the shape of the envelope */ }
+    const remaining = [...sourceEvents], renamed = new Set();
     let matched = 0, modified = 0, extra = 0;
     for (const event of (Array.isArray(credential?.credentialSubject) ? credential.credentialSubject : [])) {
+      const names = namespacesIn(event, own);
+      const same = src => sameContent(namespacesIn(src.event, src.ext), names);
       // An event and its later error declaration share one event ID.
-      const index = remaining.findIndex(src => src.eventID === event?.eventID && isDeepStrictEqual(src, event));
-      if (index !== -1) { matched++; remaining.splice(index, 1); }
-      else if (remaining.some(src => src.eventID === event?.eventID)) {
+      const candidates = remaining.filter(src => src.event.eventID === event?.eventID);
+      const equal = candidates.filter(src => sameContent(src.event, event)), hit = equal.find(same);
+      if (hit) { matched++; remaining.splice(remaining.indexOf(hit), 1); }
+      else if (equal.length) {
+        modified++;
+        const before = namespacesIn(equal[0].event, equal[0].ext);
+        for (const prefix of Object.keys(names)) {
+          if (before[prefix] !== names[prefix]) renamed.add(`${prefix} stands for ${before[prefix] ?? 'nothing'} in the source and for ${names[prefix] ?? 'nothing'} in the envelope`);
+        }
+      } else if (candidates.length) {
         modified++; err('EVENT_MODIFIED', 'credentialSubject', 'subject event differs from the source event');
       } else { extra++; err('EVENT_EXTRA', 'credentialSubject', 'subject event is absent from the source documents'); }
     }
+    for (const text of renamed) err('SOURCE_MISMATCH', '@context', 'the prefix ' + text);
     if (modified || extra) err('SOURCE_MISMATCH', 'credentialSubject', 'credential events do not match the original EPCIS events');
     return { matched, modified, extra, omitted: remaining.length, sourceCount: sourceEvents.length };
   } catch (e) {
@@ -260,7 +295,7 @@ function compareSource(credential, sources, err) {
 
 /**
  * options: documents (the source events), verifyKey, keyOwner, at,
- * expectedProofPurpose, expectedVerificationMethod. The answers signature,
+ * statusChecked, expectedProofPurpose, expectedVerificationMethod. The answers signature,
  * validity, signer and authenticated are explained at assessTrust in
  * signing.cjs. content says whether the events are those of the documents.
  */
@@ -276,7 +311,7 @@ function verifyDte(credential, options = {}) {
     ? { ...credential, '@context': [].concat(credential['@context']).slice(0, -verification.unsignedContexts) } : credential;
   const events = readEnvelope(signed, err);
   const sources = options.documents ?? options.sourceDocuments;
-  const comparison = sources === undefined ? undefined : compareSource(credential, sources, err);
+  const comparison = sources === undefined ? undefined : compareSource(signed, sources, err);
   const content = comparison === undefined ? 'not-checked' : comparison === null || comparison.modified || comparison.extra ? 'differs'
     : comparison.omitted ? 'partial' : 'matches';
   const alerts = [...trust.alerts], notices = [...trust.notices];

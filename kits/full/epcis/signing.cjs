@@ -258,6 +258,14 @@ function checkAbsoluteUri(value, field) {
   uri(value, field);
 }
 
+// Like instant(), for times that somebody else wrote: XML Schema allows any
+// number of fraction digits, and .NET writes seven. Six are compared, and the
+// text itself is what gets signed.
+function moment(value, field) {
+  try { return instant(typeof value === 'string' ? value.replace(/^(.{19}\.\d{6})\d+/, '$1') : value, field); }
+  catch { throw new ProfileError(field, 'expected a real date and time with an explicit offset', 'InvalidInput'); }
+}
+
 function signDataIntegrity(document, options = {}) {
   check(isPlainObject(document), 'document', 'expected a plain JSON object to sign', 'InvalidInput');
   check(document.proof === undefined, 'document.proof',
@@ -271,7 +279,7 @@ function signDataIntegrity(document, options = {}) {
   const created = options.created === undefined
     ? new Date().toISOString().replace(/\.\d{3}Z$/, 'Z')
     : options.created;
-  instant(created, 'created');
+  moment(created, 'created');
 
   const unsecured = structuredClone(document);
   const proofConfig = {
@@ -401,7 +409,7 @@ function verifyDataIntegrity(signedDocument, options = {}) {
   }
   for (const key of ['created', 'expires']) {
     if (proof[key] === undefined) continue;
-    try { instant(proof[key], 'proof.' + key); }
+    try { moment(proof[key], 'proof.' + key); }
     catch { fail('INVALID_' + key.toUpperCase(), `proof.${key} must be a valid ISO-8601 timestamp`); }
   }
 
@@ -470,6 +478,27 @@ const partyOf = id => id.split(id.startsWith('did:') ? /[/?#]/ : '#', 1)[0];
 const entry = (reason, detail, more = {}) => ({ reason, detail, ...more });
 
 // undefined when no issuer is stated, null when it cannot be read.
+// What a credential can say at its top level and this tool reads or prints.
+// name, description and budget make no claim that could change a verdict.
+const READ_MEMBERS = ['@context', 'type', 'id', 'issuer', 'name', 'description', 'validFrom', 'validUntil',
+  'issuanceDate', 'expirationDate', 'credentialSubject', 'credentialStatus', 'proof', 'budget'];
+const READ_PROOF = ['@context', 'id', 'type', 'cryptosuite', 'created', 'expires', 'verificationMethod', 'proofPurpose', 'proofValue'];
+
+// Members that somebody signed and nobody here looked at. Other signed files
+// can hold anything, so only what claims to be a credential is listed.
+function notEvaluated(source, proof) {
+  const types = [].concat(source.type);
+  const credential = types.includes('VerifiableCredential') || types.includes('VerifiablePresentation') || source.credentialSubject !== undefined;
+  return [...(credential ? Object.keys(source).filter(k => !READ_MEMBERS.includes(k)) : []),
+    ...Object.keys(proof ?? {}).filter(k => !READ_PROOF.includes(k)).map(k => 'proof.' + k)];
+}
+
+function statusOf(item) {
+  const text = value => (typeof value === 'string' || typeof value === 'number' ? String(value).slice(0, 300) : null);
+  if (typeof item === 'string') return { type: null, purpose: null, address: text(item), index: null };
+  return { type: text(item?.type), purpose: text(item?.statusPurpose), address: text(item?.statusListCredential ?? item?.id), index: text(item?.statusListIndex) };
+}
+
 function issuerOf(document) {
   const { issuer } = document;
   if (issuer === undefined || typeof issuer === 'string') return issuer;
@@ -486,10 +515,13 @@ function issuerOf(document) {
  *            no issuer; not-established while the signature does not hold
  * authenticated  true only when the signature holds, the period covers the
  *            time of the check, and the caller has said whose key it is and
- *            that party is the one that signed
+ *            that party is the one that signed. Never while the file carries
+ *            contexts that nobody signed, or names a status list that the
+ *            caller has not looked at
  *
  * options: verifyKey, keyOwner, at, expectedProofPurpose,
- * expectedVerificationMethod. errors are negative verdicts, alerts need a
+ * expectedVerificationMethod, statusChecked (the caller has looked up
+ * credentialStatus). errors are negative verdicts, alerts need a
  * person, notices are ordinary facts.
  */
 function assessTrust(document, options = {}) {
@@ -500,7 +532,7 @@ function assessTrust(document, options = {}) {
     'the owner of a key can only be stated together with the key (--verify-key)', 'InvalidInput');
   if (keyOwner !== undefined) checkAbsoluteUri(keyOwner, 'keyOwner');
   const checkedAt = options.at === undefined ? new Date().toISOString() : options.at;
-  const now = instant(checkedAt, 'at');
+  const now = moment(checkedAt, 'at');
   const errors = [], alerts = [], notices = [];
   const fail = (code, detail) => errors.push({ code, detail });
 
@@ -513,18 +545,18 @@ function assessTrust(document, options = {}) {
     : picked.error?.[0] === 'INVALID_PROOF' ? 'invalid' : 'not-checked';
   const verified = signature === 'verified';
 
-  // Time. The two older names are those of VC data model 1.1.
-  const first = (...names) => names.map(n => source[n]).find(v => v !== undefined);
-  const stated = { validFrom: first('validFrom', 'issuanceDate'), validUntil: first('validUntil', 'expirationDate'),
-    proofExpires: picked.proof?.expires };
-  const read = value => { try { return instant(value); } catch { return null; } };
+  // Time. issuanceDate and expirationDate are the names of VC data model 1.1.
+  // A file that states both an old and a new name has to satisfy both.
+  const stated = { validFrom: source.validFrom, issuanceDate: source.issuanceDate, validUntil: source.validUntil,
+    expirationDate: source.expirationDate, proofExpires: picked.proof?.expires };
+  const read = value => { try { return moment(value); } catch { return null; } };
   const times = Object.fromEntries(Object.entries(stated).filter(([, v]) => v !== undefined).map(([k, v]) => [k, read(v)]));
   const known = value => typeof value === 'bigint';
-  const early = known(times.validFrom) && now < times.validFrom;
-  const late = known(times.validUntil) && now >= times.validUntil;
+  const early = ['validFrom', 'issuanceDate'].find(k => known(times[k]) && now < times[k]);
+  const late = ['validUntil', 'expirationDate'].find(k => known(times[k]) && now >= times[k]);
   const proofLate = known(times.proofExpires) && now >= times.proofExpires;
-  if (early) fail('NOT_YET_VALID', `valid from ${stated.validFrom}, checked at ${checkedAt}`);
-  if (late) fail('EXPIRED', `valid until ${stated.validUntil}, checked at ${checkedAt}`);
+  if (early) fail('NOT_YET_VALID', `valid from ${stated[early]}, checked at ${checkedAt}`);
+  if (late) fail('EXPIRED', `valid until ${stated[late]}, checked at ${checkedAt}`);
   if (proofLate) fail('PROOF_EXPIRED', `the proof expired at ${stated.proofExpires}, checked at ${checkedAt}`);
   const created = picked.proof?.created === undefined ? null : read(picked.proof.created);
   if (known(created) && created > now + BigInt(CLOCK_SKEW_SECONDS) * 1000000n) {
@@ -535,7 +567,7 @@ function assessTrust(document, options = {}) {
     : unread.length ? 'not-understood' : Object.keys(times).length ? 'current' : 'not-stated';
   if (unread.length) alerts.push(entry('VALIDITY_NOT_UNDERSTOOD', 'these times cannot be read: ' + unread.join(', ')));
   const shown = value => (typeof value === 'string' ? value : null);
-  const validity = { status, validFrom: shown(stated.validFrom), validUntil: shown(stated.validUntil),
+  const validity = { status, validFrom: shown(stated[early] ?? stated.validFrom ?? stated.issuanceDate), validUntil: shown(stated[late] ?? stated.validUntil ?? stated.expirationDate),
     ...('proofExpires' in times ? { proofExpires: shown(stated.proofExpires) } : {}), checkedAt };
 
   // Signer. A key address is only a claim, and the address and the issuer both
@@ -557,6 +589,21 @@ function assessTrust(document, options = {}) {
     } else signer = verified ? 'matches-' + role : 'not-established';
   }
 
+  // The issuer withdraws a credential through this member and nowhere else.
+  const statuses = [].concat(source.credentialStatus ?? []).filter(x => x !== null);
+  const statusOpen = statuses.length > 0 && options.statusChecked !== true;
+  if (statusOpen) {
+    alerts.push(entry('CREDENTIAL_STATUS_NOT_CHECKED', 'the issuer can revoke or suspend this credential at the address below, and this tool looks nothing up; look there, then say so with --status-checked',
+      { count: statuses.length, statuses: statuses.slice(0, 3).map(statusOf) }));
+  } else if (statuses.length) {
+    notices.push(entry('CREDENTIAL_STATUS_STATED_BY_CALLER', 'the caller has said that the status of this credential was looked up', { count: statuses.length }));
+  }
+  const unevaluated = notEvaluated(source, picked.proof);
+  if (unevaluated.length) {
+    notices.push(entry('FIELDS_NOT_EVALUATED', 'the file also holds these fields; this tool did not read what they say',
+      { count: unevaluated.length, fields: unevaluated.slice(0, 10).map(k => k.slice(0, 60)) }));
+  }
+
   if (!withKey && signature === 'not-checked') {
     alerts.push(entry('SIGNATURE_NOT_CHECKED', 'a signature is present and was not checked; check it with --verify-key'));
   }
@@ -569,7 +616,7 @@ function assessTrust(document, options = {}) {
       alerts.push(entry('UNEXPECTED_PROOF_PURPOSE', `the proof was made for ${proofCheck.proofPurpose}, not for assertionMethod; accept it with --proof-purpose`));
     }
     if (proofCheck.unsignedContexts) {
-      alerts.push(entry('CONTEXT_ADDED_AFTER_SIGNING', 'contexts at the end of @context are not covered by the signature', { count: proofCheck.unsignedContexts }));
+      alerts.push(entry('CONTEXT_ADDED_AFTER_SIGNING', 'contexts at the end of @context are not covered by the signature: somebody added them, and they can change what the fields mean', { count: proofCheck.unsignedContexts }));
     }
     if (proofCheck.otherProofs) {
       notices.push(entry('OTHER_PROOFS_NOT_CHECKED', 'the file also carries: ' + proofCheck.otherProofs.join(', ')));
@@ -577,7 +624,7 @@ function assessTrust(document, options = {}) {
     if (status === 'not-stated') notices.push(entry('VALIDITY_NOT_STATED', 'the file states no period of validity, so its age was not judged'));
     if (signer === 'matches-key-owner') notices.push(entry('NO_ISSUER_STATED', 'the file names no issuer; authenticated means that the stated key owner signed it'));
   }
-  const authenticated = verified && errors.length === 0 && !oddPurpose &&
+  const authenticated = verified && errors.length === 0 && !oddPurpose && !proofCheck.unsignedContexts && !statusOpen &&
     ['current', 'not-stated'].includes(status) && signer.startsWith('matches-');
   return { signature, validity, signer, keyOwner: keyOwner ?? null, authenticated,
     errors, alerts, notices, verification: proofCheck };
@@ -636,6 +683,7 @@ module.exports = {
   verifyArtifact,
   trustExitCode,
   multikeyOf,
+  moment,
   entry,
   SIGNING_LIMITS,
 };
