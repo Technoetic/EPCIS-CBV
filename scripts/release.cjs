@@ -247,6 +247,8 @@ async function requireAttestations(dir, version, commit, repo, { run = execFileS
 // joined to its value. Everything else (quoted keys, {...}, other indentation) is an error, so that no key is missed.
 function readJob(text, name) {
   const job = { steps: [] };
+  // Many YAML readers also end a line, and with it a comment, at these. A key behind one would look like a comment here.
+  if (/\r(?!\n)|[\x85\u2028\u2029]/.test(text)) throw new Error('a line ends with a character other than LF or CRLF');
   let inside = false, inSteps = false, step = null, open = null;
   const add = (to, key, value = '', indent) => {
     if (Object.hasOwn(to, key)) throw new Error(`${key} is there twice in job ${name}`);
@@ -290,14 +292,22 @@ function signingStep(text = fs.readFileSync(path.join(ROOT, '.github/workflows/r
     only(Object.keys(step), ['name', 'id', 'uses', 'with', 'env', 'run', 'timeout-minutes'], where);
     need([undefined, '\nGITHUB_TOKEN: ${{ github.token }}'].includes(step.env), `${where} sets other variables`);
   }
-  const signs = step => /^actions\/attest-build-provenance@[0-9a-f]{40} # v[\d.]+$/.test(step.uses);
-  const found = job.steps.filter(step => step.run !== undefined || signs(step)).map(step => step.run ?? 'sign');
-  const wanted = ['build', 'draft', 'sign', 'publish'].map(name => name === 'sign' ? name : `node scripts/release.cjs ${name} "$RUNNER_TEMP/release"`);
+  // The whole list: any other action could use the write access of this job. The version of an action may change.
+  const action = step => /^actions\/([\w-]+)@[0-9a-f]{40} # v[\d.]+$/.exec(step.uses)?.[1];
+  const found = job.steps.map(step => step.run === undefined ? `uses ${action(step) ?? 'another action, ' + step.uses}` : `run ${step.run}`);
+  const command = name => `run node scripts/release.cjs ${name} "$RUNNER_TEMP/release"`;
+  const wanted = ['uses checkout', 'uses setup-node', command('build'), command('draft'), 'uses attest-build-provenance', command('publish')];
   need(found.join('\n') === wanted.join('\n'), `the steps are ${found.join(' | ') || 'missing'}`);
-  const sign = job.steps.find(signs);
-  need(sign.with === '\nsubject-path: ${{ runner.temp }}/release/*', 'not every file is signed');
+  const [checkout, node, build, draft, sign, publish] = job.steps.map(step => step.with?.replace(/(^|\s+)#.*$/gm, ''));
+  need(sign === '\nsubject-path: ${{ runner.temp }}/release/*', 'not every file is signed');
+  need(checkout === '\npersist-credentials: false', 'the checkout is not the plain one of this commit');
+  need(/^\nnode-version: (["']?)[\d.x]+\1$/.test(node), 'setup-node sets more than the version');
+  need([build, draft, publish].every(value => value === undefined), 'a command has a with');
   for (const name of ['id-token', 'attestations']) need(`${job.permissions}\n`.match(`\n${name}: write( #.*)?\n`), `${name}: write is missing`);
-  return sign.uses.replace('actions/', '');
+  // Another job that can write could publish without any of these steps. An alias (*x) could stand for the same.
+  const writes = part => part.replace(/(^|\s)#.*$/gm, '$1').match(/:\s*(?:(["']?)write(?:-all)?\1\s*(?:$|[,}])|\*\w)/gm)?.length;
+  need(writes(text) === writes(job.permissions), 'another job has write access');
+  return job.steps[4].uses.replace('actions/', '');
 }
 
 async function compareBaseline(call, tag) {
