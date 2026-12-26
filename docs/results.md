@@ -64,7 +64,7 @@ node scripts/epcis.cjs trace --file kits/full/examples/epcis/r7.json --root http
 | `USED_LOT_MAY_REMAIN` | 용기에 담은 로트를 쓴 기록이 있는데, 그 용기에서 꺼낸 것인지 남은 양이 얼마인지 모릅니다. 만든 수량이 쓴 것과 남은 것을 모두 채우면 `notices`에 나옵니다. | 용기에서 꺼낸 기록, 입고 수량 |
 | `UNKNOWN_RECORD_TIME` | 저장 시각을 모르는 기록이 기준 시각 조회에 걸렸습니다. | 저장소의 수신 시각 |
 | `PACKING_PARENT_CONFLICT` | 한 제품이 동시에 두 곳에 포장돼 있습니다. `--single-parent`를 주면 경고이고, 주지 않으면 `notices`에 나옵니다. | 해체 기록 누락 |
-| `REVIEW_VOID_SHIPPING` | 출하 취소가 어느 출하를 취소하는지 확실하지 않습니다. | 취소 기록의 대상 목록 |
+| `REVIEW_VOID_SHIPPING` | 출하 취소가 어느 출하를 취소하는지 확실하지 않습니다. 취소한 물건이 다른 단계, 용기, 출하 명세에 나간 것으로 남아 있을 때도 나옵니다. | 취소 기록의 대상 목록 |
 | `LOT_AMOUNT_UNCERTAIN` | 한 기록에 용기와 로트 수량을 함께 적었는데 용기에 담은 수량과 다릅니다. 둘을 더해 셉니다. | 용기 밖에 따로 있던 수량인지 |
 | `CLASS_MEMBERSHIP_NOT_SERIALIZED` | 나가거나 도착한 용기에 로트가 들어 있는데 수량을 적지 않았습니다. | 포장 기록의 수량 |
 | `SERIAL_WITHOUT_LOT` | 대상 로트와 같은 품목인데 로트를 적지 않은 일련번호가 나갔거나 도착했거나 쓰였습니다. 대상 로트의 제품일 수 있습니다. | 일련번호의 로트 |
