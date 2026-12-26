@@ -1485,16 +1485,18 @@ function trace(h, root, at, options = {}) {
   // Part of it left loose, and a container was packed after that: not one load.
   const mixed = list => list.some((d, i) => d.stands && list.slice(i + 1).some(x => packedSince(d, x)));
   // A despatch advice is often written before the truck leaves, so a later
-  // departure answers it too. When nothing of a lot is left, all of it went.
+  // departure answers it too. When nothing of a lot is left, all of it went,
+  // unless some arrived last and was loaded again.
+  const arrivedLast = (id, time) => { const last = flow.get(id)?.at(-1)?.scan; return last !== undefined && !last.leaving && last.time <= time; };
   function unanswered(list, what) {
-    const taken = new Map(), out = new Map(), rest = new Map();
+    const taken = new Map(), out = new Map(), rest = new Map(), scanned = new Set(list.map(x => x.lot?.load).filter(Boolean));
     for (const x of list) {
       const { id, time, lot } = x;
       if (!lot) {
         if ((!left(id) || (what !== 'no step' && stayed(id, time))) && !(voidedAt.get(id) >= time) && !(uses.get(id) || []).some(u => u.time >= time)) out.set(id, x);
         continue;
       }
-      if (made.has(id) && !remains(id)) continue;
+      if (made.has(id) && !remains(id) && !(what === 'loading' && arrivedLast(id, time))) continue;
       const known = taken.get(x.bizStep) || new Set(), either = ['despatch advice', 'source or destination'].includes(x.sign);
       const all = departures.filter(d => d.id === id && (what === 'loading' ? d.time >= time : d.stands && (lot.load || either || d.time <= time)));
       taken.set(x.bizStep, known);
@@ -1516,7 +1518,8 @@ function trace(h, root, at, options = {}) {
     // Several loads that left together. A departure takes whole loads, the first
     // or the last of those that wait; anything else was not among them. Or all of
     // the loads left in all of the departures, whatever went with which. A
-    // container that was full before the first of them is another load.
+    // container that was full before the first of them is another load, and so
+    // is everything that left after it, unless it had been loaded as well.
     const add = (a, b) => Number(addUp([a, b]));
     const run = (loads, amount) => { let n = 0, sum = 0; while (n < loads.length && sum < amount) sum = add(sum, loads[n++].lot.quantity); return n && sum === amount ? n : 0; };
     for (const all of rest.values()) {
@@ -1530,7 +1533,8 @@ function trace(h, root, at, options = {}) {
         waits = waits.slice(first, waits.length - last);
         sum = sum === null || sum < d.quantity ? null : add(sum, -d.quantity);
       }
-      if (i < all.length || (waits.length && (sum !== 0 || mixed(next)))) out.set(id, all.at(-1));
+      const others = () => departures.some(d => d.id === id && d.uom === uom && d.load && d.load.from < all[0].time && !scanned.has(d.load) && d.time >= all[0].time && d.time <= next.at(-1).time);
+      if (i < all.length || (waits.length && (sum !== 0 || mixed(next) || others()))) out.set(id, all.at(-1));
     }
     return [...out.values()];
   }
